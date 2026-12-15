@@ -93,7 +93,7 @@ Gets files into a session safely, and makes a session possible to replay elsewhe
 - [~] Velox 4D-STEM (`.mrc` and `.xml`): read, but the files hold no stage position or scan size
 - [ ] Folder watcher that waits until a file is complete, and survives a bad one
 - [ ] Matching each file to the state log by time, with clock offsets and `state_match`
-- [ ] Previews or tiles, and the server route that sends them
+- [~] Previews, and the server route that sends them. No tiles yet, so deep zoom into a large image is blurred
 - [ ] Session folder: `session.json`, `raw/`, `previews/`, and resuming after a crash
 - [ ] `gloptem close`: copy linked files in and write checksums
 - [ ] Replay of a recorded session at its original or a faster pace, on another PC
@@ -168,6 +168,7 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 |---|---|
 | A record, type, unit or coordinate convention | `src/gloptem/core/models.py` |
 | Saving and loading a session | `Store` in `core/store.py` |
+| The picture of an acquisition | `core/previews.py`, and `/api/acquisitions/{id}/preview` (see `server/CLAUDE.md`) |
 | Sending a record to the browser | `Hub.publish` in `server/app.py` |
 | Reading the microscope | `connect` and `read_state` in `microscope/autoscript.py` |
 | Finding one image inside another | `find` (with or without a selected region), `match` and `to_record` in `matching/match.py` |

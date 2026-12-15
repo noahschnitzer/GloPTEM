@@ -10,7 +10,7 @@ from gloptem.core.models import GloptemRecord
 from gloptem.core.store import Store
 
 
-def serve(store: Store, port: int, source=None) -> None:
+def serve(store: Store, port: int, source=None, session: Path | None = None) -> None:
     import uvicorn
 
     from gloptem.server.app import STATIC, create_app
@@ -18,7 +18,7 @@ def serve(store: Store, port: int, source=None) -> None:
     if not STATIC.is_dir():
         print("The interface is not built. Run `npm install && npm run build` in ui/.", file=sys.stderr)
     print(f"GloPTEM: http://127.0.0.1:{port}")
-    uvicorn.run(create_app(store, source), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(create_app(store, source, session), host="127.0.0.1", port=port, log_level="warning")
 
 
 def demo(args: argparse.Namespace) -> None:
@@ -42,7 +42,7 @@ def demo(args: argparse.Namespace) -> None:
 def open_session(args: argparse.Namespace) -> None:
     store = Store(args.session)
     try:
-        serve(store, args.port)
+        serve(store, args.port, session=args.session)
     finally:
         store.close()
 
@@ -51,6 +51,7 @@ def simulate(args: argparse.Namespace) -> None:
     """Save a made-up session with a tilt and a slip, matched and solved one image at a time."""
     import numpy as np
 
+    from gloptem.core import previews
     from gloptem.core.models import Acquisition
     from gloptem.geometry.solve import predicted_match, solve
     from gloptem.matching.match import match, to_record
@@ -73,6 +74,7 @@ def simulate(args: argparse.Namespace) -> None:
             if not isinstance(record, Acquisition) or record.shape is None:
                 continue
             image = lamella.render(made.transforms[record.id], record.shape[0], args.seed, rng)
+            previews.save(args.session, record.id, {"Simulated": image})
             solution = solve(records, reference_id=next(iter(images), record.id), version=version + 1)
             assert solution is not None
             for parent in reversed(images):  # the latest first; the matcher declines what it cannot compare
@@ -107,6 +109,7 @@ def import_files(args: argparse.Namespace) -> None:
     import numpy as np
 
     from gloptem.capture.readers import ReadError, find_files, link, read
+    from gloptem.core import previews
     from gloptem.core.models import Match, Session
     from gloptem.geometry.solve import predicted_match, solve
     from gloptem.matching.choose import search_area
@@ -161,6 +164,9 @@ def import_files(args: argparse.Namespace) -> None:
     try:
         for record in [*records, *([solution] if solution else [])]:
             store.add(record)
+        for r in linked:
+            if r.images:
+                previews.save(args.session, r.acquisition.id, {d: load() for d, load in r.images.items()})
     finally:
         store.close()
 

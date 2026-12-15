@@ -19,9 +19,9 @@ def note(text):
 
 
 @asynccontextmanager
-async def running(folder, source=None):
+async def running(folder, source=None, session=None):
     store = Store(folder, create=True)
-    server = uvicorn.Server(uvicorn.Config(create_app(store, source), port=0, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(create_app(store, source, session), port=0, log_level="warning"))
     task = asyncio.create_task(server.serve())
     while not server.started:
         await asyncio.sleep(0.01)
