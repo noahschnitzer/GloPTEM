@@ -14,7 +14,7 @@ The project is split into five areas so that people do not overlap. Each task be
 | # | Area | Status | Owns |
 |---|---|---|---|
 | 1 | Map UI | Taken | `ui/` |
-| 2 | Geometry and solver | Open | `src/gloptem/geometry/`, `src/gloptem/simulate/` |
+| 2 | Geometry and solver | Taken (FinHardy) | `src/gloptem/geometry/`, `src/gloptem/simulate/` |
 | 3 | Files and recording | Open | `src/gloptem/capture/` except `trigger.py`; session folders, previews, replay |
 | 4 | Matching and linking images | Taken (FinHardy) | `src/gloptem/matching/`, `src/gloptem/capture/trigger.py` |
 | 5 | Live microscope | Open | `src/gloptem/microscope/`, `docs/autoscript.md`, `examples/autoscript_read_state.py` |
@@ -67,17 +67,18 @@ positions.
 
 Turns stage readings and matches into positions on the specimen, with honest uncertainty.
 
-- [ ] Forward model: tilt, height, stage axes, beam shift, scan rotation, flips, pixel size and scan timing
-- [ ] Its inverse: from image pixels to the specimen surface, as an affine transform
-- [ ] Simulated lamella with known positions, and injected tilt, slips, drift, noise and bad matches
-- [ ] Immediate prediction for a new acquisition, from the stage and the latest known motion
-- [ ] Joint fit of all positions, using matches and stage readings, that withstands a wrong match
-- [ ] Unreported motion over time: slip, drift, and faster change around in situ events
-- [ ] Absolute and relative uncertainty, alternatives and conflicts in each `Solution`
-- [ ] Manual corrections from the interface used as strong constraints
+- [~] Forward model: tilt, height, stage axes, beam shift, scan rotation, flips and pixel size. No scan timing yet
+- [~] Its inverse: from image pixels to the specimen surface, as an affine transform
+- [~] Simulated lamella with known positions, and injected tilt, slips, drift, noise and bad matches
+- [~] Immediate prediction for a new acquisition, from the stage and the latest known motion
+- [~] Joint fit of all positions, using matches and stage readings, that withstands a wrong match
+- [~] Unreported motion over time: one value for each image, looser around in situ events. Slips are not recorded as
+      events yet
+- [~] Absolute and relative uncertainty, alternatives and conflicts in each `Solution`
+- [~] Manual corrections used as strong constraints: manual matches and decisions work. A drag has no record yet
 - [ ] Calibration calculated from the calibration moves
-- [ ] Fitted height, slope and pixel size
-- [ ] Error against known positions, always reported beside the stage-only error
+- [~] Fitted height, slope and pixel size: height and pixel size are fitted, slope is not
+- [~] Error against known positions, always reported beside the stage-only error
 
 **Not here:** comparing image contents (4), reading files (3), drawing (1), performing the calibration moves (5).
 
@@ -169,6 +170,9 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 | Sending a record to the browser | `Hub.publish` in `server/app.py` |
 | Reading the microscope | `connect` and `read_state` in `microscope/autoscript.py` |
 | Finding one image inside another | `find` (with or without a selected region), `match` and `to_record` in `matching/match.py` |
+| Where a pixel lies on the specimen | `place` in `geometry/model.py` |
+| Positions from stage readings and matches | `solve` and `predicted_match` in `geometry/solve.py` |
+| A session with known true positions | `simulate` in `simulate/lamella.py` |
 | Deciding what to image next to place an image | `linking_image` in `matching/linking.py` |
 | Test or demo data | `examples/session/records.jsonl` |
 | TypeScript record types | `ui/src/records.ts` (generated) |

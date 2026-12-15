@@ -1,0 +1,118 @@
+"""Where each pixel of an image lies on the specimen, given what the microscope reported.
+
+    R(alpha, beta) X + T(stage) + d = B b + R(rotation) F p (pixel - centre)
+
+X is a point on the specimen surface, T the calibrated stage movement since the reference overview, d the
+motion the stage did not report, b the beam shift, F the flips and p the pixel size. PLAN.md explains it.
+
+Assumed until measured on the microscope: beta turns inside alpha, alpha turns about lab x, and the stage
+moves along lab axes whatever the tilt. Drift during a scan is not modelled yet.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from gloptem.core.models import Acquisition, Calibration, Surface
+
+Array = np.ndarray
+
+
+@dataclass(frozen=True)
+class View:
+    """One acquisition, reduced to what the geometry needs. Lab frame, metres and radians."""
+
+    id: str
+    time: float  # seconds
+    centre: Array  # pixel coordinates of the middle of the image
+    pixel: Array | None  # 2 x 2, pixels to lab before any correction. None if it has no real-space pixels
+    tilt: Array  # 3 x 3 rotation of the holder
+    tilt_angles: Array  # alpha, beta
+    stage: Array | None  # x, y calibrated to the lab
+    beam: Array  # beam shift calibrated to the lab
+    rotation: float  # of the scan, with its calibrated offset
+    flips: Array  # 2 x 2
+    calibrated: bool
+    certain_state: bool  # False if the stage was moving, or no reading is close in time
+
+
+def rotation(angle: float) -> Array:
+    c, s = np.cos(angle), np.sin(angle)
+    return np.array([[c, -s], [s, c]])
+
+
+def tilt(alpha: float, beta: float) -> Array:
+    ca, sa, cb, sb = np.cos(alpha), np.sin(alpha), np.cos(beta), np.sin(beta)
+    about_x = np.array([[1, 0, 0], [0, ca, -sa], [0, sa, ca]])
+    about_y = np.array([[cb, 0, sb], [0, 1, 0], [-sb, 0, cb]])
+    return about_x @ about_y
+
+
+def view(a: Acquisition, calibration: Calibration | None) -> View:
+    """Values that were not reported are taken as zero, except the stage position, which stays unknown."""
+    c = calibration
+    stage_to_lab = np.array(c.stage_to_lab) if c else np.eye(2)
+    beam_to_lab = np.array(c.beam_shift_to_lab) if c else np.eye(2)
+    flips = np.diag([-1.0 if c and c.flip_x else 1.0, -1.0 if c and c.flip_y else 1.0])
+    angle = (a.scan_rotation or 0.0) + (c.scan_rotation_offset if c else 0.0)
+    pixel = None
+    if a.pixel_size is not None and a.shape is not None:
+        size = np.array(a.pixel_size) * (c.pixel_scale if c else 1.0)
+        pixel = rotation(angle) @ flips @ np.diag([size[0], -size[1]])  # rows run down, lab y runs up
+    angles = np.array([a.stage.alpha or 0.0, a.stage.beta or 0.0])
+    known = a.stage.x is not None and a.stage.y is not None
+    return View(
+        id=a.id,
+        time=a.time_start.timestamp(),
+        centre=np.array(a.shape or (0, 0)) / 2,
+        pixel=pixel,
+        tilt=tilt(*angles),
+        tilt_angles=angles,
+        stage=stage_to_lab @ np.array([a.stage.x, a.stage.y], float) if known else None,
+        beam=beam_to_lab @ (a.optics.beam_shift or (0.0, 0.0)),
+        rotation=angle,
+        flips=flips,
+        calibrated=c is not None and c.measured,
+        certain_state=a.state_match != "uncertain",
+    )
+
+
+def place(
+    v: View,
+    reference: View,
+    motion: Array,
+    turn: float = 0.0,
+    stretch: float = 0.0,
+    surface: Surface | None = None,
+    stage: Array | None = None,
+) -> tuple[Array, Array | None]:
+    """Position of the image centre on the specimen, and the pixel-to-specimen transform (2 x 3).
+
+    motion: movement of the specimen that the stage did not report.
+    turn, stretch: corrections to the scan rotation (radians) and pixel size (fraction).
+    stage: where to take the stage to be, if it was not reported.
+    """
+    surface = surface or Surface()
+    stage = v.stage if v.stage is not None else stage
+    moved = np.zeros(2) if stage is None or reference.stage is None else stage - reference.stage
+    # Specimen axes are the reference image's columns and upward rows, so its rotation and flips set them.
+    axes = rotation(reference.rotation) @ reference.flips
+    slope = np.array([surface.slope_x, surface.slope_y])
+    to_lab = v.tilt[:2, :2] @ axes + np.outer(v.tilt[:2, 2], slope)
+    lift = (v.tilt[:2, 2] - reference.tilt[:2, 2]) * surface.height
+    middle = np.linalg.solve(to_lab, v.beam - reference.beam - moved - motion - lift)
+    if v.pixel is None:
+        return middle, None
+    linear = np.linalg.solve(to_lab, (1 + stretch) * rotation(turn) @ v.pixel)
+    return middle, np.column_stack([linear, middle - linear @ v.centre])
+
+
+def motion_for(
+    v: View, reference: View, position: Array, surface: Surface, stage: Array | None = None
+) -> Array:
+    """The unreported motion that would put the image centre at `position`. The inverse of `place`."""
+    start, _ = place(v, reference, np.zeros(2), surface=surface, stage=stage)
+    step = np.column_stack(
+        [place(v, reference, e, surface=surface, stage=stage)[0] - start for e in np.eye(2) * 1e-6]
+    )
+    return 1e-6 * np.linalg.solve(step, np.asarray(position) - start)
