@@ -1,0 +1,12 @@
+import { defineConfig } from "@playwright/test";
+
+// Browser tests play a fixture session into the built interface. They use the installed Chrome.
+export default defineConfig({
+  testDir: "e2e",
+  use: { baseURL: "http://127.0.0.1:8123", channel: "chrome" },
+  webServer: {
+    command: "npm run build && ../.venv/bin/gloptem demo ../examples/u2/records.jsonl --delay 0 --port 8123",
+    url: "http://127.0.0.1:8123",
+    reuseExistingServer: false,
+  },
+});

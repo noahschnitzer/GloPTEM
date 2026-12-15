@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
+import { FLAG_COLOUR, FLAG_TEXT, type Flag, placementFlags } from "./flags";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
 import { SpecimenMap } from "./Map";
 import { detectorName, signalLabel, usePreviewList } from "./previews";
@@ -7,11 +8,20 @@ import type { Acquisition, Placement } from "./records";
 import { useSession } from "./session";
 
 const SUPPORT: { [S in Placement["support"]]: string } = {
-  reference: "Reference image",
-  predicted: "Not matched yet",
+  reference: "Reference",
+  predicted: "Stage only",
   matched: "Matched",
-  manual: "Placed by hand",
+  manual: "By hand",
 };
+
+/** The flag ring, as the map draws it around a flagged image. */
+function Ring() {
+  return (
+    <svg className="ring" width="12" height="12" aria-hidden="true">
+      <circle cx="6" cy="6" r="4.5" fill="none" stroke={`rgb(${FLAG_COLOUR})`} strokeWidth="1.75" />
+    </svg>
+  );
+}
 
 interface DetailsProps {
   acquisition: Acquisition;
@@ -19,14 +29,20 @@ interface DetailsProps {
   signals: string[];
   signal?: string;
   onSignal: (signal: string) => void;
+  flags: Flag[];
 }
 
-function Details({ acquisition: a, placement: p, signals, signal, onSignal }: DetailsProps) {
+function Details({ acquisition: a, placement: p, signals, signal, onSignal, flags }: DetailsProps) {
   const moved = p?.stage_position && Math.hypot(p.position[0] - p.stage_position[0], p.position[1] - p.stage_position[1]);
   const alpha = a.stage.alpha;
   return (
     <section>
       <h2>{a.name}</h2>
+      {flags.length > 0 && (
+        <ul className="flags">
+          {flags.map((f) => <li key={f} className="flag"><Ring />{FLAG_TEXT[f]}</li>)}
+        </ul>
+      )}
       {signals.length > 1 && (
         <fieldset className="signals">
           <legend>View</legend>
@@ -53,7 +69,7 @@ function Details({ acquisition: a, placement: p, signals, signal, onSignal }: De
               <><dt>Uncertainty</dt><dd>±{formatLength(largestSigma(p.absolute))} on the map</dd></>
             )}
             {p.alternatives.length > 0 && (
-              <><dt>Ambiguous</dt><dd>{p.alternatives.length} other positions fit as well</dd></>
+              <><dt>Ambiguous</dt><dd>{p.alternatives.length === 1 ? "1 other position fits" : `${p.alternatives.length} other positions fit`} as well</dd></>
             )}
           </>
         )}
@@ -71,6 +87,7 @@ export function App() {
   const { session, acquisitions, solution, timeline } = state;
   const placements = new Map(solution?.placements.map((p) => [p.acquisition_id, p]));
   const current = acquisitions.find((a) => a.id === selected);
+  const flags = placementFlags(acquisitions, placements, timeline);
 
   // Linked images (simultaneous detectors): one detector is chosen for the whole map, and any image can be
   // switched on its own. Images without the chosen detector show their first signal.
@@ -122,18 +139,18 @@ export function App() {
           {connected ? "Connected" : "Connection lost, retrying"}
         </span>
       </header>
-      <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles }} onSelect={setSelected} />
+      <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags }} onSelect={setSelected} />
       <aside>
         <section>
-          <h2>
-            Acquisitions
+          <div className="section-head">
+            <h2>Acquisitions</h2>
             <button
               type="button"
               onClick={() => setHidden(hidden.size ? new Set() : new Set(acquisitions.map((a) => a.id)))}
             >
               {hidden.size ? "Show all" : "Hide all"}
             </button>
-          </h2>
+          </div>
           <ul className="list">
             {acquisitions.map((a) => {
               const p = placements.get(a.id);
@@ -153,7 +170,13 @@ export function App() {
                   />
                   <button type="button" aria-pressed={a.id === selected} onClick={() => setSelected(a.id)}>
                     <i style={{ background: `rgb(${COLOURS[a.modality]})` }} />
-                    <span>{a.name}</span>
+                    <span className="name" title={a.name}>{a.name}</span>
+                    {flags.has(a.id) && (
+                      <span className="flag" title={flags.get(a.id)!.map((f) => FLAG_TEXT[f]).join("; ")}>
+                        <Ring />
+                        <span className="visually-hidden">{flags.get(a.id)!.map((f) => FLAG_TEXT[f]).join("; ")}</span>
+                      </span>
+                    )}
                     <small>{p ? SUPPORT[p.support] : "Not placed"}</small>
                   </button>
                 </li>
@@ -168,6 +191,7 @@ export function App() {
             signals={previewList.get(current.id) ?? []}
             signal={signals.get(current.id)}
             onSignal={(s) => setPicked((m) => new Map(m).set(current.id, s))}
+            flags={flags.get(current.id) ?? []}
           />
         )}
         <section>

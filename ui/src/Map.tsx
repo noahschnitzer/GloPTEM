@@ -1,8 +1,10 @@
 import { type OrthographicViewState, OrthographicView } from "@deck.gl/core";
+import { PathStyleExtension, type PathStyleExtensionProps } from "@deck.gl/extensions";
 import { BitmapLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
 import DeckGL from "@deck.gl/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { COLOURS } from "./colours";
+import { FLAG_COLOUR, type Flag } from "./flags";
 import { formatLength } from "./format";
 import { usePreviewImages } from "./previews";
 import type { Acquisition, Placement, Solution } from "./records";
@@ -15,6 +17,7 @@ interface Item {
   outline: Quad | null;
   centre: Point;
   uncertainty: Point[];
+  alternatives: Quad[]; // the outline moved to each other position that fits about as well
 }
 
 const UM = 1e6; // the map is drawn in micrometres
@@ -32,10 +35,22 @@ function ellipse(centre: Point, [[xx, xy], [, yy]]: Placement["absolute"]): Poin
   });
 }
 
-function toItem(acquisition: Acquisition, placement: Placement, stageOnly: boolean): Item | null {
-  const position = stageOnly ? placement.stage_position : placement.position;
+type Affine = NonNullable<Placement["pixel_to_specimen"]>;
+
+/** Where to draw: solved at blend 0, stage only at 1, a straight-line mix between them while the toggle moves. */
+function mix<T extends Point | Affine>(solved: T | null, stage: T | null, blend: number): T | null {
+  if (blend <= 0) return solved;
+  if (blend >= 1) return stage;
+  if (!solved || !stage) return blend < 0.5 ? solved : stage;
+  const lerp = (a: number[], b: number[]) => a.map((v, i) => v + (b[i]! - v) * blend);
+  if (typeof solved[0] === "number") return lerp(solved as number[], stage as number[]) as T;
+  return (solved as number[][]).map((row, i) => lerp(row, (stage as number[][])[i]!)) as T;
+}
+
+function toItem(acquisition: Acquisition, placement: Placement, blend: number): Item | null {
+  const position = mix(placement.position, placement.stage_position, blend);
   if (!position) return null;
-  const affine = stageOnly ? placement.stage_pixel_to_specimen : placement.pixel_to_specimen;
+  const affine = mix(placement.pixel_to_specimen, placement.stage_pixel_to_specimen, blend);
   const centre: Point = [position[0] * UM, position[1] * UM];
   let outline: Quad | null = null;
   if (affine && acquisition.shape) {
@@ -44,7 +59,52 @@ function toItem(acquisition: Acquisition, placement: Placement, stageOnly: boole
     const toMap = (x: number, y: number): Point => [(a * x + b * y + tx) * UM, (c * x + d * y + ty) * UM];
     outline = [toMap(0, 0), toMap(w, 0), toMap(w, h), toMap(0, h)];
   }
-  return { acquisition, placement, outline, centre, uncertainty: ellipse(centre, placement.absolute) };
+  const shifted = (to: Point): Quad => outline!.map(([x, y]) => [x + to[0] * UM - centre[0], y + to[1] * UM - centre[1]]) as Quad;
+  const alternatives = outline && blend === 0 ? placement.alternatives.map((a) => shifted(a as Point)) : [];
+  return { acquisition, placement, outline, centre, uncertainty: ellipse(centre, placement.absolute), alternatives };
+}
+
+/** Eases towards `target` over half a second, or jumps there when the user prefers reduced motion. */
+function useBlend(target: number): number {
+  const current = useRef(target);
+  const [value, setValue] = useState(target);
+  useEffect(() => {
+    const from = current.current;
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const start = performance.now();
+    let frame = 0;
+    const step = (now: number) => {
+      const t = reduce ? 1 : Math.min((now - start) / 500, 1);
+      current.current = from + (target - from) * t * t * (3 - 2 * t);
+      setValue(current.current);
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [target]);
+  return value;
+}
+
+const DASH: { [S in Placement["support"]]: [number, number] } = {
+  reference: [0, 0],
+  matched: [0, 0],
+  predicted: [6, 4],
+  manual: [1.5, 3],
+};
+
+function Legend() {
+  const line = (dash: string, colour = "#ededed") => (
+    <svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" stroke={colour} strokeWidth="2" strokeDasharray={dash} /></svg>
+  );
+  return (
+    <ul className="legend" aria-label="Map key">
+      <li>{line("")}Reference or matched</li>
+      <li>{line("6 4")}Stage only</li>
+      <li>{line("1.5 3")}By hand</li>
+      <li>{line("1.5 3", "#85858b")}Other position that fits</li>
+      <li><svg width="26" height="14" aria-hidden="true"><circle cx="13" cy="7" r="5.5" fill="none" stroke={`rgb(${FLAG_COLOUR})`} strokeWidth="2" /></svg>Flagged</li>
+    </ul>
+  );
 }
 
 function fit(outline: Point[], width: number, height: number): OrthographicViewState {
@@ -74,23 +134,25 @@ interface Props {
   selected?: string;
   hidden: Set<string>;
   circles: boolean;
+  flags: Map<string, Flag[]>;
   onSelect: (id?: string) => void;
   /** Signal to draw for each acquisition that has a preview */
   signals: Map<string, string>;
 }
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles }: Props) {
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<OrthographicViewState>();
 
+  const blend = useBlend(stageOnly ? 1 : 0);
   const items = useMemo(() => {
     const byId = new Map(acquisitions.map((a) => [a.id, a]));
     return (solution?.placements ?? []).flatMap((p) => {
       const acquisition = byId.get(p.acquisition_id);
-      const item = acquisition && toItem(acquisition, p, stageOnly);
+      const item = acquisition && toItem(acquisition, p, blend);
       return item ? [item] : [];
     });
-  }, [acquisitions, solution, stageOnly]);
+  }, [acquisitions, solution, blend]);
 
   const show = (id?: string) => {
     const outline = items.find((i) => i.acquisition.id === id)?.outline;
@@ -137,23 +199,48 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
           bounds: [bottomLeft, topLeft, topRight, bottomRight],
         });
       }),
-    new PolygonLayer<Item>({
+    new PolygonLayer<Item, PathStyleExtensionProps<Item>>({
       id: "outlines",
       data: footprints,
       getPolygon: (i) => i.outline ?? [],
       filled: false,
       getLineColor: (i) => (i.acquisition.id === selected ? [255, 255, 255] : colour(i)),
-      getLineWidth: (i) => (i.acquisition.id === selected ? 3 : 1.5),
+      getLineWidth: (i) => (i.acquisition.id === selected ? 3 : i.placement.support === "reference" ? 2.5 : 1.5),
       lineWidthUnits: "pixels",
+      getDashArray: (i) => DASH[i.placement.support],
+      extensions: [new PathStyleExtension({ dash: true })],
       updateTriggers: { getLineColor: selected, getLineWidth: selected },
+    }),
+    new PolygonLayer<{ item: Item; outline: Quad }, PathStyleExtensionProps>({
+      id: "alternatives",
+      data: shown.flatMap((item) => item.alternatives.map((outline) => ({ item, outline }))),
+      getPolygon: (a) => a.outline,
+      filled: false,
+      getLineColor: (a) => [...colour(a.item), 150],
+      getLineWidth: 1,
+      lineWidthUnits: "pixels",
+      getDashArray: [1.5, 3],
+      extensions: [new PathStyleExtension({ dash: true })],
     }),
     new PolygonLayer<Item>({
       id: "uncertainty",
-      data: stageOnly || !circles ? [] : shown.filter((i) => i.placement.support !== "reference"),
+      data: blend > 0 || !circles ? [] : shown.filter((i) => i.placement.support !== "reference"),
       getPolygon: (i) => i.uncertainty,
       filled: false,
       getLineColor: (i) => [...colour(i), 170],
       getLineWidth: 1,
+      lineWidthUnits: "pixels",
+    }),
+    new ScatterplotLayer<Item>({
+      id: "flags",
+      data: shown.filter((i) => flags.has(i.acquisition.id)),
+      getPosition: (i) => i.centre,
+      getRadius: 11,
+      radiusUnits: "pixels",
+      filled: false,
+      stroked: true,
+      getLineColor: FLAG_COLOUR,
+      getLineWidth: 2.5,
       lineWidthUnits: "pixels",
     }),
     // Fixed size on screen, because small images vanish when zoomed out.
@@ -187,6 +274,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             getCursor={({ isHovering }) => (isHovering ? "pointer" : "grab")}
           />
           <ScaleBar zoom={view.zoom as number} />
+          <Legend />
           <div className="map-buttons">
             <button type="button" onClick={() => show(reference)}>Overview</button>
             <button type="button" onClick={() => show(selected)} disabled={!selected}>Zoom to selected</button>

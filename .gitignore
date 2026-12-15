@@ -41,3 +41,7 @@ src/gloptem/server/static/
 
 # Example datasets: share by shared drive. Previews made from them are committed.
 examples/example_data/
+
+# Playwright
+ui/test-results/
+ui/playwright-report/

@@ -37,6 +37,7 @@ python3 -m venv .venv
 .venv/bin/ruff format . && .venv/bin/ruff check . && .venv/bin/pyright && .venv/bin/pytest
 (cd ui && npm run dev)          # live-reloading interface; needs `gloptem demo` running
 (cd ui && npm run types)        # after any change to models.py; commit the result
+(cd ui && npm run test:browser) # map tests in Chrome, on examples/u2/records.jsonl
 ```
 
 Tell the team before changing `models.py`, and update the example in `examples/session/` with it.

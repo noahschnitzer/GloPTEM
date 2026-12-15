@@ -8,18 +8,27 @@ from gloptem.core.models import Acquisition, GloptemRecord, Match, Note, Solutio
 from gloptem.core.store import Store
 
 EXAMPLE = Path(__file__).parents[1] / "examples/session/records.jsonl"
+U2 = (
+    Path(__file__).parents[1] / "examples/u2/records.jsonl"
+)  # placement cases for the map; its matches disagree
+
+
+def load(path):
+    return [GloptemRecord.model_validate_json(line).root for line in path.read_text().splitlines()]
 
 
 @pytest.fixture
 def records():
-    return [GloptemRecord.model_validate_json(line).root for line in EXAMPLE.read_text().splitlines()]
+    return load(EXAMPLE)
 
 
 def h(affine):
     return np.vstack([affine, [0, 0, 1]])
 
 
-def test_image_centre_is_the_stated_position(records):
+@pytest.mark.parametrize("path", [EXAMPLE, U2], ids=["example", "u2"])
+def test_image_centre_is_the_stated_position(path):
+    records = load(path)
     shapes = {r.id: r.shape for r in records if isinstance(r, Acquisition)}
     checked = 0
     for solution in (r for r in records if isinstance(r, Solution)):
