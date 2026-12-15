@@ -9,6 +9,7 @@ server        imports core
 matching      imports core
 geometry      imports core
 simulate      imports core
+capture       imports core
 cli           imports any of them, and connects them
 ```
 
@@ -26,7 +27,7 @@ area, and check remote branches first in case someone has started. Add a `CLAUDE
 
 | Folder | Job | Must respect |
 |---|---|---|
-| `capture/` | Folder watcher, file readers, capture button | Only a person triggers an exposure. Take Velox stage positions from `original_metadata`; the mapped ones are rounded to 1 µm |
+| `capture/` (readers exist) | Folder watcher, capture button | Only a person triggers an exposure |
 | `probe/` | Probe sharpness | Never delays or blocks placement |
 
 - Slow work, such as matching and solving, must not run on the server's event loop. See

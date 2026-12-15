@@ -162,6 +162,23 @@ def test_an_image_without_a_stage_reading_does_not_cut_off_later_ones():
     assert error(sim, p["b"]) < 20e-9 and np.sqrt(p["b"].absolute[0][0]) < 100e-9
 
 
+def test_a_scan_drawn_on_a_survey_does_not_drag_later_images_with_it():
+    rng = np.random.default_rng(12)
+    shots = [OVERVIEW, Shot("scan", 2, 1e-6, (2e-6, 1e-6)), Shot("after", 3, 1e-6, (0.0, 0.0))]
+    sim = simulate(shots, rng, QUIET)
+    first = next(r for r in sim.records if isinstance(r, Acquisition))
+    # The stage stays put for the scan: only the scan coils point elsewhere.
+    still = [
+        r.model_copy(update={"stage": first.stage, "survey_id": "overview"}) if r.id == "scan" else r
+        for r in sim.records
+    ]
+    alone = placed(solve(still))["scan"]
+    assert np.sqrt(alone.absolute[0][0]) > 2e-6  # it could be anywhere in the survey
+    p = placed(solve([*still, true_match(sim, "overview", "scan", rng)]))
+    assert error(sim, p["scan"]) < 3e-9 and not p["scan"].alternatives
+    assert error(sim, p["after"]) < 3e-9
+
+
 def test_a_prediction_is_ready_for_the_matcher():
     sim = simulate([OVERVIEW, Shot("a", 2, 1e-6, HERE)], np.random.default_rng(10), QUIET)
     told, covariance = predicted_match(solve(sim.records), "overview", "a")

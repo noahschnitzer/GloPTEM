@@ -102,6 +102,84 @@ def simulate(args: argparse.Namespace) -> None:
     print(f"View it with: gloptem open {args.session}")
 
 
+def import_files(args: argparse.Namespace) -> None:
+    """Make a session from microscope files: read them, match the images, and place everything."""
+    import numpy as np
+
+    from gloptem.capture.readers import ReadError, find_files, link, read
+    from gloptem.core.models import Match, Session
+    from gloptem.geometry.solve import predicted_match, solve
+    from gloptem.matching.choose import search_area
+    from gloptem.matching.match import match, to_record
+
+    if (args.session / "session.sqlite").exists():
+        sys.exit(f"{args.session} already holds a session")
+    recordings = {}
+    for path in find_files(args.files):
+        try:
+            recordings |= {r.acquisition.id: r for r in read(path)}  # copies of a file count once
+        except ReadError as e:
+            print(f"Skipped {e}", file=sys.stderr)
+    linked, regions = link(list(recordings.values()))
+    linked.sort(key=lambda r: r.acquisition.time_start)
+    if not linked:
+        sys.exit("Nothing to import")
+    session = Session(name=args.session.name, operator=args.operator, specimen=args.specimen)
+    acquisitions = [r.acquisition for r in linked]
+    records = [session, *acquisitions, *regions]
+
+    def field(a) -> float:
+        return a.shape[0] * a.pixel_size[0] if a.shape and a.pixel_size else 0.0
+
+    solution = solve(records)
+    placed_by_region = {m.child_id for m in regions}
+    images = [r for r in linked if r.images and field(r.acquisition)]
+    images.sort(key=lambda r: -field(r.acquisition))
+    for n, child in enumerate(images if args.match and solution else []):
+        a = child.acquisition
+        wider = [r for r in images[:n] if field(r.acquisition) > 1.5 * field(a)]
+        if a.id in placed_by_region or not wider:
+            continue
+        for parent in reversed(wider[-3:]):  # the closest in size first
+            p = parent.acquisition
+            assert solution and p.shape and a.shape
+            expected = predicted_match(solution, p.id, a.id)
+            area = search_area(p.shape, a.shape, *expected) if expected else None
+            if area is None:
+                continue
+            shared = next((d for d in child.images if d in parent.images), None)
+            close = child.images[shared or next(iter(child.images))]()
+            wide = parent.images[shared or next(iter(parent.images))]()
+            contrast = "same" if shared else "either"
+            found = to_record(match(wide, close, *area, np.radians(1), 0.03, contrast), p.id, a.id)
+            if found is not None:
+                records.append(found)
+                solution = solve(records, reference_id=solution.reference_id)
+                break
+
+    store = Store(args.session, create=True)
+    try:
+        for record in [*records, *([solution] if solution else [])]:
+            store.add(record)
+    finally:
+        store.close()
+
+    placed = {p.acquisition_id: p for p in solution.placements} if solution else {}
+    for r in linked:
+        p = placed.get(r.acquisition.id)
+        where = (
+            f"{p.support} +-{1e9 * max(p.absolute[0][0], p.absolute[1][1]) ** 0.5:.3g} nm"
+            if p
+            else "not placed"
+        )
+        a = r.acquisition
+        print(f"{a.time_start:%Y-%m-%d %H:%M}  {a.modality:11} {a.name:40.40} {where}")
+        for warning in r.warnings:
+            print(f"{'':20}- {warning}")
+    count = sum(isinstance(r, Match) for r in records)
+    print(f"{len(linked)} acquisitions, {count} matches. View it with: gloptem open {args.session}")
+
+
 def check(args: argparse.Namespace) -> None:
     """Connect, read the state once and print it. Changes nothing and takes no images."""
     from gloptem.microscope.autoscript import connect, read_state
@@ -124,6 +202,14 @@ def main() -> None:
     p.add_argument("session", type=Path)
     p.add_argument("--port", type=int, default=8000)
     p.set_defaults(run=open_session)
+
+    p = commands.add_parser("import", help="make a session from microscope files or folders")
+    p.add_argument("session", type=Path, help="new folder to create")
+    p.add_argument("files", type=Path, nargs="+")
+    p.add_argument("--operator", default="")
+    p.add_argument("--specimen", default="")
+    p.add_argument("--no-match", dest="match", action="store_false", help="place by stage and region only")
+    p.set_defaults(run=import_files)
 
     p = commands.add_parser("simulate", help="save a made-up session with known true positions")
     p.add_argument("session", type=Path)

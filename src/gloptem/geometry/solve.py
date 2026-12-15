@@ -122,11 +122,14 @@ def _links(acquisitions, views: dict[str, View], events: list[float], assume: As
     latest: View | None = None
     usable = False
     for after in sorted(views.values(), key=lambda v: v.time):
-        survey = acquisitions[after.id].survey_id
-        before = views[survey] if survey in views and survey != after.id else latest
+        a = acquisitions[after.id]
+        survey = views.get(a.survey_id) if a.survey_id != after.id else None
+        before = survey or latest
         # An image whose stage position is unknown must not cut later ones off from what came before it.
         good = after.stage is not None and after.certain_state
-        if latest is None or good or not usable:
+        # A scan drawn on a survey is off-centre because of where it was drawn, not because the specimen
+        # moved, so later images must not follow it.
+        if a.survey_id is None and (latest is None or good or not usable):
             latest, usable = after, good
         if before is None:
             continue
@@ -145,9 +148,16 @@ def _links(acquisitions, views: dict[str, View], events: list[float], assume: As
             variance += assume.tilt_move**2
         low, high = sorted((before.time, after.time))
         variance += assume.event**2 * sum(low < t <= high for t in events)
+        if survey is not None and not _same_scan(a, acquisitions[survey.id]) and survey.pixel is not None:
+            variance += (_field(survey) / 2) ** 2  # anywhere in the survey, unless its region was recorded
         tail = TAIL_MOVED if variance > still else TAIL_STILL
         links.append(_Link(before.id, after.id, float(np.sqrt(variance)), tail))
     return links
+
+
+def _same_scan(a: Acquisition, b: Acquisition) -> bool:
+    """Such as an EDS map and the image recorded with it."""
+    return a.shape == b.shape and a.pixel_size == b.pixel_size
 
 
 @dataclass

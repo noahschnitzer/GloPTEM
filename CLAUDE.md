@@ -15,7 +15,7 @@ The project is split into five areas so that people do not overlap. Each task be
 |---|---|---|---|
 | 1 | Map UI | Taken | `ui/` |
 | 2 | Geometry and solver | Taken (FinHardy) | `src/gloptem/geometry/`, `src/gloptem/simulate/` |
-| 3 | Files and recording | Open | `src/gloptem/capture/` except `trigger.py`; session folders, previews, replay |
+| 3 | Files and recording | Taken (FinHardy) | `src/gloptem/capture/` except `trigger.py`; session folders, previews, replay |
 | 4 | Matching and linking images | Taken (FinHardy) | `src/gloptem/matching/`, `src/gloptem/capture/trigger.py` |
 | 5 | Live microscope | Open | `src/gloptem/microscope/`, `docs/autoscript.md`, `examples/autoscript_read_state.py` |
 
@@ -88,7 +88,9 @@ Gets files into a session safely, and makes a session possible to replay elsewhe
 
 - [x] Append-only storage of records, and `gloptem open`
 - [x] `gloptem demo`, which plays example records
-- [ ] Velox `.emd` reader: images, EDS, metadata, and stage position from `original_metadata`
+- [~] Velox `.emd` reader: images, metadata and exact stage position. EDS and EELS maps are placed, not loaded
+- [~] GMS `.dm4` and `.dm3` reader: images, 4D-STEM and EELS, placed by the region drawn on their survey image
+- [~] Velox 4D-STEM (`.mrc` and `.xml`): read, but the files hold no stage position or scan size
 - [ ] Folder watcher that waits until a file is complete, and survives a bad one
 - [ ] Matching each file to the state log by time, with clock offsets and `state_match`
 - [ ] Previews or tiles, and the server route that sends them
@@ -97,8 +99,7 @@ Gets files into a session safely, and makes a session possible to replay elsewhe
 - [ ] Replay of a recorded session at its original or a faster pace, on another PC
 - [ ] Very small extracts of real files for tests
 
-**Not here:** polling the microscope (5), finding overlaps (4), calculating positions (2). Gatan `.dm4` files come
-later.
+**Not here:** polling the microscope (5), finding overlaps (4), calculating positions (2).
 
 ### 4. Matching and linking images
 
@@ -106,7 +107,7 @@ Finds where one image sits inside another, and gets the image that connects two 
 
 - [~] Matcher for nested images, giving a `Match` with its uncertainty, or nothing when not confident
 - [~] Scoring on image pairs with known answers: position error, wrong matches and time taken
-- [ ] Choosing which images to compare, from their predicted positions
+- [~] Choosing which images to compare, from their predicted positions: `gloptem import` does, live use does not yet
 - [ ] Running in the background, with results published as records
 - [~] Safe handling of crystal lattices and featureless layers: refused, but alternatives are not listed yet
 - [ ] Matching across a few degrees of tilt, and after in situ changes
@@ -170,6 +171,8 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 | Sending a record to the browser | `Hub.publish` in `server/app.py` |
 | Reading the microscope | `connect` and `read_state` in `microscope/autoscript.py` |
 | Finding one image inside another | `find` (with or without a selected region), `match` and `to_record` in `matching/match.py` |
+| Reading a microscope file | `read` and `link` in `capture/readers.py` |
+| Whether two images are worth comparing | `search_area` in `matching/choose.py` |
 | Where a pixel lies on the specimen | `place` in `geometry/model.py` |
 | Positions from stage readings and matches | `solve` and `predicted_match` in `geometry/solve.py` |
 | A session with known true positions | `simulate` in `simulate/lamella.py` |
