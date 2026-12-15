@@ -1,6 +1,6 @@
 # GloPTEM: project plan
 
-Status: agreed starting point, 2026-12-15. Nothing is implemented yet. Items marked
+Status: agreed starting point, 2026-12-15. Phase 0 is in progress. Items marked
 **(verify)** still need checking on the instrument.
 
 **Settled:** placement that survives tilt and slips is the core result, and reported stage position is never
@@ -424,6 +424,9 @@ series, because one image cannot give the sign of defocus or separate astigmatis
 different tilts are not reliable. Images that do not resolve the lattice are reported as "not measurable".
 
 ## Data model
+
+The exact definitions are in [src/gloptem/core/models.py](src/gloptem/core/models.py), which takes precedence over
+this outline. Probe and corrector records will be added with their phases.
 
 ```
 Session        id, name, created, reference_overview_id, stage_calibration, clock_offsets,

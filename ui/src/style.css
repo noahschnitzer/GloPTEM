@@ -1,0 +1,32 @@
+:root { color-scheme: dark; font: 14px/1.45 system-ui, sans-serif; background: #14171a; color: #e6e8ea; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1 { font-size: 16px; margin: 0; }
+h2 { font-size: 13px; margin: 0 0 8px; }
+small { color: #9aa3ab; font-size: 12px; }
+button { font: inherit; color: inherit; background: #262b30; border: 1px solid #3a4148; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+button:disabled { opacity: 0.45; cursor: default; }
+:focus-visible { outline: 2px solid #56b4e9; outline-offset: 1px; }
+.app { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 320px; height: 100vh; }
+header { grid-column: 1 / -1; display: flex; align-items: center; gap: 24px; padding: 10px 16px; border-bottom: 1px solid #2c3238; }
+fieldset { display: flex; gap: 12px; border: 0; margin: 0; padding: 0; }
+legend { float: left; margin-right: 4px; color: #9aa3ab; }
+label { display: flex; align-items: center; gap: 4px; }
+.status { margin-left: auto; color: #9aa3ab; }
+.status.lost { color: #ffb454; }
+.map { position: relative; overflow: hidden; background: #0b0d0f; }
+.map-buttons { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; }
+.scale-bar { position: absolute; bottom: 16px; left: 16px; border-bottom: 3px solid #fff; text-align: center; pointer-events: none; white-space: nowrap; }
+.empty { display: grid; place-items: center; height: 100%; margin: 0; color: #9aa3ab; }
+aside { overflow-y: auto; border-left: 1px solid #2c3238; }
+aside section { padding: 14px 16px; border-bottom: 1px solid #2c3238; }
+ul { list-style: none; margin: 0; padding: 0; }
+.list button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border-color: transparent; padding: 5px 8px; }
+.list button:hover { background: #20252a; }
+.list button[aria-pressed="true"] { background: #2b333a; border-color: #56b4e9; }
+.list i { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.list small { margin-left: auto; }
+dl { display: grid; grid-template-columns: 92px 1fr; gap: 4px 8px; margin: 0; }
+dt { color: #9aa3ab; }
+dd { margin: 0; font-variant-numeric: tabular-nums; }
+.timeline li { display: grid; margin-bottom: 10px; }
