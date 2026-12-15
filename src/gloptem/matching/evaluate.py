@@ -2,6 +2,7 @@
 
     python -m gloptem.matching.evaluate                     # generated lamellae
     python -m gloptem.matching.evaluate --images *.tif      # cut pairs from real images (kept off git)
+    python -m gloptem.matching.evaluate --images haadf.tif --close df.tif    # two detectors, one scan
 
 Generated pairs show whether the matcher works in principle. Only real recordings show whether it is ready.
 """
@@ -69,8 +70,13 @@ def lattice_only(rng: np.random.Generator, size: int = 2048) -> Array:
     return 0.6 + 0.2 * (np.cos(2 * np.pi * x / period) + np.cos(2 * np.pi * y / period))
 
 
-def cut_pair(source: Array, rng: np.random.Generator, kind: str, absent: bool = False) -> Pair:
-    """Treat `source` as the specimen. The parent is a blurred, shrunken view; the child a close-up."""
+def cut_pair(
+    source: Array, rng: np.random.Generator, kind: str, absent: bool = False, close: Array | None = None
+) -> Pair:
+    """Treat `source` as the specimen. The parent is a blurred, shrunken view; the child a close-up.
+
+    close: cut the child from this instead, such as another detector's image from the same scan.
+    """
     size = min(source.shape)
     shrink = int(rng.choice([4, 6, 8]))  # source pixels per parent pixel
     usable = size // shrink * shrink
@@ -83,7 +89,7 @@ def cut_pair(source: Array, rng: np.random.Generator, kind: str, absent: bool = 
     linear = zoom * np.array([[c, -s], [s, c]]) @ np.diag([1, np.cos(np.radians(rng.uniform(0, 5)))])
     room = 0.75 * n * zoom
     centre = rng.uniform(room, usable - room, 2)
-    child = _sample(square, linear, centre, n)
+    child = _sample(square if close is None else close, linear, centre, n)
 
     sigma = rng.uniform(2, 12)  # error of the prediction, in parent pixels
     miss = rng.normal(size=2) * sigma
@@ -131,15 +137,24 @@ def generated(seed: int, count: int) -> Iterator[Pair]:
         yield cut_pair(lattice_only(rng), rng, "lattice only")
 
 
-def from_images(paths: list[Path], seed: int, count: int) -> Iterator[Pair]:
+def from_images(paths: list[Path], seed: int, count: int, close_path: Path | None = None) -> Iterator[Pair]:
     from PIL import Image  # pyright: ignore[reportMissingImports]  # needed only here, so not a dependency
 
     rng = np.random.default_rng(seed)
+
+    def read(path: Path) -> Array:
+        image = np.asarray(Image.open(path), float)
+        size = min(image.shape)
+        return image[:size, :size]
+
+    close = read(close_path) if close_path else None
     for path in paths:
-        source = np.asarray(Image.open(path).convert("F"), float)
+        source = read(path)
+        if close is not None and close.shape != source.shape:
+            raise ValueError("images from one scan must have the same size")
         for _ in range(count):
-            yield cut_pair(source, rng, path.name)
-            yield cut_pair(source, rng, "absent", absent=True)
+            yield cut_pair(source, rng, path.name, close=close)
+            yield cut_pair(source, rng, "absent", absent=True, close=close)
 
 
 def score(pairs: Iterator[Pair]) -> list[dict]:
@@ -182,12 +197,14 @@ def report(rows: list[dict]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Score the matcher on pairs with known answers")
     parser.add_argument("--images", type=Path, nargs="*", help="large real images to cut pairs from")
+    parser.add_argument("--close", type=Path, help="cut close-ups from this: another detector, same scan")
     parser.add_argument("--count", type=int, default=20, help="specimens, or pairs per real image")
     parser.add_argument("--seed", type=int, default=1000, help="tune on 0 to 999, report on 1000 and up")
     args = parser.parse_args()
-    make = (
-        from_images(args.images, args.seed, args.count) if args.images else generated(args.seed, args.count)
-    )
+    if args.images:
+        make = from_images(args.images, args.seed, args.count, args.close)
+    else:
+        make = generated(args.seed, args.count)
     report(score(make))
 
 

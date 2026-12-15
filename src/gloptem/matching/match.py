@@ -24,6 +24,10 @@ MIN_CORRELATION = 0.25
 MIN_LEAD = 6.0  # how far the best position beats the runner-up, in standard errors
 MIN_OVERLAP = 0.6  # fraction of the child that must lie inside the parent
 NOISE_SIGMA = 1.0  # parent pixels; removes noise and any lattice finer than this
+BACKGROUND_PX = 8.0  # parent pixels; contrast wider than about this is ignored
+EVEN_OUT = 0.3  # lower makes weak and strong contrast count more equally
+MAX_SIGMAS = 5.0  # furthest the fitted rotation or scale may be from the prediction
+FIT_PX = 512  # wider children are fine-tuned on every second or third pixel, which loses almost nothing
 SIGMA_FLOOR = 0.1  # parent pixels; model errors the correlation peak cannot show
 
 
@@ -55,6 +59,7 @@ def match(
     parent, child = np.asarray(parent, float), np.asarray(child, float)
     if not (np.isfinite(parent).all() and np.isfinite(child).all()):
         raise ValueError("images must not contain NaN or infinity")
+    parent = _scanned(parent)
     predicted = np.asarray(predicted, float)
     span = np.linalg.norm(predicted[:, :2], axis=0) * child.shape[::-1]
     if span.min() < MIN_CHILD_PX:
@@ -90,7 +95,7 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
     reach = np.ceil(3 * np.sqrt(np.diag(covariance))).astype(int) + 3
     corners = linear @ (np.array([[0, columns, 0, columns], [0, 0, rows, rows]]) - centre[:, None])
     half = np.ceil(np.abs(corners).max(axis=1) * 1.05).astype(int) + 2
-    background = max(4.0, half.min() / 4)
+    background = min(max(4.0, half.min() / 4), BACKGROUND_PX)
 
     # Work in a window of the parent that holds the child at every allowed position. `origin` is its corner.
     origin = np.floor(expected).astype(int) - half - reach
@@ -105,9 +110,9 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
     patch_shape = 2 * half + 1
     patch_centre = half + expected - np.floor(expected)
 
-    def template(turn: float, stretch: float, shift: Array) -> tuple[Array, Array]:
+    def template(turn: float, stretch: float, shift: Array, every: int = 1) -> tuple[Array, Array]:
         m = (1 + stretch) * _rotation(turn) @ linear
-        image, mask = _warp(reduced, step, m, centre, patch_centre + shift, patch_shape)
+        image, mask = _warp(reduced, step, m, centre, patch_centre + shift, patch_shape, every)
         return np.where(mask, image, 0.0), mask
 
     # 1. Coarse: every position, at a few rotations and scales. Keep the best of these at each position.
@@ -115,11 +120,13 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
     stretches = _steps(scale_sigma, 1.0 / half.max())
     spectrum = _Spectrum(window, inside, patch_shape)
     options = [(turn, stretch) for turn in turns for stretch in stretches]
-    every = np.stack([spectrum.correlate(*template(t, s, np.zeros(2))) for t, s in options])
-    surface, option = every.max(axis=0), every.argmax(axis=0)
+    scores = np.stack([spectrum.correlate(*template(t, s, np.zeros(2))) for t, s in options])
+    surface, option = scores.max(axis=0), scores.argmax(axis=0)
 
     # 2. Fine: adjust position, rotation and scale together to a fraction of a pixel.
     unit = np.array([1, 1, 1 / half.max(), 1 / half.max()])  # each step moves the edge about one pixel
+
+    skip = min(3, int(np.ceil(2 * half.max() / FIT_PX)))
 
     def refine(peak, precision: float):
         turn, stretch = options[option[peak]]
@@ -127,12 +134,13 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
         # Filter the parent within the child's outline, as the child was. Otherwise edges pull on the scale.
         _, outline = template(turn, stretch, np.zeros(2))
         target_inside = inside[cut]
-        target = _band(raw[cut], target_inside & outline, background)
+        target = _band(raw[cut], target_inside & outline, background)[::skip, ::skip]
+        usable = (target_inside & outline)[::skip, ::skip]
 
         def loss(p: Array) -> float:
             dx, dy, dt, ds = p * unit
-            image, mask = template(turn + dt, stretch + ds, np.array([dx, dy]))
-            return -_ncc(target, image, target_inside & outline & mask)
+            image, mask = template(turn + dt, stretch + ds, np.array([dx, dy]), skip)
+            return -_ncc(target, image, usable & mask)
 
         simplex = np.vstack([np.zeros(4), np.eye(4) * 0.7])
         options_ = {"initial_simplex": simplex, "xatol": precision, "fatol": precision / 1000}
@@ -159,6 +167,8 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
         if np.hypot(*moved) > 2:  # otherwise it climbed back to the same answer
             rival = max(rival, -float(refit.fun))
     lead = (np.arctanh(min(correlation, 0.999)) - np.arctanh(min(rival, 0.999))) * np.sqrt(samples)
+    # Even a perfect prediction leaves room for the edge of the child to move by two pixels.
+    allowed = np.maximum([MAX_SIGMAS * rotation_sigma, MAX_SIGMAS * scale_sigma], 2 / half.max())
     edge = any(i in (0, n - 1) for i, n in zip(peak, surface.shape, strict=True))
     if correlation < MIN_CORRELATION:
         reason = "too little in common"
@@ -166,6 +176,8 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
         reason = "best position is at the edge of the search area"
     elif lead < MIN_LEAD:
         reason = "another position fits about as well"
+    elif abs(turn + dt) > allowed[0] or abs(stretch + ds) > allowed[1]:
+        reason = "rotation or scale is too far from the prediction"
     elif max(abs(dx), abs(dy)) > 3:
         reason = "fine adjustment did not settle"
     else:
@@ -188,14 +200,20 @@ def to_record(attempt: Attempt | None, parent_id: str, child_id: str) -> Match |
     )
 
 
+def _scanned(image: Array) -> Array:
+    """Drop rows at the bottom that were never filled, because the scan was stopped early."""
+    flat = np.ptp(image, axis=1) == 0
+    return image[: len(image) - int(np.argmin(flat[::-1]))] if flat.any() and not flat.all() else image
+
+
 def _rotation(angle: float) -> Array:
     c, s = np.cos(angle), np.sin(angle)
     return np.array([[c, -s], [s, c]])
 
 
-def _steps(sigma: float, finest: float) -> Array:
-    """Values covering two sigma either way, no finer than would move the child's edge by a pixel."""
-    n = int(np.ceil(2 * sigma / max(2 * finest, sigma / 2))) if sigma > 0 else 0
+def _steps(sigma: float, edge: float) -> Array:
+    """Values covering two sigma either way. Each step moves the child's edge by two pixels or less."""
+    n = int(np.ceil(2 * sigma / (2 * edge)))
     return np.linspace(-2 * sigma, 2 * sigma, 2 * n + 1) if n else np.zeros(1)
 
 
@@ -226,13 +244,14 @@ def _reduce(child: Array, linear: Array) -> tuple[Array, int]:
     return ndimage.gaussian_filter(child, blur) if factor > 1 else child, step
 
 
-def _warp(reduced: Array, step: int, m: Array, centre: Array, at: Array, shape: Array):
-    """Draw the child with its centre at `at` in an image of the given (columns, rows)."""
+def _warp(reduced: Array, step: int, m: Array, centre: Array, at: Array, shape: Array, every: int):
+    """Draw every n-th pixel of an image of the given (columns, rows), with the child's centre at `at`."""
     back = np.linalg.inv(m) / step
     # ndimage indexes (row, column) from pixel centres; our coordinates are (column, row) from corners.
     offset = centre / step - back @ (at - 0.5) - 0.5
+    back = back * every
     flipped = back[::-1, ::-1]
-    size = (int(shape[1]), int(shape[0]))
+    size = (int(np.ceil(shape[1] / every)), int(np.ceil(shape[0] / every)))
     shift: Any = offset[::-1]  # SciPy's type hints allow only a number here
     image = ndimage.affine_transform(reduced, flipped, shift, size, order=1, mode="nearest")
     y, x = np.indices(size)
@@ -242,15 +261,35 @@ def _warp(reduced: Array, step: int, m: Array, centre: Array, at: Array, shape: 
     return image, mask
 
 
+def _blur(image: Array, sigma: float) -> Array:
+    """Gaussian blur, with zeros outside. A wide one is done on a shrunken copy, which is far quicker."""
+    k = int(sigma / 4)
+    if k < 2:
+        return ndimage.gaussian_filter(image, sigma, mode="constant", truncate=3)
+    padded = np.pad(image, [(0, -n % k) for n in image.shape])
+    small = ndimage.gaussian_filter(_shrink(padded, k), sigma / k, mode="constant", truncate=3)
+    shift: Any = 0.5 / k - 0.5  # centre of each pixel, on the shrunken copy
+    return ndimage.affine_transform(
+        small, np.array([1 / k, 1 / k]), shift, image.shape, order=1, mode="nearest"
+    )
+
+
 def _band(image: Array, mask: Array, background: float, scale: float = 1.0) -> Array:
-    """Remove fine noise and slow background, using only real pixels."""
+    """Remove fine noise and slow background, and even out contrast. Uses only real pixels.
+
+    Without the last step, one bright edge of a lamella outweighs every small landmark.
+    """
 
     def blur(sigma: float) -> Array:
-        weight = ndimage.gaussian_filter(mask.astype(float), sigma, mode="constant", truncate=3)
-        total = ndimage.gaussian_filter(np.where(mask, image, 0.0), sigma, mode="constant", truncate=3)
+        weight = _blur(mask.astype(float), sigma)
+        total = _blur(np.where(mask, image, 0.0), sigma)
         return np.divide(total, weight, out=np.zeros_like(total), where=weight > 1e-3)
 
-    return np.where(mask, blur(NOISE_SIGMA * scale) - blur(background * scale), 0.0)
+    detail = np.where(mask, blur(NOISE_SIGMA * scale) - blur(background * scale), 0.0)
+    image = detail**2
+    local = np.sqrt(np.maximum(blur(background * scale), 0))
+    typical = np.sqrt(image[mask].mean()) if mask.any() else 0.0
+    return detail / (local + EVEN_OUT * typical) if typical > 0 else detail
 
 
 def _ncc(a: Array, b: Array, mask: Array) -> float:

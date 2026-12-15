@@ -33,6 +33,7 @@ src/gloptem/server/static/
 *.emd
 *.dm3
 *.dm4
+/example_data*
 /sessions/
 # Very small extracts used by tests are allowed
 !tests/**/*.emd

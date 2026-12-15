@@ -112,7 +112,7 @@ Finds where one image sits inside another, and gets the image that connects two 
 - [ ] Lattice-level alignment, once the position is known to within half a repeat
 - [ ] Deciding when a linking image is needed, and suggesting its field of view
 - [ ] Capture of that image when a person asks: exposure time first, TIFF saved, `Acquisition` recorded
-- [~] Tests on real nested images: one pair checked by hand, none in the test suite
+- [~] Tests on real nested images: two sessions checked by hand, none in the test suite
 
 **Not here:** fitting all positions together or choosing the final position (2), the button (1), opening files (3),
 the microscope connection (5).

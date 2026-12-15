@@ -86,3 +86,36 @@ def test_a_large_child_is_searched_small_then_adjusted_at_full_size(specimen):
     attempt = match(parent, child, truth + [[0, 0, 9], [0, 0, -7]], np.eye(2) * 36)
     assert attempt is not None and attempt.reason == ""
     np.testing.assert_allclose(attempt.child_to_parent @ [350, 350, 1], truth @ [350, 350, 1], atol=0.2)
+
+
+def test_the_unscanned_part_of_a_stopped_scan_is_ignored(specimen):
+    parent = specimen[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3))
+    parent[200:] = 0  # the child reaches row 180
+    predicted = [[0.25, 0, 124], [0, 0.25, 97]]
+    attempt = match(parent, specimen[400:720, 480:880], predicted, np.eye(2) * 9)
+    assert attempt is not None and attempt.reason == ""
+    np.testing.assert_allclose(attempt.child_to_parent @ [200, 160, 1], [170, 140], atol=0.2)
+
+
+def test_a_scale_far_from_the_prediction_is_refused(specimen):
+    parent = specimen[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3))
+    middle = np.array([170, 140])
+    linear = np.eye(2) * 0.25 * 0.92
+    predicted = np.column_stack([linear, middle - linear @ [200, 160]])
+    attempt = match(parent, specimen[400:720, 480:880], predicted, np.eye(2) * 4, scale_sigma=0.01)
+    assert to_record(attempt, "a", "b") is None
+
+
+def test_a_bright_edge_does_not_outweigh_small_landmarks():
+    """A thick lamella edge fixes one direction only, so faint particles must fix the other."""
+    rng = np.random.default_rng(2)
+    y, x = np.mgrid[0:1600, 0:1600]
+    scene = 60 * np.exp((x - 1600) / 120.0)
+    for cx, cy in rng.uniform(100, 1500, (60, 2)):
+        scene += 3 * np.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * 14.0**2))
+    parent = scene.reshape(400, 4, 400, 4).mean(axis=(1, 3)) + rng.normal(size=(400, 400)) * 0.7
+    child = scene[500:1140, 940:1580] + rng.normal(size=(640, 640)) * 2
+    truth = np.array([315, 205])  # where the child's centre belongs
+    attempt = match(parent, child, [[0.25, 0, 235 + 9], [0, 0.25, 125 - 14]], np.eye(2) * 100)
+    assert attempt is not None and attempt.reason == ""
+    np.testing.assert_allclose(attempt.child_to_parent @ [320, 320, 1], truth, atol=1)

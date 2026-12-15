@@ -24,17 +24,26 @@ the server's event loop.
   matches look doubtful.
 - **Tune on seeds below 1000 and report on seeds from 1000 up.** Once you have tuned on a seed, its score means
   nothing.
+- **Contrast is evened out before comparing.** Without it, the thick edge of a real lamella outweighs the small
+  landmarks, and the answer slides along the edge.
+- **Rows never scanned are ignored in the parent.** Crop them off a child before matching it; its centre would
+  otherwise be wrong.
 
 ## Not covered yet
 
-- Contrast that reverses between images, such as bright field against dark field, or a large change of tilt
+- Contrast that reverses between images. Bright field against dark field or HAADF is always refused
+- A change of tilt between the images
 - Lattice-level alignment (`method="lattice"`), and listing the alternatives when several positions fit
 - Images that tear or jump during the scan
-- Real recordings, beyond one nested pair. All settings come from generated images
+- A close-up with almost no contrast except the lattice, even when its position is right
 
 ## Seen on real data
 
-Two HAADF images from one real session matched correctly, but their reported pixel sizes disagreed by 9%. Pass a
-realistic `scale_sigma` until pixel sizes are calibrated, and do not treat a scale mismatch as a bad match. A
-lattice-only close-up from the same session was refused, as it should be: it needs an intermediate image with
-landmarks.
+- **Nested FIB lamella, at about 24.5 kx, 70 kx and 1.15 Mx.** The whole chain was found, and each link confirmed
+  by locating separate parts of the image independently. The 70 kx image was rotated about 6 degrees.
+- **Pass an honest `rotation_sigma` and `scale_sigma`.** That rotation is refused with the defaults. In another
+  session, the pixel sizes reported for two images disagreed by 9%.
+- **Use every detector.** Only some detector pairs were accepted for the same two images, and all of those agreed.
+- **Searching a whole 2048-pixel image takes about 25 s.** A prediction within a few hundred pixels is much faster.
+
+One lamella was used to choose `BACKGROUND_PX` and `EVEN_OUT`, so results on it are not an independent test.
