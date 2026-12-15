@@ -30,5 +30,4 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 
 ## Check a change
 
-`npm run build` checks types as well. Then look at it: run `gloptem demo` in one terminal and `npm run dev` in
-another. There are no automated interface tests.
+`npm run build` checks types as well. Run `gloptem --dev` for a populated simulated map with hot reload on port 5173. There are no automated interface tests.
