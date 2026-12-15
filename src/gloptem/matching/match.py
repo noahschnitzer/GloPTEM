@@ -45,6 +45,7 @@ class Attempt:
     lead: float  # how far ahead of the runner-up it is, in standard errors
     reason: str
     reversed: bool = False  # bright in one image is dark in the other
+    near_region: bool = False  # found where it was selected, without searching the whole image
 
 
 def match(
@@ -208,6 +209,54 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
     else:
         reason = ""
     return Attempt(result, cov, correlation, float(strength), float(lead), reason)
+
+
+def find(
+    parent: Array,
+    child: Array,
+    region: tuple[float, float, float, float] | None = None,
+    scale: float | None = None,
+    rotation: float = 0.0,
+    region_sigma: float = 0.1,
+    contrast: Contrast = "either",
+) -> Attempt | None:
+    """Find the child near the region selected for it, if there was one, otherwise anywhere in the parent.
+
+    region: (left, top, width, height) as fractions of the parent, as AutoScript takes them. None if it was
+        not selected in GloPTEM. If the child is not there, such as after a slip, the whole parent is searched.
+    scale: parent pixels per child pixel, from their pixel sizes. Needed when there is no region to give it.
+    rotation: of the child relative to the parent, in radians, as an angle in pixel coordinates.
+    region_sigma: how far the child may be from the region, as a fraction of the region's size.
+    """
+    rows, columns = np.shape(child)
+    size = np.array(np.shape(parent)[::-1], float)
+    middle = np.array([columns / 2, rows / 2])
+
+    def predict(linear: Array, centre: Array) -> Array:
+        linear = _rotation(rotation) @ linear
+        return np.column_stack([linear, centre - linear @ middle])
+
+    if region is not None:
+        left, top, width, height = region
+        if not (
+            width > 0 and height > 0 and min(left, top) >= 0 and max(left + width, top + height) <= 1 + 1e-6
+        ):
+            raise ValueError("region must be (left, top, width, height) as fractions inside the image")
+        extent = np.array([width, height]) * size
+        linear = np.diag(extent / [columns, rows])
+        centre = np.array([left, top]) * size + extent / 2
+        spread = np.diag(np.maximum(region_sigma * extent, 1.0) ** 2)
+        near = match(parent, child, predict(linear, centre), spread, np.radians(1), 0.02, contrast)
+        if near is not None and not near.reason:
+            return replace(near, near_region=True)
+        if scale is None:
+            scale = float(np.sqrt(abs(np.linalg.det(linear))))
+    if scale is None:
+        raise ValueError("scale is needed when no region was selected")
+    everywhere = np.diag((size / 6) ** 2)  # three sigma reaches every edge from the middle
+    return match(
+        parent, child, predict(np.eye(2) * scale, size / 2), everywhere, np.radians(3), 0.03, contrast
+    )
 
 
 def to_record(attempt: Attempt | None, parent_id: str, child_id: str) -> Match | None:

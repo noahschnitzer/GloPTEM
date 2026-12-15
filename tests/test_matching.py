@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from gloptem.matching.evaluate import cut_pair, lamella, lattice_only, layers_only
-from gloptem.matching.match import match, to_record
+from gloptem.matching.match import find, match, to_record
 
 
 def run(pair):
@@ -141,3 +141,44 @@ def test_trying_both_contrasts_does_not_make_repeats_look_certain(make):
         p = cut_pair(make(rng, 1536), rng, "")
         attempt = match(p.parent, p.child, p.predicted, p.covariance, contrast="either")
         assert to_record(attempt, "a", "b") is None
+
+
+def selected(specimen):
+    """A close-up of rows 400 to 720 and columns 480 to 880, and the region of the parent it came from."""
+    parent = specimen[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3))
+    return parent, specimen[400:720, 480:880], (0.4, 1 / 3, 1 / 3, 320 / 1200)
+
+
+def test_a_selected_region_is_used(specimen):
+    parent, child, region = selected(specimen)
+    attempt = find(parent, child, region)
+    assert attempt is not None and attempt.reason == "" and attempt.near_region
+    np.testing.assert_allclose(attempt.child_to_parent @ [200, 160, 1], [170, 140], atol=0.2)
+
+
+@pytest.mark.parametrize("region", [None, (0.05, 0.05, 1 / 3, 320 / 1200)])
+def test_without_a_useful_region_the_whole_image_is_searched(specimen, region):
+    """No region was selected, or the specimen slipped a long way from it."""
+    parent, child, _ = selected(specimen)
+    attempt = find(parent, child, region, scale=0.25)
+    assert attempt is not None and attempt.reason == "" and not attempt.near_region
+    np.testing.assert_allclose(attempt.child_to_parent @ [200, 160, 1], [170, 140], atol=0.2)
+
+
+def test_a_bad_region_or_a_missing_scale_is_an_error(specimen):
+    parent, child, _ = selected(specimen)
+    with pytest.raises(ValueError, match="scale"):
+        find(parent, child)
+    for region in [(0.9, 0.1, 0.3, 0.3), (0.1, 0.1, 0.0, 0.3), (-0.1, 0.1, 0.3, 0.3), (100, 80, 100, 80)]:
+        with pytest.raises(ValueError, match="fractions"):
+            find(parent, child, region)
+
+
+def test_a_region_does_not_make_a_lattice_certain():
+    rng = np.random.default_rng(8)
+    source = lattice_only(rng, 1536)
+    parent = (
+        source[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3)) + rng.normal(size=(300, 300)) * 0.02
+    )
+    child = source[400:720, 480:880] + rng.normal(size=(320, 400)) * 0.1
+    assert to_record(find(parent, child, (0.4, 1 / 3, 1 / 3, 320 / 1200)), "a", "b") is None

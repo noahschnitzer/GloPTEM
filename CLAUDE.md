@@ -168,7 +168,7 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 | Saving and loading a session | `Store` in `core/store.py` |
 | Sending a record to the browser | `Hub.publish` in `server/app.py` |
 | Reading the microscope | `connect` and `read_state` in `microscope/autoscript.py` |
-| Finding one image inside another | `match` and `to_record` in `matching/match.py` |
+| Finding one image inside another | `find` (with or without a selected region), `match` and `to_record` in `matching/match.py` |
 | Deciding what to image next to place an image | `linking_image` in `matching/linking.py` |
 | Test or demo data | `examples/session/records.jsonl` |
 | TypeScript record types | `ui/src/records.ts` (generated) |

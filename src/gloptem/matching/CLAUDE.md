@@ -5,11 +5,21 @@ belong on the specimen; that is the solver's job.
 
 | File | Job |
 |---|---|
-| `match.py` | `match` compares two images. `to_record` turns a good result into a `Match`, and a doubtful one into `None` |
+| `match.py` | `find` uses the region selected in GloPTEM, or searches the whole image. `match` compares two images around any prediction. `to_record` turns a good result into a `Match`, and a doubtful one into `None` |
 | `linking.py` | `linking_image` decides whether an image needs a linking image, and suggests its field of view |
 | `evaluate.py` | Scores the matcher on pairs with known answers |
 
 ## Using it
+
+`find(parent, child, region, scale)` is the usual way in. Pass `region` when the close-up was selected in GloPTEM, as
+(left, top, width, height) fractions of the parent. Pass `None` when it was not, such as a region picked in Velox.
+
+- It looks near the region first, then searches the whole parent if the child is not there. `near_region` says which.
+- Always pass `scale` from the pixel sizes if known, in case the close-up was not taken exactly as selected.
+- On real images, a region took about 1.4 s and placed 96 of 112. Without one it took about 11 s and placed 89. A full
+  search of a 2048-pixel image can take over a minute when both contrasts are tried.
+- If the region is found to be wrong, the result is still a normal match. Deciding that the specimen slipped is area
+  2's job.
 
 `match(parent, child, predicted, covariance)` takes two 2D arrays, the predicted child-to-parent transform, and
 how uncertain the child's predicted centre is, in parent pixels squared. It can take several seconds, so run it off
