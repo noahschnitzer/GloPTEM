@@ -180,10 +180,12 @@ def test_images_are_placed_as_they_arrive(session, tmp_path):
     pipeline.add([overview])
     assert [r.type for r in records] == ["acquisition", "solution"]
     pipeline.add([close])
-    assert [r.type for r in records[2:]] == ["acquisition", "match", "solution"]
+    assert [r.type for r in records[2:]] == ["acquisition", "solution", "match", "solution"]
     assert pipeline.add([close]) == []  # the same file again
+    first = next(p for p in records[3].placements if p.acquisition_id == "close")
+    assert first.support == "predicted"  # shown at once, then corrected
     last = records[-1]
-    assert last.version == 2 and last.reference_id == "overview"
+    assert last.version == 3 and last.reference_id == "overview"
     p = next(p for p in last.placements if p.acquisition_id == "close")
     assert np.hypot(*(np.array(p.position) - made.centres["close"])) < 5e-9
     assert set(previews.available(tmp_path)) == {"overview", "close"}
@@ -202,7 +204,7 @@ def test_a_restarted_session_carries_on(session, tmp_path):
     second.add([close])
     assert any(isinstance(r, Match) for r in after)
     solution = after[-1]
-    assert isinstance(solution, Solution) and solution.version == 2 and solution.reference_id == "overview"
+    assert isinstance(solution, Solution) and solution.version == 3 and solution.reference_id == "overview"
 
 
 def test_an_overview_taken_late_places_what_came_before_without_moving_the_map(session, tmp_path):

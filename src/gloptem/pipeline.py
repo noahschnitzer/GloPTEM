@@ -84,11 +84,9 @@ class Pipeline:
             if m.child_id not in self._matched:
                 self._accept(m)
         self._solve()
-        if self._compare:
-            self._match_images()
-        if self.solution is not None:
-            self._version = self.solution.version
-            self._publish(self.solution)
+        self._show()  # at once, from the stage and any drawn region; comparing images can take a minute
+        if self._compare and self._match_images():
+            self._show()
         return fresh
 
     def _add(self, record: AnyRecord) -> None:
@@ -99,12 +97,19 @@ class Pipeline:
         self._matched.add(m.child_id)
         self._add(m)
 
+    def _show(self) -> None:
+        if self.solution is not None:
+            self._version = self.solution.version
+            self._publish(self.solution)
+
     def _solve(self) -> None:
         # The first solution chooses the reference. Keeping it stops the whole map from moving later.
         reference = self.solution.reference_id if self.solution else None
         self.solution = solve(self._records, reference, self._version + 1) or self.solution
 
-    def _match_images(self) -> None:
+    def _match_images(self) -> bool:
+        """Whether anything new was matched."""
+        before = len(self._matched)
         images = sorted(
             (r for r in self.recordings.values() if r.images and _field(r)), key=_field, reverse=True
         )
@@ -122,6 +127,7 @@ class Pipeline:
                     self._accept(found)
                     self._solve()
                     break
+        return len(self._matched) > before
 
     def _match(self, parent: Recording, child: Recording) -> Match | None:
         p, a = parent.acquisition, child.acquisition
