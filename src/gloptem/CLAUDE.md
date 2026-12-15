@@ -7,10 +7,12 @@ core          imports nothing else from gloptem
 microscope    imports core
 server        imports core
 matching      imports core
+geometry      imports core
+simulate      imports core
 cli           imports any of them, and connects them
 ```
 
-- Keep it one-way. `core` never imports another area, and `microscope`, `server` and `matching` never import each other.
+- Keep it one-way. `core` never imports another area, and and the other areas never import each other.
   Anything that links areas belongs in `cli.py`, or is passed in, as `source` is to `create_app`.
 - Areas exchange records from `core/models.py`, not private classes or loose dictionaries.
 - `cli.py` imports `uvicorn`, the server and the microscope code inside functions. Keep it that way, so one
@@ -24,9 +26,7 @@ area, and check remote branches first in case someone has started. Add a `CLAUDE
 
 | Folder | Job | Must respect |
 |---|---|---|
-| `geometry/` | Forward model, calibration, solver | Reported stage positions are evidence, not the answer. Results are new `Solution` records |
 | `capture/` | Folder watcher, file readers, capture button | Only a person triggers an exposure. Take Velox stage positions from `original_metadata`; the mapped ones are rounded to 1 µm |
-| `simulate/` | Simulated specimen with known positions | Tests geometry. Does not imitate AutoScript |
 | `probe/` | Probe sharpness | Never delays or blocks placement |
 
 - Slow work, such as matching and solving, must not run on the server's event loop. See

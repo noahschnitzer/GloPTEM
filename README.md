@@ -3,8 +3,8 @@
 A live map of a STEM experiment. Every image, spectrum and diffraction pattern is placed where it belongs on
 the specimen, and stays there when the specimen tilts, the stage slips or the holder moves.
 
-**Status:** phase 0. Records, storage, server and map work with example data. Nothing has been run on the
-microscope, and no positions are calculated yet.
+**Status:** images are matched and placed on made-up sessions, and on a few real images by hand. Nothing has been
+run on the microscope, and real files cannot be opened as a session yet.
 
 | Start here | |
 |---|---|
@@ -28,6 +28,7 @@ python3 -m venv .venv
 |---|---|
 | `gloptem demo` | Play the example records into the map |
 | `gloptem open <session>` | View a saved session |
+| `gloptem simulate <session>` | Save a made-up session with a tilt and a slip, matched and solved. Takes about 30 seconds |
 | `gloptem check --host <scope-ip>` | Read the microscope state once. Read-only, but have the operator present |
 
 ## Develop
