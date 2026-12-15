@@ -223,7 +223,7 @@ def find(
     """Find the child near the region selected for it, if there was one, otherwise anywhere in the parent.
 
     region: (left, top, width, height) as fractions of the parent, as AutoScript takes them. None if it was
-        not selected in GloPTEM. If the child is not there, such as after a slip, the whole parent is searched.
+        not selected in GloPTEM. If the child is not there, as after a slip, all of the parent is searched.
     scale: parent pixels per child pixel, from their pixel sizes. Needed when there is no region to give it.
     rotation: of the child relative to the parent, in radians, as an angle in pixel coordinates.
     region_sigma: how far the child may be from the region, as a fraction of the region's size.
