@@ -10,7 +10,7 @@ This guide is our own summary. For full details, use the official manual that co
 
 Each of these gives a wrong answer without an error.
 
-1. **STEM defocus is two numbers.** The value on the microscope's screen is `focusing.stem.intensity.defocus` plus `focusing.stem.objective.defocus`. Read both. `read_state` and the example script read only the objective part so far.
+1. **STEM defocus is two numbers.** The value on the microscope's screen is `focusing.stem.intensity.defocus` plus `focusing.stem.objective.defocus`. Read both. `read_state` adds them, and the example script shows each.
 2. **There may be a second stage.** `specimen.piezo_stage` has its own position, separate from `specimen.stage.position`. If it is in use, the specimen can move while the main stage reading stays the same. We do not log it yet.
 3. **Beam shift is not in image or stage axes.** It is a raw coil value in metres, measured from the alignment origin, with no rotation applied. Its direction must be calibrated, and may change with scan rotation.
 4. **`==` on stage positions is approximate.** Positions within 1e-6 count as equal, which is 1 µm or 1 µrad. Compare `.x`, `.y` and so on yourself.

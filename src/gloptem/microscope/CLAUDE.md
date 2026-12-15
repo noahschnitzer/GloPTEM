@@ -12,6 +12,11 @@
 - Move the stage, or add code that takes an image without a person asking for it each time.
 - Guess a call name. If it is not in the guide or the installed client, say that it is unchecked.
 
+## The state log
+
+`StateLog` in `monitor.py` reads about once a second in its own thread and reconnects by itself. It never raises: a lost
+connection becomes a `gap` event. `gloptem live` runs it.
+
 ## Keep
 
 - `autoscript.py` is the only file that imports AutoScript, and does so inside `connect`. Everything else must
@@ -27,5 +32,5 @@
 3. Convert AutoScript objects to plain values in `read_state`, as `stage` and `beam_shift` are.
 4. Update `tests/test_microscope.py`, which counts the paths.
 
-`Optics.stigmator` is not read yet, because its path is unconfirmed. The example script has its own `PATHS` so
+`defocus` is the sum of two readings, and is left empty if either fails. The example script has its own `PATHS` so
 that it can run on a microscope PC without GloPTEM; do not merge the two.

@@ -106,91 +106,129 @@ def simulate(args: argparse.Namespace) -> None:
 
 def import_files(args: argparse.Namespace) -> None:
     """Make a session from microscope files: read them, match the images, and place everything."""
-    import numpy as np
-
-    from gloptem.capture.readers import ReadError, find_files, link, read
-    from gloptem.core import previews
-    from gloptem.core.models import Match, Session
-    from gloptem.geometry.solve import predicted_match, solve
-    from gloptem.matching.choose import search_area
-    from gloptem.matching.match import match, to_record
+    from gloptem.capture.readers import ReadError, find_files, read
+    from gloptem.core.models import AnyRecord, Match, Session
+    from gloptem.pipeline import Pipeline
 
     if (args.session / "session.sqlite").exists():
         sys.exit(f"{args.session} already holds a session")
-    recordings = {}
+    recordings = []
     for path in find_files(args.files):
         try:
-            recordings |= {r.acquisition.id: r for r in read(path)}  # copies of a file count once
+            recordings += read(path)
         except ReadError as e:
             print(f"Skipped {e}", file=sys.stderr)
-    linked, regions = link(list(recordings.values()))
-    linked.sort(key=lambda r: r.acquisition.time_start)
-    if not linked:
+    if not recordings:
         sys.exit("Nothing to import")
-    session = Session(name=args.session.name, operator=args.operator, specimen=args.specimen)
-    acquisitions = [r.acquisition for r in linked]
-    records = [session, *acquisitions, *regions]
-
-    def field(a) -> float:
-        return a.shape[0] * a.pixel_size[0] if a.shape and a.pixel_size else 0.0
-
-    solution = solve(records)
-    placed_by_region = {m.child_id for m in regions}
-    images = [r for r in linked if r.images and field(r.acquisition)]
-    images.sort(key=lambda r: -field(r.acquisition))
-    for n, child in enumerate(images if args.match and solution else []):
-        a = child.acquisition
-        wider = [r for r in images[:n] if field(r.acquisition) > 1.5 * field(a)]
-        if a.id in placed_by_region or not wider:
-            continue
-        for parent in reversed(wider[-3:]):  # the closest in size first
-            p = parent.acquisition
-            assert solution and p.shape and a.shape
-            expected = predicted_match(solution, p.id, a.id)
-            area = search_area(p.shape, a.shape, *expected) if expected else None
-            if area is None:
-                continue
-            shared = next((d for d in child.images if d in parent.images), None)
-            close = child.images[shared or next(iter(child.images))]()
-            wide = parent.images[shared or next(iter(parent.images))]()
-            contrast = "same" if shared else "either"
-            found = to_record(match(wide, close, *area, np.radians(1), 0.03, contrast), p.id, a.id)
-            if found is not None:
-                records.append(found)
-                solution = solve(records, reference_id=solution.reference_id)
-                break
-
+    matches = 0
     store = Store(args.session, create=True)
+
+    def publish(record: AnyRecord) -> None:
+        nonlocal matches
+        matches += isinstance(record, Match)
+        store.add(record)
+
     try:
-        for record in [*records, *([solution] if solution else [])]:
-            store.add(record)
-        for r in linked:
-            if r.images:
-                previews.save(args.session, r.acquisition.id, {d: load() for d, load in r.images.items()})
+        publish(Session(name=args.session.name, operator=args.operator, specimen=args.specimen))
+        pipeline = Pipeline(args.session, publish, compare_images=args.match)
+        added = pipeline.add(recordings)
     finally:
         store.close()
+    for line in report(pipeline, added):
+        print(line)
+    print(f"{len(added)} acquisitions, {matches} matches. View it with: gloptem open {args.session}")
 
-    placed = {p.acquisition_id: p for p in solution.placements} if solution else {}
-    for r in linked:
-        p = placed.get(r.acquisition.id)
-        where = (
-            f"{p.support} +-{1e9 * max(p.absolute[0][0], p.absolute[1][1]) ** 0.5:.3g} nm"
-            if p
-            else "not placed"
-        )
-        a = r.acquisition
-        print(f"{a.time_start:%Y-%m-%d %H:%M}  {a.modality:11} {a.name:40.40} {where}")
-        for warning in r.warnings:
-            print(f"{'':20}- {warning}")
-    count = sum(isinstance(r, Match) for r in records)
-    print(f"{len(linked)} acquisitions, {count} matches. View it with: gloptem open {args.session}")
+
+def report(pipeline, added) -> list[str]:
+    placed = {p.acquisition_id: p for p in pipeline.solution.placements} if pipeline.solution else {}
+    lines = []
+    for r in added:
+        a, p = r.acquisition, placed.get(r.acquisition.id)
+        spread = 1e9 * max(p.absolute[0][0], p.absolute[1][1]) ** 0.5 if p else 0
+        where = f"{p.support} +-{spread:.3g} nm" if p else "not placed"
+        lines.append(f"{a.time_start:%Y-%m-%d %H:%M}  {a.modality:11} {a.name:40.40} {where}")
+        lines += [f"{'':20}- {warning}" for warning in r.warnings]
+    return lines
+
+
+def live(args: argparse.Namespace) -> None:
+    """Follow a session as it happens: log the microscope, and place each file as it is saved."""
+    import threading
+    from datetime import UTC, datetime
+
+    from gloptem.capture.readers import ReadError, read
+    from gloptem.capture.watcher import Watcher
+    from gloptem.core.models import Acquisition, ClockOffset, Event, Session
+    from gloptem.microscope.autoscript import connect
+    from gloptem.microscope.monitor import StateLog
+    from gloptem.pipeline import Pipeline
+
+    if not args.host and not args.watch:
+        sys.exit("Give --host to log the microscope, --watch to follow a folder, or both")
+    resuming = (args.session / "session.sqlite").exists()
+    store = Store(args.session, create=True)
+    saved = [s.record for s in store.all()]
+    if not resuming:
+        store.add(Session(name=args.session.name, operator=args.operator, specimen=args.specimen))
+    offsets = {name: value for name, value in (("Velox", args.velox_clock), ("GMS", args.gms_clock)) if value}
+    for computer, offset in offsets.items():
+        store.add(ClockOffset(computer=computer, offset_s=offset))
+    began = next((r.recorded_at for r in saved if isinstance(r, Session)), datetime.now(UTC))
+
+    async def source(hub) -> None:
+        loop, stop = asyncio.get_running_loop(), threading.Event()
+
+        def publish(record) -> None:
+            loop.call_soon_threadsafe(hub.publish, record)
+
+        def problem(text: str) -> None:
+            print(text, file=sys.stderr)
+            publish(Event(time=datetime.now(UTC), kind="error", source="detected", detail=text))
+
+        log = StateLog(lambda: connect(args.host, args.microscope_port), publish, args.interval)
+        log.samples += [r for r in saved if r.type == "state"]
+
+        def follow() -> None:
+            pipeline = Pipeline(args.session, publish, lambda: list(log.samples), offsets)
+            again = []
+            for path in {r.source_path for r in saved if isinstance(r, Acquisition) and r.source_path}:
+                try:
+                    again += read(Path(path))
+                except ReadError as e:
+                    print(f"Could not reopen {e}", file=sys.stderr)
+            pipeline.restore(saved, again)
+            for recordings in Watcher(args.watch, began, problem).run(stop):
+                try:
+                    for line in report(pipeline, pipeline.add(recordings)):
+                        print(line)
+                except Exception as e:  # one bad file must not end the session
+                    problem(f"Could not place {recordings[0].acquisition.name}: {type(e).__name__}: {e}")
+
+        jobs = [threading.Thread(target=log.run, args=(stop,), daemon=True)] if args.host else []
+        jobs += [threading.Thread(target=follow, daemon=True)] if args.watch else []
+        for job in jobs:
+            job.start()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stop.set()
+            for job in jobs:
+                await asyncio.to_thread(job.join, 10)
+
+    print(f"{'Continuing' if resuming else 'Starting'} {args.session}. Press Ctrl+C to stop.")
+    try:
+        serve(store, args.port, source, args.session)
+    finally:
+        store.close()
 
 
 def check(args: argparse.Namespace) -> None:
     """Connect, read the state once and print it. Changes nothing and takes no images."""
-    from gloptem.microscope.autoscript import connect, read_state
+    from gloptem.microscope.autoscript import connect, describe, read_state
 
     with connect(args.host, args.microscope_port) as microscope:
+        for name, value in describe(microscope).items():
+            print(f"{name:22}{value}")
         print(read_state(microscope).model_dump_json(indent=2))
 
 
@@ -216,6 +254,21 @@ def main() -> None:
     p.add_argument("--specimen", default="")
     p.add_argument("--no-match", dest="match", action="store_false", help="place by stage and region only")
     p.set_defaults(run=import_files)
+
+    p = commands.add_parser("live", help="log the microscope and place files as they are saved; read-only")
+    p.add_argument("session", type=Path, help="new folder, or an earlier one to continue")
+    p.add_argument("--host", help="microscope address, to log its state")
+    p.add_argument("--microscope-port", type=int, default=7521)
+    p.add_argument("--interval", type=float, default=1.0, help="seconds between readings")
+    p.add_argument("--watch", type=Path, action="append", default=[], help="folder where files are saved")
+    p.add_argument(
+        "--velox-clock", type=float, default=0.0, help="seconds to add to the microscope PC's time"
+    )
+    p.add_argument("--gms-clock", type=float, default=0.0, help="seconds to add to the Gatan PC's time")
+    p.add_argument("--operator", default="")
+    p.add_argument("--specimen", default="")
+    p.add_argument("--port", type=int, default=8000)
+    p.set_defaults(run=live)
 
     p = commands.add_parser("simulate", help="save a made-up session with known true positions")
     p.add_argument("session", type=Path)

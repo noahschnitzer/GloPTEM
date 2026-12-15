@@ -422,6 +422,8 @@ def _velox_4d(path: Path) -> list[Recording]:
             element.clear()
         elif tag != "Images" and tag not in info and element.text:
             info[tag] = element.text.strip()  # the header comes first, so its values win
+    if count == 0:
+        raise ReadError(f"{path.name}: no patterns have been saved yet")
     began = datetime.fromisoformat(info["DateTimeWithTimeZone"])
     exposure = _positive(_number(info.get("ExposureTime")))
     side = round(count**0.5)

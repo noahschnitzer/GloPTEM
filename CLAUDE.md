@@ -17,7 +17,7 @@ The project is split into five areas so that people do not overlap. Each task be
 | 2 | Geometry and solver | Taken (FinHardy) | `src/gloptem/geometry/`, `src/gloptem/simulate/` |
 | 3 | Files and recording | Taken (FinHardy) | `src/gloptem/capture/` except `trigger.py`; session folders, previews, replay |
 | 4 | Matching and linking images | Taken (FinHardy) | `src/gloptem/matching/`, `src/gloptem/capture/trigger.py` |
-| 5 | Live microscope | Open | `src/gloptem/microscope/`, `docs/autoscript.md`, `examples/autoscript_read_state.py` |
+| 5 | Live microscope | Taken (FinHardy) | `src/gloptem/microscope/`, `docs/autoscript.md`, `examples/autoscript_read_state.py` |
 
 **Shared, owned by nobody:** `core/`, `server/app.py`, `cli.py`, `pyproject.toml`, `examples/session/` and the
 `CLAUDE.md` files. Make only the small change your area needs, and tell the user, so they can tell the team.
@@ -91,8 +91,8 @@ Gets files into a session safely, and makes a session possible to replay elsewhe
 - [~] Velox `.emd` reader: images, metadata and exact stage position. EDS and EELS maps are placed, not loaded
 - [~] GMS `.dm4` and `.dm3` reader: images, 4D-STEM and EELS, placed by the region drawn on their survey image
 - [~] Velox 4D-STEM (`.mrc` and `.xml`): read, but the files hold no stage position or scan size
-- [ ] Folder watcher that waits until a file is complete, and survives a bad one
-- [ ] Matching each file to the state log by time, with clock offsets and `state_match`
+- [~] Folder watcher that waits until a file is complete, and survives a bad one
+- [~] Matching each file to the state log by time, with clock offsets and `state_match`, when the file has no position
 - [~] Previews, and the server route that sends them. No tiles yet, so deep zoom into a large image is blurred
 - [ ] Session folder: `session.json`, `raw/`, `previews/`, and resuming after a crash
 - [ ] `gloptem close`: copy linked files in and write checksums
@@ -108,7 +108,7 @@ Finds where one image sits inside another, and gets the image that connects two 
 - [~] Matcher for nested images, giving a `Match` with its uncertainty, or nothing when not confident
 - [~] Scoring on image pairs with known answers: position error, wrong matches and time taken
 - [~] Choosing which images to compare, from their predicted positions: `gloptem import` does, live use does not yet
-- [ ] Running in the background, with results published as records
+- [~] Running in the background, with results published as records
 - [~] Safe handling of crystal lattices and featureless layers: refused, but alternatives are not listed yet
 - [ ] Matching across a few degrees of tilt, and after in situ changes
 - [ ] Lattice-level alignment, once the position is known to within half a repeat
@@ -125,15 +125,15 @@ the microscope connection (5).
 Everything that depends on the instrument, and what we learn from it.
 
 - [x] Reading the state once, and `gloptem check`. Tested with a fake, not yet on the microscope
-- [ ] State log, about once a second, with gaps recorded as gaps
+- [~] State log, about once a second, with gaps recorded as gaps. Tested only with a stand-in
 - [ ] One connection shared by polling and capture
-- [ ] `gloptem live`: connects the state log, folder watcher, matching and server
-- [ ] Detecting tilts from the state log, and recording them as events
-- [ ] First microscope session: plan, checklist and recorded data (see PLAN.md)
-- [ ] Calibration moves: written steps for the operator, and a record of what was done. The operator moves the
+- [~] `gloptem live`: connects the state log, folder watcher, matching and server. Tested only with a stand-in
+- [~] Detecting tilts from the state log, and recording them as events
+- [~] First microscope session: the checklist is in docs/session_checklist.md. Not done yet
+- [~] Calibration moves: the steps are in docs/session_checklist.md, but not yet a record of what was done. The operator moves the
       stage; our code never does
 - [ ] Answers to the open questions in `docs/autoscript.md`
-- [ ] Clock offsets between computers
+- [~] Clock offsets between computers: measured by hand and given to `gloptem live`
 
 **Not here:** calculating the calibration (2), reading `.emd` files (3), deciding when to capture (4), live display
 (1).
@@ -172,6 +172,8 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 | Sending a record to the browser | `Hub.publish` in `server/app.py` |
 | Reading the microscope | `connect` and `read_state` in `microscope/autoscript.py` |
 | Finding one image inside another | `find` (with or without a selected region), `match` and `to_record` in `matching/match.py` |
+| Following a live session | `StateLog` in `microscope/monitor.py`, `Watcher` in `capture/watcher.py` |
+| Taking new files through matching and solving | `Pipeline` in `pipeline.py` |
 | Reading a microscope file | `read` and `link` in `capture/readers.py` |
 | Whether two images are worth comparing | `search_area` in `matching/choose.py` |
 | Where a pixel lies on the specimen | `place` in `geometry/model.py` |
