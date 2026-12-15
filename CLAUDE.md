@@ -107,12 +107,12 @@ Finds where one image sits inside another, and gets the image that connects two 
 - [~] Scoring on image pairs with known answers: position error, wrong matches and time taken
 - [ ] Choosing which images to compare, from their predicted positions
 - [ ] Running in the background, with results published as records
-- [ ] Safe handling of crystal lattices and featureless layers
+- [~] Safe handling of crystal lattices and featureless layers: refused, but alternatives are not listed yet
 - [ ] Matching across a few degrees of tilt, and after in situ changes
 - [ ] Lattice-level alignment, once the position is known to within half a repeat
 - [ ] Deciding when a linking image is needed, and suggesting its field of view
 - [ ] Capture of that image when a person asks: exposure time first, TIFF saved, `Acquisition` recorded
-- [ ] Tests on real nested images
+- [~] Tests on real nested images: one pair checked by hand, none in the test suite
 
 **Not here:** fitting all positions together or choosing the final position (2), the button (1), opening files (3),
 the microscope connection (5).
