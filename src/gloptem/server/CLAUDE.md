@@ -1,0 +1,25 @@
+# Server
+
+It saves records and passes them to browsers. Geometry, matching and microscope calls belong in their own areas.
+
+## Keep
+
+- **`Hub.publish` is the way in.** It saves first, then sends. Calling `Store.add` directly means browsers never
+  see the record.
+- **Use `Hub` and `Store` only from the event loop.** Run slow work in a thread or process, then hand each result
+  back with `loop.call_soon_threadsafe(hub.publish, record)`.
+- **No `await` between the two marked lines in `Hub.listen`.** One would let a record be missed or sent twice.
+- **Each connection gets every saved record, then live ones.** The browser clears its state when it reconnects
+  and relies on this.
+- **The server listens on `127.0.0.1`, and checks `Host` and `Origin`.** These stop other websites from reaching
+  it, and later from triggering an exposure. Do not remove them or add permissive CORS to fix a connection.
+
+## Adding a route
+
+- Put it under `/api/`; the development server forwards nothing else.
+- Register it before the static files are mounted at `/`, because that mount catches everything after it.
+- `Origin` is checked only inside `/api/events`. Any new route that changes something needs the same check, and a
+  test for it.
+- Use models from `core`. Send images as previews or tiles, never as JSON.
+
+`static/` is built from `ui/` and ignored by git. Never edit or commit it.
