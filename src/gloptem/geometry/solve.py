@@ -1,0 +1,548 @@
+"""Fit every image's position together, from stage readings and matches.
+
+Each image has an unreported motion, a small rotation and a pixel-size correction; the specimen height is
+shared. The stage is only evidence: a match outweighs it, however far the specimen slipped. When matches
+contradict each other, the one whose removal leaves the most plausible story is set aside and reported.
+"""
+
+from collections import defaultdict, deque
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+import numpy as np
+
+from gloptem.core.models import (
+    Acquisition,
+    Affine,
+    AnyRecord,
+    Calibration,
+    Event,
+    Match,
+    MatchDecision,
+    Placement,
+    RelativeUncertainty,
+    Solution,
+    Surface,
+)
+from gloptem.geometry.model import Array, View, motion_for, place, view
+
+
+@dataclass(frozen=True)
+class Assumptions:
+    """How wrong each reading may be, one standard deviation. Guesses until the return test measures them."""
+
+    stage_move: float = 200e-9  # backlash after any move
+    stage_fraction: float = 0.02  # of the distance moved, or of the change in beam shift
+    tilt_move: float = 300e-9  # after any change of tilt
+    drift: float = 0.05e-9  # metres per second
+    settled: float = 2e-9  # between images with nothing moved
+    event: float = 500e-9  # cooling, refill, bias or a noticed slip
+    unknown_stage: float = 50e-6  # no usable stage reading
+    height: float = 1e-6  # from the tilt axis
+    scan_rotation: float = np.radians(1)
+    pixel_size: float = 0.03
+    match_floor: float = 0.2  # parent pixels; model errors that the matcher cannot know about
+
+
+CONFLICT = 23.5  # a good match exceeds this one time in ten thousand (chi-squared, four values)
+SET_ASIDE = 12.0  # how much more plausible the rest must become before a match is set aside or doubted
+CLOSE_CALL = 9.0  # other explanations within this of the best one are kept as alternatives
+DOUBT = 0.1  # weight given to the other explanation when a match is set aside, or believed against the odds
+# Motion far beyond its expected size costs little more, because slips do happen. Lower is more forgiving.
+TAIL_MOVED = 1.5  # after a stage move, tilt or event, a slip of any size is believable
+TAIL_STILL = 4.0  # with nothing moved, a sudden jump may be a wrong match
+CHI2_95 = 5.99  # 95% of a two-dimensional normal distribution lies within this
+N = 4  # unknowns for each image: motion x, motion y, rotation, pixel size
+UNIT = np.array([1e-8, 1e-8, 1e-3, 1e-3])  # typical size of each, to keep the fit well balanced
+HEIGHT_UNIT = 1e-7
+
+
+def solve(
+    records: Iterable[AnyRecord],
+    reference_id: str | None = None,
+    version: int = 1,
+    assume: Assumptions | None = None,
+) -> Solution | None:
+    """Place every acquisition. None if there is no image to act as the reference.
+
+    reference_id: the overview that defines the map. Keep passing the same one, or the whole map moves.
+        By default, the widest image.
+    """
+    records = list(records)
+    acquisitions = {r.id: r for r in records if isinstance(r, Acquisition)}
+    calibrations = {r.scan_system: r for r in records if isinstance(r, Calibration)}  # the latest applies
+    views = {i: view(a, calibrations.get(a.scan_system)) for i, a in acquisitions.items()}
+    imaged = {i: v for i, v in views.items() if v.pixel is not None}
+    if reference_id is None:
+        if not imaged:
+            return None
+        reference_id = max(imaged, key=lambda i: _field(imaged[i]))
+    if reference_id not in imaged:
+        raise ValueError(f"reference {reference_id!r} is not an image with a pixel size")
+
+    decided = {r.match_id: r.accepted for r in records if isinstance(r, MatchDecision)}
+    matches = [
+        r
+        for r in records
+        if isinstance(r, Match) and decided.get(r.id, True) and {r.parent_id, r.child_id} <= imaged.keys()
+    ]
+    trusted = {i for i, accepted in decided.items() if accepted}
+    events = [r.time.timestamp() for r in records if isinstance(r, Event) and r.kind in _UPSETS]
+
+    problem = _Problem(
+        views, reference_id, _links(acquisitions, views, events, assume or Assumptions()), assume
+    )
+    used, conflicts, doubts, fit = _settle(problem, matches, trusted)
+    return _solution(problem, acquisitions, used, conflicts, doubts, fit, version)
+
+
+_UPSETS = {"slip", "cooling", "refill", "bias"}
+
+
+def _field(v: View) -> float:
+    assert v.pixel is not None
+    return float(np.linalg.norm(v.pixel, axis=0) @ v.centre)
+
+
+@dataclass(frozen=True)
+class _Link:
+    """How far unreported motion may change between two acquisitions."""
+
+    before: str
+    after: str
+    sigma: float
+    tail: float
+
+    def cost(self, r: Array) -> float:
+        return float(self.tail * np.log1p(r @ r / self.tail))
+
+
+def _links(acquisitions, views: dict[str, View], events: list[float], assume: Assumptions) -> list[_Link]:
+    links: list[_Link] = []
+    latest: View | None = None
+    usable = False
+    for after in sorted(views.values(), key=lambda v: v.time):
+        a = acquisitions[after.id]
+        survey = views.get(a.survey_id) if a.survey_id != after.id else None
+        before = survey or latest
+        # An image whose stage position is unknown must not cut later ones off from what came before it.
+        good = after.stage is not None and after.certain_state
+        # A scan drawn on a survey is off-centre because of where it was drawn, not because the specimen
+        # moved, so later images must not follow it.
+        if a.survey_id is None and (latest is None or good or not usable):
+            latest, usable = after, good
+        if before is None:
+            continue
+        gap = abs(after.time - before.time)
+        still = variance = assume.settled**2 + (assume.drift * gap) ** 2
+        if before.stage is None or after.stage is None or not (before.certain_state and after.certain_state):
+            variance += assume.unknown_stage**2
+        else:
+            # With axes only assumed, a move may have been in any direction.
+            fraction = assume.stage_fraction if before.calibrated and after.calibrated else 1.0
+            moved = float(np.linalg.norm(after.stage - before.stage))
+            variance += (fraction * np.linalg.norm(after.beam - before.beam)) ** 2
+            if moved > 1e-9:
+                variance += assume.stage_move**2 + (fraction * moved) ** 2
+        if np.abs(after.tilt_angles - before.tilt_angles).max() > np.radians(0.05):
+            variance += assume.tilt_move**2
+        low, high = sorted((before.time, after.time))
+        variance += assume.event**2 * sum(low < t <= high for t in events)
+        if survey is not None and not _same_scan(a, acquisitions[survey.id]) and survey.pixel is not None:
+            variance += (_field(survey) / 2) ** 2  # anywhere in the survey, unless its region was recorded
+        tail = TAIL_MOVED if variance > still else TAIL_STILL
+        links.append(_Link(before.id, after.id, float(np.sqrt(variance)), tail))
+    return links
+
+
+def _same_scan(a: Acquisition, b: Acquisition) -> bool:
+    """Such as an EDS map and the image recorded with it."""
+    return a.shape == b.shape and a.pixel_size == b.pixel_size
+
+
+@dataclass
+class _Fit:
+    x: Array
+    information: Array
+    cost: float
+    strain: dict[str, float]  # chi-squared of each match
+
+
+class _Problem:
+    def __init__(
+        self, views: dict[str, View], reference: str, links: list[_Link], assume: Assumptions | None
+    ):
+        self.views, self.reference, self.links = views, reference, links
+        self.assume = assume or Assumptions()
+        self.index = {i: k for k, i in enumerate(j for j in views if j != reference)}
+        self.size = N * len(self.index) + 1
+        # An unreported stage position is taken as unchanged; its link is loose enough to allow anything.
+        order = sorted(views.values(), key=lambda v: v.time)
+        self.stage: dict[str, Array | None] = {}
+        last = views[reference].stage
+        for v in order:
+            last = v.stage if v.stage is not None else last
+            self.stage[v.id] = last
+
+    def unknowns(self, x: Array, i: str) -> Array:
+        if i == self.reference:
+            return np.zeros(N)
+        k = N * self.index[i]
+        return x[k : k + N] * UNIT
+
+    def surface(self, x: Array) -> Surface:
+        return Surface(height=float(x[-1] * HEIGHT_UNIT))
+
+    def place(self, x: Array, i: str) -> tuple[Array, Array | None]:
+        dx, dy, turn, stretch = self.unknowns(x, i)
+        return place(
+            self.views[i],
+            self.views[self.reference],
+            np.array([dx, dy]),
+            turn,
+            stretch,
+            self.surface(x),
+            self.stage[i],
+        )
+
+    def columns(self, *ids: str, height: bool = True) -> Array:
+        own = [np.arange(N) + N * self.index[i] for i in ids if i != self.reference]
+        return np.concatenate([*own, [self.size - 1] if height else []]).astype(int)
+
+    # Residuals, each divided by its standard deviation ------------------------------------------------------
+
+    def match_residual(self, x: Array, m: Match) -> Array:
+        _, parent = self.place(x, m.parent_id)
+        middle, child = self.place(x, m.child_id)
+        assert parent is not None and child is not None
+        told = np.array(m.child_to_parent)
+        centre = self.views[m.child_id].centre
+        off = np.linalg.solve(parent[:, :2], middle - parent[:, 2]) - told @ [*centre, 1]
+        covariance = np.array(m.covariance) + self.assume.match_floor**2 * np.eye(2)
+        whitened = np.linalg.solve(np.linalg.cholesky(covariance), off)
+        ratio = np.linalg.solve(parent[:, :2], child[:, :2]) @ np.linalg.inv(told[:, :2])
+        half = np.abs(told[:, :2] @ centre).max()  # of the child, in parent pixels
+        spread = np.sqrt(np.trace(covariance) / 2) / half * (20 if m.method == "manual" else 1)
+        turn, stretch = (ratio[1, 0] - ratio[0, 1]) / 2, (ratio[0, 0] + ratio[1, 1]) / 2 - 1
+        return np.array([*whitened, turn / spread, stretch / spread])
+
+    def link_residual(self, x: Array, link: _Link) -> Array:
+        return (self.unknowns(x, link.after)[:2] - self.unknowns(x, link.before)[:2]) / link.sigma
+
+    # Fitting ------------------------------------------------------------------------------------------------
+
+    def start(self, matches: list[Match]) -> Array:
+        """Follow the matches out from the reference, best first, so that any size of slip is a fair start."""
+        x = np.zeros(self.size)
+        tree = _tree(matches, self.reference)
+        reached = {self.reference}
+        for link in _outward(self.links, self.reference):
+            self._carry(x, *link)
+        for m, known, new in tree:
+            reached.add(new)
+            self._attach(x, m, known, new)
+        for known, new in _outward(self.links, self.reference):
+            if new not in reached:
+                self._carry(x, known, new)
+        for m, known, new in _tree([m for m in matches if not {m.parent_id, m.child_id} <= reached], None):
+            self._attach(x, m, known, new)
+        return x
+
+    def _carry(self, x: Array, known: str, new: str) -> None:
+        if new != self.reference:
+            k = N * self.index[new]
+            x[k : k + 2] = self.unknowns(x, known)[:2] / UNIT[:2]
+
+    def _attach(self, x: Array, m: Match, known: str, new: str) -> None:
+        if new == self.reference:
+            return
+        told = np.vstack([m.child_to_parent, [0, 0, 1]])
+        to_known = told if new == m.child_id else np.linalg.inv(told)
+        _, placed = self.place(x, known)
+        _, now = self.place(x, new)
+        assert placed is not None and now is not None
+        wanted = placed @ to_known
+        ratio = wanted[:, :2] @ np.linalg.inv(now[:, :2])
+        position = wanted @ [*self.views[new].centre, 1]
+        k = N * self.index[new]
+        v, reference = self.views[new], self.views[self.reference]
+        motion = motion_for(v, reference, position, self.surface(x), self.stage[new])
+        turn = (ratio[1, 0] - ratio[0, 1]) / 2
+        x[k : k + N] = np.array([*motion, turn, np.sqrt(abs(np.linalg.det(ratio))) - 1]) / UNIT
+
+    def fit(self, matches: list[Match]) -> _Fit:
+        x = self.start(matches)
+        limits = np.tile([0, 0, self.assume.scan_rotation, self.assume.pixel_size], len(self.index))
+        prior = np.zeros(self.size)
+        np.divide(np.tile(UNIT, len(self.index)), limits, out=prior[:-1], where=limits > 0)
+        prior[-1] = HEIGHT_UNIT / self.assume.height
+        information = np.eye(self.size)
+        for _ in range(30):
+            information = np.diag(prior**2)
+            gradient = prior**2 * x
+            for link in self.links:
+                r = self.link_residual(x, link)
+                weight = 1 / (1 + r @ r / link.tail)
+                for i, sign in ((link.after, 1), (link.before, -1)):
+                    if i == self.reference:
+                        continue
+                    k = N * self.index[i] + np.arange(2)
+                    j = sign * UNIT[:2] / link.sigma
+                    gradient[k] += weight * j * r
+                    information[k, k] += weight * j**2
+                if self.reference not in (link.after, link.before):
+                    a, b = (N * self.index[i] + np.arange(2) for i in (link.after, link.before))
+                    cross = weight * (UNIT[:2] / link.sigma) ** 2
+                    information[a, b] -= cross
+                    information[b, a] -= cross
+            for m in matches:
+                where = self.columns(m.parent_id, m.child_id)
+                r, j = _slope(lambda y, m=m: self.match_residual(y, m), x, where)
+                gradient[where] += j.T @ r
+                information[np.ix_(where, where)] += j.T @ j
+            step = -np.linalg.solve(information, gradient)
+            x = x + step
+            if np.abs(step).max() < 1e-3:
+                break
+        cost = float(((prior * x) ** 2).sum())
+        for link in self.links:
+            r = self.link_residual(x, link)
+            cost += link.cost(r)
+        strain = {m.id: float(r @ r) for m in matches for r in [self.match_residual(x, m)]}
+        return _Fit(x, information, cost + sum(strain.values()), strain)
+
+
+def _slope(f, x: Array, where: Array, h: float = 1e-2) -> tuple[Array, Array]:
+    """Value of f, and its derivative in the given columns only."""
+    columns = []
+    for k in where:
+        up, down = x.copy(), x.copy()
+        up[k] += h
+        down[k] -= h
+        columns.append((f(up) - f(down)) / (2 * h))
+    return f(x), np.column_stack(columns)
+
+
+def _outward(links: list[_Link], start: str) -> list[tuple[str, str]]:
+    """Links as (known, new) pairs, spreading from the start."""
+    near = defaultdict(list)
+    for k in links:
+        near[k.before].append(k.after)
+        near[k.after].append(k.before)
+    seen, queue, out = {start}, deque([start]), []
+    while queue:
+        known = queue.popleft()
+        for new in near[known]:
+            if new not in seen:
+                seen.add(new)
+                queue.append(new)
+                out.append((known, new))
+    return out
+
+
+def _tree(matches: list[Match], start: str | None) -> list[tuple[Match, str, str]]:
+    """The most precise matches that connect everything they can, as (match, known, new), from the start.
+
+    With no start, begins anew in each separate group.
+    """
+    ranked = sorted(matches, key=lambda m: np.trace(np.array(m.covariance)))
+    parts: dict[str, str] = {}
+
+    def root(i: str) -> str:
+        while parts.setdefault(i, i) != i:
+            i = parts[i]
+        return i
+
+    near = defaultdict(list)
+    for m in ranked:
+        a, b = root(m.parent_id), root(m.child_id)
+        if a != b:
+            parts[a] = b
+            near[m.parent_id].append((m, m.child_id))
+            near[m.child_id].append((m, m.parent_id))
+    out, seen = [], set()
+    for first in [start] if start is not None else list(near):
+        if first in seen:
+            continue
+        seen.add(first)
+        queue = deque([first])
+        while queue:
+            known = queue.popleft()
+            for m, new in near[known]:
+                if new not in seen:
+                    seen.add(new)
+                    queue.append(new)
+                    out.append((m, known, new))
+    return out
+
+
+@dataclass(frozen=True)
+class _Doubt:
+    """Another explanation that the data did not rule out."""
+
+    chosen: Array
+    other: Array
+    weight: float
+
+
+def _settle(problem: _Problem, matches: list[Match], trusted: set[str]):
+    """Fit, setting aside matches that contradict others. A match that only implies a sudden jump is believed,
+    because specimens do jump, but the doubt is kept until another match confirms it."""
+    used, conflicts, doubts = list(matches), [], []
+    fit = problem.fit(used)
+
+    def without(suspects: list[Match]) -> list[tuple[Match, _Fit]]:
+        return [(m, problem.fit([u for u in used if u is not m])) for m in suspects if m.id not in trusted]
+
+    while strained := [m for m in used if fit.strain[m.id] > CONFLICT]:
+        worst = max(strained, key=lambda m: fit.strain[m.id])
+        # Any match on the loop that the worst one closes could be the wrong one.
+        trials = without([worst, *_path(used, worst)])
+        if not trials:
+            break
+        dropped, best = min(trials, key=lambda t: t[1].cost)
+        if fit.cost - best.cost < SET_ASIDE:
+            break
+        doubts.append(_Doubt(best.x, fit.x, DOUBT))
+        for m, other in trials:
+            if m is not dropped and other.cost - best.cost < CLOSE_CALL:
+                doubts.append(_Doubt(best.x, other.x, float(np.exp((best.cost - other.cost) / 2))))
+        used = [u for u in used if u is not dropped]
+        conflicts.append(dropped)
+        fit = best
+
+    jumps = [k for k in problem.links if k.cost(problem.link_residual(fit.x, k)) > SET_ASIDE]
+    ends = {i for k in jumps for i in (k.before, k.after)}
+    for _, other in without([m for m in used if {m.parent_id, m.child_id} & ends]):
+        if fit.cost - other.cost > SET_ASIDE:
+            doubts.append(_Doubt(fit.x, other.x, DOUBT))
+    return used, conflicts, doubts, fit
+
+
+def _path(matches: list[Match], closing: Match) -> list[Match]:
+    """The shortest chain of other matches between the two images of this one."""
+    near = defaultdict(list)
+    for m in matches:
+        if m is not closing:
+            near[m.parent_id].append((m, m.child_id))
+            near[m.child_id].append((m, m.parent_id))
+    came: dict[str, tuple[Match, str] | None] = {closing.parent_id: None}
+    queue = deque([closing.parent_id])
+    while queue:
+        known = queue.popleft()
+        for m, new in near[known]:
+            if new not in came:
+                came[new] = (m, known)
+                queue.append(new)
+    chain, at = [], closing.child_id
+    while (step := came.get(at)) is not None:
+        chain.append(step[0])
+        at = step[1]
+    return chain
+
+
+def _solution(problem: _Problem, acquisitions, used, conflicts, doubts, fit: _Fit, version: int) -> Solution:
+    x, reference = fit.x, problem.reference
+    spread = np.linalg.inv(fit.information)
+    neighbours, disputed = defaultdict(list), defaultdict(list)
+    for group, into in ((used, neighbours), (conflicts, disputed)):
+        for m in group:
+            into[m.parent_id].append((m, m.child_id))
+            into[m.child_id].append((m, m.parent_id))
+    joined = {new: m for m, _, new in _tree(used, reference)}
+
+    def covariance(where: Array, f) -> tuple:
+        _, j = _slope(f, x, where)
+        c = j @ spread[np.ix_(where, where)] @ j.T
+        xy = float(c[0, 1] + c[1, 0]) / 2
+        return ((float(c[0, 0]), xy), (xy, float(c[1, 1])))
+
+    placements = []
+    for i in acquisitions:
+        position, affine = problem.place(x, i)
+        v = problem.views[i]
+        alone, alone_affine = (
+            (None, None) if v.stage is None else place(v, problem.views[reference], np.zeros(2))
+        )
+        if i == reference:
+            support = "reference"
+        elif i in joined:
+            support = "manual" if any(m.method == "manual" for m, _ in neighbours[i]) else "matched"
+        else:
+            support = "predicted"
+        absolute, alternatives = ((0.0, 0.0), (0.0, 0.0)), []
+        if i != reference:
+            absolute = covariance(problem.columns(i), lambda y, i=i: problem.place(y, i)[0])
+            absolute, alternatives = _admit(problem, i, position, absolute, doubts)
+        placements.append(
+            Placement(
+                acquisition_id=i,
+                position=_pair(position),
+                pixel_to_specimen=_affine(affine),
+                stage_position=None if alone is None else _pair(alone),
+                stage_pixel_to_specimen=_affine(alone_affine),
+                support=support,
+                absolute=absolute,
+                relative=tuple(
+                    RelativeUncertainty(
+                        to_id=other,
+                        covariance=covariance(
+                            problem.columns(i, other),
+                            lambda y, i=i, o=other: problem.place(y, i)[0] - problem.place(y, o)[0],
+                        ),
+                    )
+                    for other in dict.fromkeys(o for _, o in neighbours[i])
+                ),
+                unreported_motion=None if i == reference else _pair(problem.unknowns(x, i)[:2]),
+                alternatives=tuple(alternatives),
+                conflicting_match_ids=tuple(m.id for m, _ in disputed[i]),
+            )
+        )
+    surface = problem.surface(x).model_copy(
+        update={"height_sigma": float(np.sqrt(spread[-1, -1])) * HEIGHT_UNIT}
+    )
+    return Solution(
+        version=version,
+        reference_id=reference,
+        surface=surface,
+        match_ids=tuple(m.id for m in used),
+        placements=tuple(placements),
+    )
+
+
+def _admit(problem: _Problem, i: str, position: Array, covariance, doubts: list[_Doubt]):
+    """Widen the uncertainty to cover explanations not ruled out, and list where they put the image."""
+    total, others = np.array(covariance), []
+    for d in doubts:
+        step = problem.place(d.other, i)[0] - problem.place(d.chosen, i)[0]
+        if step @ np.linalg.solve(np.array(covariance), step) > CHI2_95:
+            total = total + min(d.weight, 1.0) * np.outer(step, step)
+            others.append(_pair(position + step))
+    xy = float(total[0, 1])
+    return ((float(total[0, 0]), xy), (xy, float(total[1, 1]))), others
+
+
+def _pair(v: Array) -> tuple[float, float]:
+    return float(v[0]), float(v[1])
+
+
+def _affine(m: Array | None) -> Affine | None:
+    if m is None:
+        return None
+    (a, b, tx), (c, d, ty) = m.tolist()
+    return (a, b, tx), (c, d, ty)
+
+
+def predicted_match(solution: Solution, parent_id: str, child_id: str) -> tuple[Array, Array] | None:
+    """Where the child should be in the parent: child-to-parent transform, and the covariance of its centre.
+
+    In parent pixels, ready for matching. None if either has no real-space pixels.
+    """
+    placed = {p.acquisition_id: p for p in solution.placements}
+    parent, child = placed[parent_id], placed[child_id]
+    if parent.pixel_to_specimen is None or child.pixel_to_specimen is None:
+        return None
+    p, c = np.array(parent.pixel_to_specimen), np.array(child.pixel_to_specimen)
+    back = np.linalg.inv(p[:, :2])
+    told = np.column_stack([back @ c[:, :2], back @ (c[:, 2] - p[:, 2])])
+    return told, back @ (np.array(parent.absolute) + np.array(child.absolute)) @ back.T

@@ -1,0 +1,89 @@
+"""Notice new microscope files once they are completely written.
+
+Looks at the folder every so often rather than asking the operating system for changes, because that also
+works on network drives.
+"""
+
+import threading
+import time
+from collections.abc import Callable, Iterator
+from datetime import datetime
+from pathlib import Path
+
+from gloptem.capture.readers import ReadError, Recording, find_files, read
+
+
+class Watcher:
+    """Finds files saved since a given time, so that nothing is missed if GloPTEM is restarted."""
+
+    def __init__(
+        self,
+        folders: list[Path],
+        since: datetime,
+        problem: Callable[[str], None] = print,
+        settle: float = 3.0,
+        patience: float = 600.0,
+    ):
+        # The file server's clock may be a little behind.
+        self._folders, self._since, self._problem = folders, since.timestamp() - 60, problem
+        self._settle = settle  # seconds a file must stay the same size
+        self._patience = patience  # seconds to keep trying a file that cannot be read
+        self._seen: dict[Path, tuple[tuple, float]] = {}  # what it looked like, and since when
+        self._done: dict[Path, tuple] = {}
+        self._missing: set[Path] = set()
+
+    def run(self, stop: threading.Event, interval: float = 1.0) -> Iterator[list[Recording]]:
+        while not stop.is_set():
+            yield from self.look()
+            stop.wait(interval)
+
+    def look(self) -> Iterator[list[Recording]]:
+        """Read whatever has become ready since the last look, oldest first."""
+        now = time.monotonic()
+        for path, state in sorted(self._changed().items(), key=lambda item: item[1][1]):
+            known, since = self._seen.get(path, (None, now))
+            if known != state:
+                self._seen[path] = (state, now)
+                continue
+            waited = now - since
+            if waited < self._settle:
+                continue
+            try:
+                if path.suffix.lower() == ".mrc" and path.stem.startswith("Velox-") and len(state) < 4:
+                    raise ReadError(f"{path.name}: its .xml file has not been saved yet")
+                recordings = read(path)
+            except ReadError as e:
+                # A large scan can keep its full size while it is still being filled in, so keep trying.
+                if waited > self._patience:
+                    self._finish(path, state)
+                    self._problem(f"Gave up on {e}")
+                continue
+            self._finish(path, state)
+            yield recordings
+
+    def _finish(self, path: Path, state: tuple) -> None:
+        self._done[path] = state
+        del self._seen[path]
+
+    def _changed(self) -> dict[Path, tuple]:
+        found = {}
+        for folder in self._folders:
+            if not folder.is_dir():
+                if folder not in self._missing:
+                    self._missing.add(folder)
+                    self._problem(f"Cannot reach {folder}. Still trying.")
+                continue
+            self._missing.discard(folder)
+            for path in find_files([folder]):
+                try:
+                    info = path.stat()
+                    state = (info.st_size, info.st_mtime)
+                    beside = path.with_suffix(".xml")
+                    if beside.exists():
+                        more = beside.stat()
+                        state += (more.st_size, more.st_mtime)
+                except OSError:
+                    continue  # renamed or removed just now
+                if info.st_mtime >= self._since and self._done.get(path) != state:
+                    found[path] = state
+        return found

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { FLAG_COLOUR, FLAG_TEXT, type Flag, placementFlags } from "./flags";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
@@ -78,7 +78,7 @@ function Details({ acquisition: a, placement: p, signals, signal, onSignal, flag
   );
 }
 
-export function App() {
+export function App({settings}: {settings?: ReactNode}) {
   const { state, connected } = useSession();
   const [stageOnly, setStageOnly] = useState(false);
   const [selected, setSelected] = useState<string>();
@@ -135,6 +135,7 @@ export function App() {
             </select>
           </label>
         )}
+        {settings}
         <span className={connected ? "status" : "status lost"} role="status">
           {connected ? "Connected" : "Connection lost, retrying"}
         </span>

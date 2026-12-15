@@ -1,0 +1,200 @@
+import numpy as np
+import pytest
+
+from gloptem.matching.choose import search_area
+from gloptem.matching.evaluate import cut_pair, lamella, lattice_only, layers_only
+from gloptem.matching.match import find, match, to_record
+
+
+def run(pair):
+    return match(pair.parent, pair.child, pair.predicted, pair.covariance)
+
+
+@pytest.fixture(scope="module")
+def specimen():
+    return lamella(np.random.default_rng(7), 1536)
+
+
+def test_whole_pixel_crop_is_found_exactly(specimen):
+    """The answer here comes from slicing an array, so it does not rely on the pair generator."""
+    parent = specimen[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3))
+    child = specimen[400:720, 480:880]  # rows 400 on, columns 480 on: not square, to catch swapped axes
+    truth = np.array([[0.25, 0, 120], [0, 0.25, 100]])
+    attempt = match(parent, child, truth + [[0, 0, 4], [0, 0, -3]], np.eye(2) * 9)
+    assert attempt is not None and attempt.reason == ""
+    corners = np.array([[0, 400, 0, 400], [0, 0, 320, 320], [1, 1, 1, 1]])
+    np.testing.assert_allclose(attempt.child_to_parent @ corners, truth @ corners, atol=0.2)
+
+
+def test_rotated_noisy_images_land_within_the_target(specimen):
+    rng = np.random.default_rng(11)
+    accepted = 0
+    for _ in range(6):
+        pair = cut_pair(specimen, rng, "lamella")
+        attempt = run(pair)
+        if attempt is None or attempt.reason:
+            continue
+        accepted += 1
+        middle = [pair.child.shape[1] / 2, pair.child.shape[0] / 2, 1]
+        assert np.hypot(*((attempt.child_to_parent - pair.truth) @ middle)) < 2
+    assert accepted >= 4
+
+
+@pytest.mark.parametrize("make", [lattice_only, layers_only])
+def test_repeating_specimens_are_refused(make):
+    rng = np.random.default_rng(5)
+    for _ in range(3):
+        assert to_record(run(cut_pair(make(rng, 1536), rng, "")), "a", "b") is None
+
+
+def test_an_image_from_elsewhere_is_refused(specimen):
+    rng = np.random.default_rng(3)
+    for _ in range(3):
+        assert to_record(run(cut_pair(specimen, rng, "", absent=True)), "a", "b") is None
+
+
+@pytest.mark.parametrize("blank", ["parent", "child"])
+def test_blank_images_are_refused(specimen, blank):
+    images = {"parent": specimen[::4, ::4], "child": specimen[400:720, 480:800]}
+    images[blank] = np.zeros_like(images[blank])
+    predicted = [[0.25, 0, 120], [0, 0.25, 100]]
+    assert to_record(match(**images, predicted=predicted, covariance=np.eye(2) * 9), "a", "b") is None
+
+
+def test_a_child_too_small_to_compare_is_refused(specimen):
+    assert match(specimen, specimen[:200, :200], [[0.05, 0, 500], [0, 0.05, 500]], np.eye(2)) is None
+
+
+def test_unreadable_pixels_are_an_error(specimen):
+    bad = specimen[:400, :400].copy()
+    bad[0, 0] = np.nan
+    with pytest.raises(ValueError, match="NaN"):
+        match(specimen, bad, [[0.25, 0, 100], [0, 0.25, 100]], np.eye(2))
+
+
+def test_an_accepted_match_becomes_a_record(specimen):
+    parent = specimen[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3))
+    predicted = [[0.25, 0, 121], [0, 0.25, 99]]
+    record = to_record(match(parent, specimen[400:720, 480:880], predicted, np.eye(2) * 4), "wide", "close")
+    assert record is not None
+    assert (record.parent_id, record.child_id, record.method) == ("wide", "close", "correlation")
+
+
+def test_a_large_child_is_searched_small_then_adjusted_at_full_size(specimen):
+    parent = specimen.reshape(768, 2, 768, 2).mean(axis=(1, 3))
+    child = specimen[300:1000, 200:900]
+    truth = np.array([[0.5, 0, 100], [0, 0.5, 150]])
+    attempt = match(parent, child, truth + [[0, 0, 9], [0, 0, -7]], np.eye(2) * 36)
+    assert attempt is not None and attempt.reason == ""
+    np.testing.assert_allclose(attempt.child_to_parent @ [350, 350, 1], truth @ [350, 350, 1], atol=0.2)
+
+
+def test_the_unscanned_part_of_a_stopped_scan_is_ignored(specimen):
+    parent = specimen[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3))
+    parent[200:] = 0  # the child reaches row 180
+    predicted = [[0.25, 0, 124], [0, 0.25, 97]]
+    attempt = match(parent, specimen[400:720, 480:880], predicted, np.eye(2) * 9)
+    assert attempt is not None and attempt.reason == ""
+    np.testing.assert_allclose(attempt.child_to_parent @ [200, 160, 1], [170, 140], atol=0.2)
+
+
+def test_a_scale_far_from_the_prediction_is_refused(specimen):
+    parent = specimen[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3))
+    middle = np.array([170, 140])
+    linear = np.eye(2) * 0.25 * 0.92
+    predicted = np.column_stack([linear, middle - linear @ [200, 160]])
+    attempt = match(parent, specimen[400:720, 480:880], predicted, np.eye(2) * 4, scale_sigma=0.01)
+    assert to_record(attempt, "a", "b") is None
+
+
+def test_a_bright_edge_does_not_outweigh_small_landmarks():
+    """A thick lamella edge fixes one direction only, so faint particles must fix the other."""
+    rng = np.random.default_rng(2)
+    y, x = np.mgrid[0:1600, 0:1600]
+    scene = 60 * np.exp((x - 1600) / 120.0)
+    for cx, cy in rng.uniform(100, 1500, (60, 2)):
+        scene += 3 * np.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * 14.0**2))
+    parent = scene.reshape(400, 4, 400, 4).mean(axis=(1, 3)) + rng.normal(size=(400, 400)) * 0.7
+    child = scene[500:1140, 940:1580] + rng.normal(size=(640, 640)) * 2
+    truth = np.array([315, 205])  # where the child's centre belongs
+    attempt = match(parent, child, [[0.25, 0, 235 + 9], [0, 0.25, 125 - 14]], np.eye(2) * 100)
+    assert attempt is not None and attempt.reason == ""
+    np.testing.assert_allclose(attempt.child_to_parent @ [320, 320, 1], truth, atol=1)
+
+
+def test_reversed_contrast_is_found_only_when_allowed(specimen):
+    parent = specimen[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3))
+    child = -specimen[400:720, 480:880]
+    predicted = [[0.25, 0, 124], [0, 0.25, 97]]
+    assert to_record(match(parent, child, predicted, np.eye(2) * 9), "a", "b") is None
+    for contrast in ("reversed", "either"):
+        attempt = match(parent, child, predicted, np.eye(2) * 9, contrast=contrast)
+        assert attempt is not None and attempt.reason == "" and attempt.reversed
+        np.testing.assert_allclose(attempt.child_to_parent @ [200, 160, 1], [170, 140], atol=0.2)
+    ordinary = match(parent, -child, predicted, np.eye(2) * 9, contrast="either")
+    assert ordinary is not None and ordinary.reason == "" and not ordinary.reversed
+
+
+@pytest.mark.parametrize("make", [lattice_only, layers_only])
+def test_trying_both_contrasts_does_not_make_repeats_look_certain(make):
+    rng = np.random.default_rng(6)
+    for _ in range(2):
+        p = cut_pair(make(rng, 1536), rng, "")
+        attempt = match(p.parent, p.child, p.predicted, p.covariance, contrast="either")
+        assert to_record(attempt, "a", "b") is None
+
+
+def selected(specimen):
+    """A close-up of rows 400 to 720 and columns 480 to 880, and the region of the parent it came from."""
+    parent = specimen[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3))
+    return parent, specimen[400:720, 480:880], (0.4, 1 / 3, 1 / 3, 320 / 1200)
+
+
+def test_a_selected_region_is_used(specimen):
+    parent, child, region = selected(specimen)
+    attempt = find(parent, child, region)
+    assert attempt is not None and attempt.reason == "" and attempt.near_region
+    np.testing.assert_allclose(attempt.child_to_parent @ [200, 160, 1], [170, 140], atol=0.2)
+
+
+@pytest.mark.parametrize("region", [None, (0.05, 0.05, 1 / 3, 320 / 1200)])
+def test_without_a_useful_region_the_whole_image_is_searched(specimen, region):
+    """No region was selected, or the specimen slipped a long way from it."""
+    parent, child, _ = selected(specimen)
+    attempt = find(parent, child, region, scale=0.25)
+    assert attempt is not None and attempt.reason == "" and not attempt.near_region
+    np.testing.assert_allclose(attempt.child_to_parent @ [200, 160, 1], [170, 140], atol=0.2)
+
+
+def test_a_bad_region_or_a_missing_scale_is_an_error(specimen):
+    parent, child, _ = selected(specimen)
+    with pytest.raises(ValueError, match="scale"):
+        find(parent, child)
+    for region in [(0.9, 0.1, 0.3, 0.3), (0.1, 0.1, 0.0, 0.3), (-0.1, 0.1, 0.3, 0.3), (100, 80, 100, 80)]:
+        with pytest.raises(ValueError, match="fractions"):
+            find(parent, child, region)
+
+
+def test_a_region_does_not_make_a_lattice_certain():
+    rng = np.random.default_rng(8)
+    source = lattice_only(rng, 1536)
+    parent = (
+        source[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3)) + rng.normal(size=(300, 300)) * 0.02
+    )
+    child = source[400:720, 480:880] + rng.normal(size=(320, 400)) * 0.1
+    assert to_record(find(parent, child, (0.4, 1 / 3, 1 / 3, 320 / 1200)), "a", "b") is None
+
+
+def test_only_plausible_pairs_are_compared():
+    def area(centre, sigma, scale=0.25):
+        predicted = np.array([[scale, 0, centre[0] - 64], [0, scale, centre[1] - 64]])
+        return search_area((1024, 1024), (512, 512), predicted, np.eye(2) * sigma**2)
+
+    predicted, covariance = area((300, 400), 20)
+    assert covariance[0, 0] == 400 and predicted[0, 2] == 236  # passed on as it was
+    predicted, covariance = area((300, 400), 300)
+    np.testing.assert_allclose(predicted @ [256, 256, 1], [512, 512])  # search everywhere
+    assert 3 * np.sqrt(covariance[0, 0]) == 512
+    assert area((3000, 400), 20) is None  # nowhere near
+    assert area((300, 400), 5000) is None  # could be anywhere on the specimen
+    assert area((300, 400), 20, scale=0.02) is None  # too small to recognise

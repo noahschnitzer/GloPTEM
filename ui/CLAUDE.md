@@ -1,0 +1,34 @@
+# Interface
+
+React, TypeScript and deck.gl. It shows what the backend worked out.
+
+| File | Job |
+|---|---|
+| `src/records.ts` | **Generated** from `core/models.py` |
+| `src/session.ts` | Connection and session state |
+| `src/Map.tsx` | The map |
+| `src/App.tsx` | Page layout, list and details |
+| `src/format.ts` | Turning SI values into text |
+| `src/colours.ts` | Colour and name of each modality |
+
+## Keep
+
+- **Never edit `records.ts` by hand.** Change `models.py`, following
+  [core/CLAUDE.md](../src/gloptem/core/CLAUDE.md), then run `npm run types`. This needs the project's `.venv`.
+- **No geometry in the browser.** Draw the transforms in the solution and send back what the user did. If a
+  position looks wrong, fix it in the backend, not with an offset or a sign change here.
+- **Values stay in SI until they are shown.** Use `format.ts` for text. `Map.tsx` alone draws in micrometres.
+- **Map y points up**, so `flipY: false` is correct.
+- **`session.ts` owns the only WebSocket.** Handle a new record type in its `add` function; do not open another
+  connection. Unknown types are ignored on purpose.
+- **State is cleared on reconnection**, because the server sends everything again. Removing this duplicates
+  every record.
+- **After the first view of the overview, the view belongs to the user.** New records must not move it.
+- `COLOURS`, `MODALITY_NAMES` and `SUPPORT` list every value so that the compiler reports a missing one. Keep
+  those types.
+- It must work offline: no fonts, scripts or map tiles from the internet.
+
+## Check a change
+
+`npm run build` checks types as well. Then look at it: run `gloptem demo` in one terminal and `npm run dev` in
+another. There are no automated interface tests.

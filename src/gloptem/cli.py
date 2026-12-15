@@ -10,7 +10,7 @@ from gloptem.core.models import GloptemRecord
 from gloptem.core.store import Store
 
 
-def serve(store: Store, port: int, source=None, previews: Path | None = None) -> None:
+def serve(store: Store, port: int, source=None, session: Path | None = None) -> None:
     import uvicorn
 
     from gloptem.server.app import STATIC, create_app
@@ -18,7 +18,7 @@ def serve(store: Store, port: int, source=None, previews: Path | None = None) ->
     if not STATIC.is_dir():
         print("The interface is not built. Run `npm install && npm run build` in ui/.", file=sys.stderr)
     print(f"GloPTEM: http://127.0.0.1:{port}")
-    uvicorn.run(create_app(store, source, previews), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(create_app(store, source, session), host="127.0.0.1", port=port, log_level="warning")
 
 
 def demo(args: argparse.Namespace) -> None:
@@ -34,7 +34,7 @@ def demo(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory() as folder:
         store = Store(Path(folder), create=True)
         try:
-            serve(store, args.port, source, args.records.parent / "previews")
+            serve(store, args.port, source)
         finally:
             store.close()
 
@@ -42,32 +42,243 @@ def demo(args: argparse.Namespace) -> None:
 def open_session(args: argparse.Namespace) -> None:
     store = Store(args.session)
     try:
-        serve(store, args.port, previews=args.session / "previews")
+        serve(store, args.port, session=args.session)
     finally:
         store.close()
 
 
-def import_files(args: argparse.Namespace) -> None:
-    """Read saved Velox files into a new session, placed by stage readings."""
-    from gloptem.capture.importer import import_velox
+def simulate(args: argparse.Namespace) -> None:
+    """Save a made-up session with a tilt and a slip, matched and solved one image at a time."""
+    import numpy as np
 
-    files = sorted(f for f in args.files if f.suffix == ".emd")
-    for f in import_velox(files, args.session):
-        print(f"{f.acquisition.name}: {', '.join(f.signals)}")
-    print(f"Session written to {args.session}. View it with: gloptem open {args.session}")
+    from gloptem.core import previews
+    from gloptem.core.models import Acquisition
+    from gloptem.geometry.solve import predicted_match, solve
+    from gloptem.matching.match import match, to_record
+    from gloptem.simulate import lamella
+
+    if (args.session / "session.sqlite").exists():
+        sys.exit(f"{args.session} already holds a session")
+    rng = np.random.default_rng(args.seed)
+    made = lamella.simulate(lamella.TILT_AND_SLIP, rng, lamella.Truth(pixel_error=0.01, rotation_error=0.3))
+    records, images, version = [], {}, 0
+    store = Store(args.session, create=True)
+
+    def save(record) -> None:
+        records.append(record)
+        store.add(record)
+
+    try:
+        for record in made.records:
+            save(record)
+            if not isinstance(record, Acquisition) or record.shape is None:
+                continue
+            image = lamella.render(made.transforms[record.id], record.shape[0], args.seed, rng)
+            previews.save(args.session, record.id, {"Simulated": image})
+            solution = solve(records, reference_id=next(iter(images), record.id), version=version + 1)
+            assert solution is not None
+            for parent in reversed(images):  # the latest first; the matcher declines what it cannot compare
+                expected = predicted_match(solution, parent, record.id)
+                if expected is None or abs(np.linalg.det(expected[0][:, :2])) > 0.5:
+                    continue  # not a closer view than that one
+                found = to_record(
+                    match(images[parent], image, *expected, np.radians(1), 0.03), parent, record.id
+                )
+                if found is not None:
+                    save(found)
+                    solution = solve(records, reference_id=next(iter(images)), version=version + 1)
+                    assert solution is not None
+                    break
+            images[record.id] = image
+            version = solution.version
+            save(solution)
+            placed = next(p for p in solution.placements if p.acquisition_id == record.id)
+            truth = made.centres[record.id]
+            solved, stage = (
+                1e9 * np.hypot(*(np.array(p) - truth))
+                for p in (placed.position, placed.stage_position or truth)
+            )
+            print(f"{record.id:17}{placed.support:10} off by {solved:7.1f} nm; stage alone {stage:7.1f} nm")
+    finally:
+        store.close()
+    print(f"View it with: gloptem open {args.session}")
+
+
+def import_files(args: argparse.Namespace) -> None:
+    """Make a session from microscope files: read them, match the images, and place everything."""
+    from gloptem.capture.readers import ReadError, find_files, read
+    from gloptem.core.models import AnyRecord, Match, Session
+    from gloptem.pipeline import Pipeline
+
+    if (args.session / "session.sqlite").exists():
+        sys.exit(f"{args.session} already holds a session")
+    recordings = []
+    for path in find_files(args.files):
+        try:
+            recordings += read(path)
+        except ReadError as e:
+            print(f"Skipped {e}", file=sys.stderr)
+    if not recordings:
+        sys.exit("Nothing to import")
+    matches = 0
+    store = Store(args.session, create=True)
+
+    def publish(record: AnyRecord) -> None:
+        nonlocal matches
+        matches += isinstance(record, Match)
+        store.add(record)
+
+    try:
+        publish(Session(name=args.session.name, operator=args.operator, specimen=args.specimen))
+        pipeline = Pipeline(args.session, publish, compare_images=args.match)
+        added = pipeline.add(recordings)
+    finally:
+        store.close()
+    for line in report(pipeline, added):
+        print(line)
+    print(f"{len(added)} acquisitions, {matches} matches. View it with: gloptem open {args.session}")
+
+
+def report(pipeline, added) -> list[str]:
+    placed = {p.acquisition_id: p for p in pipeline.solution.placements} if pipeline.solution else {}
+    lines = []
+    for r in added:
+        a, p = r.acquisition, placed.get(r.acquisition.id)
+        spread = 1e9 * max(p.absolute[0][0], p.absolute[1][1]) ** 0.5 if p else 0
+        where = f"{p.support} +-{spread:.3g} nm" if p else "not placed"
+        lines.append(f"{a.time_start:%Y-%m-%d %H:%M}  {a.modality:11} {a.name:40.40} {where}")
+        lines += [f"{'':20}- {warning}" for warning in r.warnings]
+    return lines
+
+
+def prepare_live(args: argparse.Namespace):
+    """Follow a session as it happens: log the microscope, and place each file as it is saved."""
+    import threading
+    from datetime import UTC, datetime
+
+    from gloptem.capture.readers import ReadError, read
+    from gloptem.capture.watcher import Watcher
+    from gloptem.core.models import Acquisition, ClockOffset, Event, Session
+    from gloptem.microscope.autoscript import connect
+    from gloptem.microscope.monitor import StateLog
+    from gloptem.pipeline import Pipeline
+
+    if not args.host and not args.watch:
+        raise ValueError("Give --host to log the microscope, --watch to follow a folder, or both")
+    resuming = (args.session / "session.sqlite").exists()
+    store = Store(args.session, create=True)
+    try:
+        saved = [s.record for s in store.all()]
+        if not resuming:
+            store.add(Session(name=args.session.name, operator=args.operator, specimen=args.specimen))
+        offsets = {
+            name: value for name, value in (("Velox", args.velox_clock), ("GMS", args.gms_clock)) if value
+        }
+        for computer, offset in offsets.items():
+            store.add(ClockOffset(computer=computer, offset_s=offset))
+    except Exception:
+        store.close()
+        raise
+    began = next((r.recorded_at for r in saved if isinstance(r, Session)), datetime.now(UTC))
+
+    if getattr(args, "include_existing", False):
+        began = datetime(1970, 1, 1, tzinfo=UTC)
+
+    async def source(hub) -> None:
+        loop, stop = asyncio.get_running_loop(), threading.Event()
+
+        def publish(record) -> None:
+            if not stop.is_set():
+                loop.call_soon_threadsafe(hub.publish, record)
+
+        def problem(text: str) -> None:
+            print(text, file=sys.stderr)
+            publish(Event(time=datetime.now(UTC), kind="error", source="detected", detail=text))
+
+        log = StateLog(lambda: connect(args.host, args.microscope_port), publish, args.interval)
+        log.samples += [r for r in saved if r.type == "state"]
+
+        def follow() -> None:
+            pipeline = Pipeline(
+                args.session,
+                publish,
+                lambda: list(log.samples),
+                offsets,
+                compare_images=getattr(args, "match", True),
+            )
+            again = []
+            for path in {r.source_path for r in saved if isinstance(r, Acquisition) and r.source_path}:
+                try:
+                    again += read(Path(path))
+                except ReadError as e:
+                    print(f"Could not reopen {e}", file=sys.stderr)
+            pipeline.restore(saved, again)
+            for recordings in Watcher(args.watch, began, problem).run(stop):
+                try:
+                    for line in report(pipeline, pipeline.add(recordings)):
+                        print(line)
+                except Exception as e:  # one bad file must not end the session
+                    problem(f"Could not place {recordings[0].acquisition.name}: {type(e).__name__}: {e}")
+
+        jobs = [threading.Thread(target=log.run, args=(stop,), daemon=True)] if args.host else []
+        jobs += [threading.Thread(target=follow, daemon=True)] if args.watch else []
+        for job in jobs:
+            job.start()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stop.set()
+            for job in jobs:
+                await asyncio.to_thread(job.join, 10)
+
+    return store, source
+
+
+def live(args: argparse.Namespace) -> None:
+    resuming = (args.session / "session.sqlite").exists()
+    try:
+        store, source = prepare_live(args)
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"{'Continuing' if resuming else 'Starting'} {args.session}. Press Ctrl+C to stop.")
+    try:
+        serve(store, args.port, source, args.session)
+    finally:
+        store.close()
 
 
 def check(args: argparse.Namespace) -> None:
     """Connect, read the state once and print it. Changes nothing and takes no images."""
-    from gloptem.microscope.autoscript import connect, read_state
+    from gloptem.microscope.autoscript import connect, describe, read_state
 
     with connect(args.host, args.microscope_port) as microscope:
+        for name, value in describe(microscope).items():
+            print(f"{name:22}{value}")
         print(read_state(microscope).model_dump_json(indent=2))
+
+
+def setup(args: argparse.Namespace) -> None:
+    import uvicorn
+
+    from gloptem.server.app import STATIC
+    from gloptem.server.setup import create_setup_app
+
+    if not STATIC.is_dir():
+        print("Build the interface with npm ci && npm run build in ui/.", file=sys.stderr)
+    print(f"GloPTEM setup at http://127.0.0.1:{args.port}")
+    uvicorn.run(
+        create_setup_app(args.sessions, prepare_live), host="127.0.0.1", port=args.port, log_level="warning"
+    )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="gloptem")
-    commands = parser.add_subparsers(required=True)
+    commands = parser.add_subparsers()
+    parser.set_defaults(run=setup, sessions=Path("sessions"), port=8000)
+
+    p = commands.add_parser("setup", help="choose watch folders and start or resume a session in the browser")
+    p.add_argument("--sessions", type=Path, default=Path("sessions"), help="where to save sessions")
+    p.add_argument("--port", type=int, default=8000)
 
     p = commands.add_parser("demo", help="play example records into the map")
     p.add_argument("records", type=Path, nargs="?", default=Path("examples/session/records.jsonl"))
@@ -80,10 +291,37 @@ def main() -> None:
     p.add_argument("--port", type=int, default=8000)
     p.set_defaults(run=open_session)
 
-    p = commands.add_parser("import", help="read saved Velox .emd files into a new session")
+    p = commands.add_parser("import", help="make a session from microscope files or folders")
+    p.add_argument("session", type=Path, help="new folder to create")
     p.add_argument("files", type=Path, nargs="+")
-    p.add_argument("--session", type=Path, required=True, help="folder for the new session")
+    p.add_argument("--operator", default="")
+    p.add_argument("--specimen", default="")
+    p.add_argument("--no-match", dest="match", action="store_false", help="place by stage and region only")
     p.set_defaults(run=import_files)
+
+    p = commands.add_parser("live", help="log the microscope and place files as they are saved; read-only")
+    p.add_argument("session", type=Path, help="new folder, or an earlier one to continue")
+    p.add_argument("--host", help="microscope address, to log its state")
+    p.add_argument("--microscope-port", type=int, default=7521)
+    p.add_argument("--interval", type=float, default=1.0, help="seconds between readings")
+    p.add_argument("--watch", type=Path, action="append", default=[], help="folder where files are saved")
+    p.add_argument(
+        "--include-existing", action="store_true", help="also read files saved before this session"
+    )
+    p.add_argument("--no-match", dest="match", action="store_false", help="place by stage and region only")
+    p.add_argument(
+        "--velox-clock", type=float, default=0.0, help="seconds to add to the microscope PC's time"
+    )
+    p.add_argument("--gms-clock", type=float, default=0.0, help="seconds to add to the Gatan PC's time")
+    p.add_argument("--operator", default="")
+    p.add_argument("--specimen", default="")
+    p.add_argument("--port", type=int, default=8000)
+    p.set_defaults(run=live)
+
+    p = commands.add_parser("simulate", help="save a made-up session with known true positions")
+    p.add_argument("session", type=Path)
+    p.add_argument("--seed", type=int, default=1)
+    p.set_defaults(run=simulate)
 
     p = commands.add_parser("check", help="read the microscope state once; read-only")
     p.add_argument("--host", required=True)

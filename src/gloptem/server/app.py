@@ -1,18 +1,17 @@
 """Web server: sends the browser every saved record, then new ones as they arrive."""
 
 import asyncio
-import re
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, WebSocket
-from fastapi import Path as PathParam
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from gloptem.core import previews
 from gloptem.core.models import AnyRecord, StoredRecord
 from gloptem.core.store import Store
 
@@ -47,8 +46,8 @@ class Hub:
 Source = Callable[[Hub], Coroutine[None, None, None]]
 
 
-def create_app(store: Store, source: Source | None = None, previews: Path | None = None) -> FastAPI:
-    """`previews` holds `<acquisition id>/<signal>.png` for each image that can be drawn on the map."""
+def create_app(store: Store, source: Source | None = None, session: Path | None = None) -> FastAPI:
+    """session: the folder to serve previews from. Without it there are none."""
     hub = Hub(store)
 
     @asynccontextmanager
@@ -88,26 +87,23 @@ def create_app(store: Store, source: Source | None = None, previews: Path | None
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    # Names must match this pattern, so a request cannot leave the previews folder.
-    name = r"^[A-Za-z0-9_-]+$"
+    @app.get("/api/setup")
+    def setup_status() -> dict[str, bool]:
+        return {"enabled": False}
 
     @app.get("/api/previews")
-    def list_previews() -> dict[str, list[str]]:
-        """Signals with a preview, by acquisition id. Simultaneous detectors are separate signals."""
-        if previews is None or not previews.is_dir():
-            return {}
-        return {
-            folder.name: sorted(f.stem for f in folder.glob("*.png") if re.match(name, f.stem))
-            for folder in sorted(previews.iterdir())
-            if folder.is_dir() and re.match(name, folder.name)
-        }
+    def all_previews() -> dict[str, list[str]]:
+        """Acquisitions that have a picture, with the detectors each was taken with."""
+        return previews.available(session) if session else {}
 
-    @app.get("/api/previews/{acquisition_id}/{signal}.png")
-    def preview(
-        acquisition_id: str = PathParam(pattern=name), signal: str = PathParam(pattern=name)
-    ) -> FileResponse:
-        path = previews / acquisition_id / f"{signal}.png" if previews else None
-        if path is None or not path.is_file():
+    @app.get("/api/acquisitions/{acquisition_id}/preview", response_class=FileResponse)
+    def preview(acquisition_id: str, detector: str | None = None) -> FileResponse:
+        try:
+            found = previews.detectors(session, acquisition_id) if session else {}
+        except ValueError:
+            found = {}
+        path = found.get(detector) if detector else next(iter(found.values()), None)
+        if path is None:
             raise HTTPException(404, "no preview")
         return FileResponse(path, media_type="image/png")
 
