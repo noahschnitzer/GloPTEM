@@ -67,7 +67,7 @@ interaction.** The boundary is a typed web API.
 | Records and API | Pydantic models, FastAPI, WebSocket for live updates |
 | Storage | SQLite |
 | Geometry and solving | NumPy and SciPy |
-| Matching | scikit-image or OpenCV; classical methods first |
+| Matching | NumPy and SciPy; classical methods first |
 | File reading | RosettaSciIO for `.emd` and `.dm4` |
 | Interface | React, TypeScript, Vite, deck.gl |
 
