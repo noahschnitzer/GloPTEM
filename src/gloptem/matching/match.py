@@ -7,7 +7,7 @@ Pixel coordinates and affines follow core/models.py.
 """
 
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from scipy import ndimage, optimize
@@ -16,6 +16,7 @@ from scipy.fft import next_fast_len
 from gloptem.core.models import Affine, Match
 
 Array = np.ndarray
+Contrast = Literal["same", "reversed", "either"]
 
 # Chosen on evaluate.py's tuning seeds, then checked on separate ones. Re-run it after changing any of these.
 MIN_CHILD_PX = 24  # smallest useful child, across its narrower side, in parent pixels
@@ -30,6 +31,8 @@ MAX_SIGMAS = 5.0  # furthest the fitted rotation or scale may be from the predic
 FIT_PX = 512  # wider children are fine-tuned on every second or third pixel, which loses almost nothing
 SIGMA_FLOOR = 0.1  # parent pixels; model errors the correlation peak cannot show
 
+AMBIGUOUS = "another position fits about as well"
+
 
 @dataclass(frozen=True)
 class Attempt:
@@ -38,8 +41,10 @@ class Attempt:
     child_to_parent: Array  # 2 x 3
     covariance: Array  # of the child's centre, parent pixels squared
     correlation: float
-    lead: float
+    strength: float  # the correlation in standard errors, as used for the lead
+    lead: float  # how far ahead of the runner-up it is, in standard errors
     reason: str
+    reversed: bool = False  # bright in one image is dark in the other
 
 
 def match(
@@ -49,24 +54,43 @@ def match(
     covariance: Array,
     rotation_sigma: float = np.radians(0.5),
     scale_sigma: float = 0.01,
+    contrast: Contrast = "same",
 ) -> Attempt | None:
     """Compare two images. None if the child is too small in the parent to compare at all.
 
     predicted: child pixels to parent pixels, from the stage readings and latest known motion.
     covariance: of the predicted child centre, in parent pixels squared. Searches three sigma.
     rotation_sigma, scale_sigma: how far the predicted rotation (radians) and scale may be wrong.
+    contrast: "reversed" if bright in one is dark in the other, such as bright field against HAADF. "either"
+        tries both, takes twice as long, and needs one to be clearly better than the other.
     """
     parent, child = np.asarray(parent, float), np.asarray(child, float)
     if not (np.isfinite(parent).all() and np.isfinite(child).all()):
         raise ValueError("images must not contain NaN or infinity")
     parent = _scanned(parent)
-    predicted = np.asarray(predicted, float)
+    predicted, covariance = np.asarray(predicted, float), np.asarray(covariance, float)
     span = np.linalg.norm(predicted[:, :2], axis=0) * child.shape[::-1]
     if span.min() < MIN_CHILD_PX:
         return None
     if span.max() > SEARCH_CHILD_PX and span.min() > 2 * MIN_CHILD_PX:
-        return _match_large(parent, child, predicted, np.asarray(covariance), rotation_sigma, scale_sigma)
-    return _match(parent, child, predicted, np.asarray(covariance), rotation_sigma, scale_sigma)
+        compare = _match_large
+    else:
+        compare = _match
+    attempts = []
+    if contrast != "reversed":
+        attempts.append(compare(parent, child, predicted, covariance, rotation_sigma, scale_sigma))
+    if contrast != "same":
+        negative = compare(parent, -child, predicted, covariance, rotation_sigma, scale_sigma)
+        attempts.append(replace(negative, reversed=True) if negative else None)
+    found = sorted((a for a in attempts if a), key=lambda a: a.strength, reverse=True)
+    if not found:
+        return None
+    best = found[0]
+    if len(found) == 2:
+        best = replace(best, lead=min(best.lead, best.strength - found[1].strength))
+        if not best.reason and best.lead < MIN_LEAD:
+            best = replace(best, reason=AMBIGUOUS)
+    return best
 
 
 def _match_large(parent, child, predicted, covariance, rotation_sigma, scale_sigma) -> Attempt | None:
@@ -83,7 +107,7 @@ def _match_large(parent, child, predicted, covariance, rotation_sigma, scale_sig
     if full is None or full.reason:  # for example, too noisy at full size
         return small
     # Rivals were judged at reduced size, where the whole search area was seen.
-    return replace(full, lead=small.lead)
+    return replace(full, strength=small.strength, lead=small.lead)
 
 
 def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) -> Attempt | None:
@@ -166,7 +190,8 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
         moved = np.array(other[::-1]) + refit.x[:2] - np.array(peak[::-1]) - fit.x[:2]
         if np.hypot(*moved) > 2:  # otherwise it climbed back to the same answer
             rival = max(rival, -float(refit.fun))
-    lead = (np.arctanh(min(correlation, 0.999)) - np.arctanh(min(rival, 0.999))) * np.sqrt(samples)
+    strength, rival_strength = np.arctanh(np.minimum([correlation, rival], 0.999)) * np.sqrt(samples)
+    lead = strength - rival_strength
     # Even a perfect prediction leaves room for the edge of the child to move by two pixels.
     allowed = np.maximum([MAX_SIGMAS * rotation_sigma, MAX_SIGMAS * scale_sigma], 2 / half.max())
     edge = any(i in (0, n - 1) for i, n in zip(peak, surface.shape, strict=True))
@@ -175,14 +200,14 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
     elif edge:
         reason = "best position is at the edge of the search area"
     elif lead < MIN_LEAD:
-        reason = "another position fits about as well"
+        reason = AMBIGUOUS
     elif abs(turn + dt) > allowed[0] or abs(stretch + ds) > allowed[1]:
         reason = "rotation or scale is too far from the prediction"
     elif max(abs(dx), abs(dy)) > 3:
         reason = "fine adjustment did not settle"
     else:
         reason = ""
-    return Attempt(result, cov, correlation, float(lead), reason)
+    return Attempt(result, cov, correlation, float(strength), float(lead), reason)
 
 
 def to_record(attempt: Attempt | None, parent_id: str, child_id: str) -> Match | None:

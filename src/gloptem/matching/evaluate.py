@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 from scipy import ndimage
 
-from gloptem.matching.match import Array, match
+from gloptem.matching.match import Array, Contrast, match
 
 WRONG_PX = 5.0  # an accepted match further out than this, in parent pixels, counts as wrong
 
@@ -157,11 +157,11 @@ def from_images(paths: list[Path], seed: int, count: int, close_path: Path | Non
             yield cut_pair(source, rng, "absent", absent=True, close=close)
 
 
-def score(pairs: Iterator[Pair]) -> list[dict]:
+def score(pairs: Iterator[Pair], contrast: Contrast = "same") -> list[dict]:
     rows = []
     for p in pairs:
         start = time.perf_counter()
-        a = match(p.parent, p.child, p.predicted, p.covariance)
+        a = match(p.parent, p.child, p.predicted, p.covariance, contrast=contrast)
         row = {"kind": p.kind, "seconds": time.perf_counter() - start, "error": np.inf, "chi2": np.nan}
         row |= {"accepted": a is not None and not a.reason, "reason": a.reason if a else "too small"}
         row |= {"lead": a.lead if a else 0.0, "correlation": a.correlation if a else 0.0}
@@ -198,6 +198,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Score the matcher on pairs with known answers")
     parser.add_argument("--images", type=Path, nargs="*", help="large real images to cut pairs from")
     parser.add_argument("--close", type=Path, help="cut close-ups from this: another detector, same scan")
+    parser.add_argument("--contrast", choices=["same", "reversed", "either"], default="same")
     parser.add_argument("--count", type=int, default=20, help="specimens, or pairs per real image")
     parser.add_argument("--seed", type=int, default=1000, help="tune on 0 to 999, report on 1000 and up")
     args = parser.parse_args()
@@ -205,7 +206,7 @@ def main() -> None:
         make = from_images(args.images, args.seed, args.count, args.close)
     else:
         make = generated(args.seed, args.count)
-    report(score(make))
+    report(score(make, args.contrast))
 
 
 if __name__ == "__main__":

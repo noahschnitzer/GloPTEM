@@ -110,7 +110,8 @@ Finds where one image sits inside another, and gets the image that connects two 
 - [~] Safe handling of crystal lattices and featureless layers: refused, but alternatives are not listed yet
 - [ ] Matching across a few degrees of tilt, and after in situ changes
 - [ ] Lattice-level alignment, once the position is known to within half a repeat
-- [ ] Deciding when a linking image is needed, and suggesting its field of view
+- [~] Deciding when a linking image is needed, and suggesting its field of view: works on records, but a full link is
+      not yet shown on real images, and nothing calls it yet
 - [ ] Capture of that image when a person asks: exposure time first, TIFF saved, `Acquisition` recorded
 - [~] Tests on real nested images: two sessions checked by hand, none in the test suite
 
@@ -168,6 +169,7 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 | Sending a record to the browser | `Hub.publish` in `server/app.py` |
 | Reading the microscope | `connect` and `read_state` in `microscope/autoscript.py` |
 | Finding one image inside another | `match` and `to_record` in `matching/match.py` |
+| Deciding what to image next to place an image | `linking_image` in `matching/linking.py` |
 | Test or demo data | `examples/session/records.jsonl` |
 | TypeScript record types | `ui/src/records.ts` (generated) |
 | Session state in the browser | `useSession` in `ui/src/session.ts` |

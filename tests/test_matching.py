@@ -119,3 +119,25 @@ def test_a_bright_edge_does_not_outweigh_small_landmarks():
     attempt = match(parent, child, [[0.25, 0, 235 + 9], [0, 0.25, 125 - 14]], np.eye(2) * 100)
     assert attempt is not None and attempt.reason == ""
     np.testing.assert_allclose(attempt.child_to_parent @ [320, 320, 1], truth, atol=1)
+
+
+def test_reversed_contrast_is_found_only_when_allowed(specimen):
+    parent = specimen[:1200, :1200].reshape(300, 4, 300, 4).mean(axis=(1, 3))
+    child = -specimen[400:720, 480:880]
+    predicted = [[0.25, 0, 124], [0, 0.25, 97]]
+    assert to_record(match(parent, child, predicted, np.eye(2) * 9), "a", "b") is None
+    for contrast in ("reversed", "either"):
+        attempt = match(parent, child, predicted, np.eye(2) * 9, contrast=contrast)
+        assert attempt is not None and attempt.reason == "" and attempt.reversed
+        np.testing.assert_allclose(attempt.child_to_parent @ [200, 160, 1], [170, 140], atol=0.2)
+    ordinary = match(parent, -child, predicted, np.eye(2) * 9, contrast="either")
+    assert ordinary is not None and ordinary.reason == "" and not ordinary.reversed
+
+
+@pytest.mark.parametrize("make", [lattice_only, layers_only])
+def test_trying_both_contrasts_does_not_make_repeats_look_certain(make):
+    rng = np.random.default_rng(6)
+    for _ in range(2):
+        p = cut_pair(make(rng, 1536), rng, "")
+        attempt = match(p.parent, p.child, p.predicted, p.covariance, contrast="either")
+        assert to_record(attempt, "a", "b") is None
