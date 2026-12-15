@@ -22,11 +22,29 @@ Needs Python 3.11 or newer, and Node 22 to build the interface.
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 (cd ui && npm ci && npm run build)
-.venv/bin/gloptem demo          # plays example records into the map at http://127.0.0.1:8000
+.venv/bin/gloptem
 ```
+
+Open [GloPTEM setup](http://127.0.0.1:8000). Over VS Code Remote SSH, forward port
+8000 in the **Ports** panel and open the forwarded address. **Browse** shows folders
+on the computer running GloPTEM.
+
+1. Keep the suggested session name or enter your own. Operator and specimen are optional.
+2. Choose **Browse** beside **Watch folders**. Use **Add folder** for a second source such as GMS.
+   Each folder includes its subfolders. For an existing dataset, tick **Include files saved before this session**.
+3. Leave **Microscope logging** off for files alone. Only enable it with the responsible operator present.
+   **Advanced settings** contains image matching and clock corrections.
+4. Select **Start session**. In the map, use **Session settings → Stop & edit setup** to change folders.
+   Closing a browser tab leaves monitoring running. Ctrl+C stops the server.
+
+Use **Resume** to continue a session, **View** to open its map without monitoring, or **Reuse last setup**
+to start another session with the same folders. Each session saves its settings in
+`./sessions/<name>/gloptem.local.json`. Keep that file private as it can contain a microscope address.
+To choose another location or port, run `gloptem setup --sessions ./sessions --port 18443`.
 
 | Command | |
 |---|---|
+| `gloptem` or `gloptem setup` | Choose folders and start, resume or view a session in the browser |
 | `gloptem demo` | Play the example records into the map |
 | `gloptem open <session>` | View a saved session |
 | `gloptem live <session> --host <scope-ip> --watch <folder>` | Follow a session as it happens. Read-only, but have the operator present |

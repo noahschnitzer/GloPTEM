@@ -25,6 +25,7 @@ src/gloptem/server/static/
 # Local configuration and secrets
 .env
 *.local.toml
+gloptem.local.json
 
 # AutoScript packages
 *.whl

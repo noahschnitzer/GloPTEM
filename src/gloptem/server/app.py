@@ -87,6 +87,10 @@ def create_app(store: Store, source: Source | None = None, session: Path | None 
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    @app.get("/api/setup")
+    def setup_status() -> dict[str, bool]:
+        return {"enabled": False}
+
     @app.get("/api/previews")
     def all_previews() -> dict[str, list[str]]:
         """Acquisitions that have a picture, with the detectors each was taken with."""

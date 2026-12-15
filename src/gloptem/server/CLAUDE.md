@@ -32,8 +32,7 @@ The files are written by `core/previews.py`, from `cli.py`.
 
 - Put it under `/api/`; the development server forwards nothing else.
 - Register it before the static files are mounted at `/`, because that mount catches everything after it.
-- `Origin` is checked only inside `/api/events`. Any new route that changes something needs the same check, and a
-  test for it.
+- Check `Origin` for every new route that changes state, as in the setup POST handlers, and test it.
 - Use models from `core`. Send images as previews or tiles, never as JSON.
 
 `static/` is built from `ui/` and ignored by git. Never edit or commit it.

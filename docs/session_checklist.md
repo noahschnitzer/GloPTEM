@@ -56,7 +56,12 @@
 
 ## 2. Start recording
 
-- [ ] Start, with the clock differences from part 1. Leave it running until the end
+- [ ] Run `gloptem` and open the printed address. Browse to the Velox and GMS folders.
+  Enter the clock differences from part 1 in **Advanced settings**. Enable **Microscope logging**
+  only if the connection check succeeded and the operator is present. Select **Start session**.
+  Leave it running until the end. Use **Resume** if you restart.
+
+  Alternatively, use the command line with the same settings.
 
   ```bash
   gloptem live ./2027-01-20_lamella_01 --host <address> \

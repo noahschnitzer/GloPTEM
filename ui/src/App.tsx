@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
 import { SpecimenMap } from "./Map";
@@ -42,7 +42,7 @@ function Details({ acquisition: a, placement: p }: { acquisition: Acquisition; p
   );
 }
 
-export function App() {
+export function App({settings}: {settings?: ReactNode}) {
   const { state, connected } = useSession();
   const [stageOnly, setStageOnly] = useState(false);
   const [selected, setSelected] = useState<string>();
@@ -59,6 +59,7 @@ export function App() {
           <label><input type="radio" checked={!stageOnly} onChange={() => setStageOnly(false)} />Solved</label>
           <label><input type="radio" checked={stageOnly} onChange={() => setStageOnly(true)} />Stage only</label>
         </fieldset>
+        {settings}
         <span className={connected ? "status" : "status lost"} role="status">
           {connected ? "Connected" : "Connection lost, retrying"}
         </span>

@@ -151,7 +151,7 @@ def report(pipeline, added) -> list[str]:
     return lines
 
 
-def live(args: argparse.Namespace) -> None:
+def prepare_live(args: argparse.Namespace):
     """Follow a session as it happens: log the microscope, and place each file as it is saved."""
     import threading
     from datetime import UTC, datetime
@@ -164,22 +164,32 @@ def live(args: argparse.Namespace) -> None:
     from gloptem.pipeline import Pipeline
 
     if not args.host and not args.watch:
-        sys.exit("Give --host to log the microscope, --watch to follow a folder, or both")
+        raise ValueError("Give --host to log the microscope, --watch to follow a folder, or both")
     resuming = (args.session / "session.sqlite").exists()
     store = Store(args.session, create=True)
-    saved = [s.record for s in store.all()]
-    if not resuming:
-        store.add(Session(name=args.session.name, operator=args.operator, specimen=args.specimen))
-    offsets = {name: value for name, value in (("Velox", args.velox_clock), ("GMS", args.gms_clock)) if value}
-    for computer, offset in offsets.items():
-        store.add(ClockOffset(computer=computer, offset_s=offset))
+    try:
+        saved = [s.record for s in store.all()]
+        if not resuming:
+            store.add(Session(name=args.session.name, operator=args.operator, specimen=args.specimen))
+        offsets = {
+            name: value for name, value in (("Velox", args.velox_clock), ("GMS", args.gms_clock)) if value
+        }
+        for computer, offset in offsets.items():
+            store.add(ClockOffset(computer=computer, offset_s=offset))
+    except Exception:
+        store.close()
+        raise
     began = next((r.recorded_at for r in saved if isinstance(r, Session)), datetime.now(UTC))
+
+    if getattr(args, "include_existing", False):
+        began = datetime(1970, 1, 1, tzinfo=UTC)
 
     async def source(hub) -> None:
         loop, stop = asyncio.get_running_loop(), threading.Event()
 
         def publish(record) -> None:
-            loop.call_soon_threadsafe(hub.publish, record)
+            if not stop.is_set():
+                loop.call_soon_threadsafe(hub.publish, record)
 
         def problem(text: str) -> None:
             print(text, file=sys.stderr)
@@ -189,7 +199,13 @@ def live(args: argparse.Namespace) -> None:
         log.samples += [r for r in saved if r.type == "state"]
 
         def follow() -> None:
-            pipeline = Pipeline(args.session, publish, lambda: list(log.samples), offsets)
+            pipeline = Pipeline(
+                args.session,
+                publish,
+                lambda: list(log.samples),
+                offsets,
+                compare_images=getattr(args, "match", True),
+            )
             again = []
             for path in {r.source_path for r in saved if isinstance(r, Acquisition) and r.source_path}:
                 try:
@@ -215,6 +231,15 @@ def live(args: argparse.Namespace) -> None:
             for job in jobs:
                 await asyncio.to_thread(job.join, 10)
 
+    return store, source
+
+
+def live(args: argparse.Namespace) -> None:
+    resuming = (args.session / "session.sqlite").exists()
+    try:
+        store, source = prepare_live(args)
+    except ValueError as e:
+        sys.exit(str(e))
     print(f"{'Continuing' if resuming else 'Starting'} {args.session}. Press Ctrl+C to stop.")
     try:
         serve(store, args.port, source, args.session)
@@ -232,9 +257,28 @@ def check(args: argparse.Namespace) -> None:
         print(read_state(microscope).model_dump_json(indent=2))
 
 
+def setup(args: argparse.Namespace) -> None:
+    import uvicorn
+
+    from gloptem.server.app import STATIC
+    from gloptem.server.setup import create_setup_app
+
+    if not STATIC.is_dir():
+        print("Build the interface with npm ci && npm run build in ui/.", file=sys.stderr)
+    print(f"GloPTEM setup at http://127.0.0.1:{args.port}")
+    uvicorn.run(
+        create_setup_app(args.sessions, prepare_live), host="127.0.0.1", port=args.port, log_level="warning"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="gloptem")
-    commands = parser.add_subparsers(required=True)
+    commands = parser.add_subparsers()
+    parser.set_defaults(run=setup, sessions=Path("sessions"), port=8000)
+
+    p = commands.add_parser("setup", help="choose watch folders and start or resume a session in the browser")
+    p.add_argument("--sessions", type=Path, default=Path("sessions"), help="where to save sessions")
+    p.add_argument("--port", type=int, default=8000)
 
     p = commands.add_parser("demo", help="play example records into the map")
     p.add_argument("records", type=Path, nargs="?", default=Path("examples/session/records.jsonl"))
@@ -261,6 +305,10 @@ def main() -> None:
     p.add_argument("--microscope-port", type=int, default=7521)
     p.add_argument("--interval", type=float, default=1.0, help="seconds between readings")
     p.add_argument("--watch", type=Path, action="append", default=[], help="folder where files are saved")
+    p.add_argument(
+        "--include-existing", action="store_true", help="also read files saved before this session"
+    )
+    p.add_argument("--no-match", dest="match", action="store_false", help="place by stage and region only")
     p.add_argument(
         "--velox-clock", type=float, default=0.0, help="seconds to add to the microscope PC's time"
     )
