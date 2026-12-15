@@ -68,7 +68,7 @@ interaction.** The boundary is a typed web API.
 | Storage | SQLite |
 | Geometry and solving | NumPy and SciPy |
 | Matching | NumPy and SciPy; classical methods first |
-| File reading | RosettaSciIO for `.emd` and `.dm4` |
+| File reading | RosettaSciIO for `.dm4` and others; h5py for Velox `.emd` |
 | Interface | React, TypeScript, Vite, deck.gl |
 
 - **One definition of every record.** The Pydantic models generate the API description, and the TypeScript
@@ -207,7 +207,8 @@ Other points:
 - If the file and the state log disagree, keep both and flag it.
 - One `.emd` can hold several signals. Group them as one acquisition with several datasets.
 - Pruned Velox files keep spectrum images in a format RosettaSciIO cannot read.
-- Scan rotation and shift keys **(verify)** by dumping the metadata of a real file.
+- Scan rotation is `Scan.ScanRotation`. `Scan.ScanArea` gives the scanned part of the field, as fractions. No beam
+  shift was found in the sample files.
 
 ### Gatan (later, but designed for now)
 

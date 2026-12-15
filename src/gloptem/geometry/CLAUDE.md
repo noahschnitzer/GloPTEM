@@ -22,6 +22,8 @@ passing the same `reference_id`: a new overview would move the whole map. It too
   since specimens do jump, but the other position goes in `alternatives` and the uncertainty widens until another
   match confirms it.
 - **Unmeasured calibration means a move could have been in any direction.** The uncertainty grows with its length.
+- **A scan drawn on a survey hangs off that survey.** Its offset is where it was drawn, not specimen motion, so later
+  images do not follow it. Without a recorded region it could be anywhere in the survey.
 - **The simulator works out true positions separately.** Never make it use `model.py`.
 
 ## Not measured yet

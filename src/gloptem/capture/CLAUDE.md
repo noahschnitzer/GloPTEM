@@ -1,0 +1,36 @@
+# Files
+
+| File | Job |
+|---|---|
+| `readers.py` | `read` turns one file into `Recording`s. `link` connects scans to the survey images they were drawn on |
+
+A `Recording` holds the `Acquisition` record, functions that load its images, the lazy 4D-STEM array, and warnings.
+
+## What each file holds
+
+| | Stage | Time | Scan region |
+|---|---|---|---|
+| GMS `.dm4`, `.dm3` | Micrometres and degrees | Survey images have UTC. Scans have only the computer's clock | `Spectrum Image Rect`, in survey pixels |
+| Velox `.emd` | Metres and radians | UTC | `Scan.ScanArea`, as fractions of the full field |
+| Velox 4D-STEM `.mrc` + `.xml` | None | With time zone | None |
+| Nion Swift `.dm3` | Metres and radians | With time zone, when present | None |
+| Others | None | Sometimes | None |
+
+## Keep
+
+- **The recorded region is better evidence than comparing images** for a 4D scan, whose own image is small and full of
+  scan artefacts. On one real scan a landmark was within 1.5 survey pixels of where the region put it.
+- **It is void if the stage moved after the survey image.** This happens in real data.
+- **Anything missing or assumed goes in `warnings`.** Never fill in a stage position or pixel size.
+- **Velox `.emd` is read with h5py.** RosettaSciIO rounds its stage positions to 1 um, and needs another package to open
+  any file with EDS in it.
+- **Load lazily.** Real 4D-STEM files reach 35 GB. Opening one must read only its header.
+- **Identifiers come from the file,** so importing it twice, or a copy of it, gives the same acquisition.
+- **Tests build their own files.** Do not commit real data.
+
+## Still to do
+
+- Where the scanned area of a Velox image sits when its full-field image is missing: the `Acquisition` record has no
+  place for it
+- Stage positions for Velox 4D-STEM, from the state log
+- The rotation sign of GMS and Velox relative to each other, which must be measured

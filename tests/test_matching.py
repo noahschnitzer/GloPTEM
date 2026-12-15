@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from gloptem.matching.choose import search_area
 from gloptem.matching.evaluate import cut_pair, lamella, lattice_only, layers_only
 from gloptem.matching.match import find, match, to_record
 
@@ -182,3 +183,18 @@ def test_a_region_does_not_make_a_lattice_certain():
     )
     child = source[400:720, 480:880] + rng.normal(size=(320, 400)) * 0.1
     assert to_record(find(parent, child, (0.4, 1 / 3, 1 / 3, 320 / 1200)), "a", "b") is None
+
+
+def test_only_plausible_pairs_are_compared():
+    def area(centre, sigma, scale=0.25):
+        predicted = np.array([[scale, 0, centre[0] - 64], [0, scale, centre[1] - 64]])
+        return search_area((1024, 1024), (512, 512), predicted, np.eye(2) * sigma**2)
+
+    predicted, covariance = area((300, 400), 20)
+    assert covariance[0, 0] == 400 and predicted[0, 2] == 236  # passed on as it was
+    predicted, covariance = area((300, 400), 300)
+    np.testing.assert_allclose(predicted @ [256, 256, 1], [512, 512])  # search everywhere
+    assert 3 * np.sqrt(covariance[0, 0]) == 512
+    assert area((3000, 400), 20) is None  # nowhere near
+    assert area((300, 400), 5000) is None  # could be anywhere on the specimen
+    assert area((300, 400), 20, scale=0.02) is None  # too small to recognise

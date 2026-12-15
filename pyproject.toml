@@ -7,7 +7,15 @@ name = "gloptem"
 version = "0.0.1"
 description = "A live map of a STEM experiment, fixed to the specimen"
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26", "scipy>=1.11", "pydantic>=2.7", "fastapi>=0.115", "uvicorn[standard]>=0.30"]
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "h5py>=3.10",
+    "rosettasciio[hdf5,tiff]>=0.16",
+    "pydantic>=2.7",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "pyright"]
