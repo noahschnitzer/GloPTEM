@@ -1,464 +1,600 @@
-# GloPTEM project plan
+# GloPTEM: project plan
 
-**Status:** draft for the team to review. Items marked **[decide]** need a team decision; they are collected in [section 10](#10-open-decisions).
+Status: agreed starting point, 2026-12-15. Nothing is implemented yet. Items marked
+**(verify)** still need checking on the instrument.
 
-## 1. What we are building
+**Settled:** placement that survives tilt and slips is the core result, and reported stage position is never
+enough by itself. Modelling and computation are in Python. The interface is in TypeScript. A geometry
+simulator is used for testing, alongside recordings of real sessions.
 
-GloPTEM is a map of a TEM experiment that **builds itself while the experiment is running on the real microscope**.
+## Working context
 
-The operator starts with a low-magnification overview. From then on, each new image, diffraction pattern or spectrum appears on the map where it was taken, linked to the state of the probe at that moment. The operator can always see where they are, what they have already measured, and under what conditions.
+- **Instrument:** probe-corrected Spectra 300, available during the project.
+- **Specimens:** mostly single crystals and thin films, occasionally polycrystalline. Several preparation
+  types, with **FIB lamellae as the first case**.
+- **In situ:** cryo and biasing.
+- **Tilt:** typically a few degrees.
+- **Accuracy:** as good as the data supports. No step in the design should impose a lower limit.
+- **Corrector:** its output gives the starting state only. It needs a standard sample, so it cannot be
+  run during an experiment.
+- **EELS and 4D-STEM:** both mainly through the Gatan K3 and GMS. Not a first-order goal, but the design
+  must not make them hard to add.
 
-The original concept is in [GloPTEM.md](GloPTEM.md).
+## Goal
 
-**The demo we are aiming for:** a real session on the microscope. We take an overview, move to a feature, acquire at higher magnification, and watch the map fill in as we go.
+A STEM session produces scattered images, spectra and diffraction patterns with no shared spatial
+context. **GloPTEM's main job is to put every acquisition in the right place on the specimen, and keep it
+there** when the specimen is tilted, the stage slips, or the holder moves during an in situ experiment.
 
-### In scope
-- Live connection to a Thermo Fisher microscope through AutoScript
-- A "you are here" marker that follows the stage
-- New acquisitions placed on the map within seconds
-- A continuous log of probe and stage state
-- Position refinement by image registration during the session
-- Reopening a session afterwards
+In priority order:
 
-### Not in scope
-- **A simulated microscope or digital twin.** We develop against the real instrument and recordings of our own sessions on it.
+1. **Correct placement in a global context.** A geometric model of the experiment links every image to
+   one specimen-fixed map, whatever the stage reading says.
+2. **Correlation and navigation.** Find every signal collected from a region, see what has been covered,
+   and later return to it.
+3. **Experiment state alongside the map.** Probe shape, focus and in situ conditions over time, giving a
+   fuller model of the experiment. Useful, but not the key result.
 
-### Stretch goals
-- Click on the map to move the stage
-- Direct Gatan integration, beyond picking up saved files
-- Tilt series and tomography
-- Estimating aberrations, rather than logging reported settings
+### Minimum viable demo
 
-## 2. How it is packaged and launched
+Load an overview and nested Velox images that include a tilt change and a stage slip. The stage-only
+placement is visibly wrong; GloPTEM's placement puts the images back on the right features and shows how
+certain it is. It also runs on a laptop from simulated or recorded data.
 
-One Python package. It runs on a PC that can reach the microscope, and opens the map in a browser.
+### Not in the first version
+
+Conventional TEM modes, moving the stage or changing lenses, full 3D reconstruction, specimens that
+deform substantially, and quantitative aberration measurement.
+
+## Architecture
+
+**Python does the modelling, computation and instrument access. TypeScript does the visualisation and
+interaction.** The boundary is a typed web API.
+
+```
+ Python backend (one package)                                  TypeScript UI (browser)
+ ┌──────────────────────────────────────────────────────┐     ┌──────────────────────┐
+ │ Sources                 Session          Modelling   │     │ specimen map         │
+ │  AutoScript state log ─▶ SQLite      ◀─▶ geometry    │ API │ stage/solved toggle  │
+ │  operator capture     ─▶ observations    matching    │◀───▶│ drag and point-pick  │
+ │  folder watcher       ─▶ matches         pose solver │ WS  │ timeline             │
+ │  replay, simulator    ─▶ solutions       probe       │     │ capture, notes       │
+ └──────────────────────────────────────────────────────┘     └──────────────────────┘
+```
+
+| Job | Choice |
+|---|---|
+| Records and API | Pydantic models, FastAPI, WebSocket for live updates |
+| Storage | SQLite |
+| Geometry and solving | NumPy and SciPy |
+| Matching | scikit-image or OpenCV; classical methods first |
+| File reading | RosettaSciIO for `.emd` and `.dm4` |
+| Interface | React, TypeScript, Vite, deck.gl |
+
+- **One definition of every record.** The Pydantic models generate the API description, and the TypeScript
+  types are generated from it.
+- **The browser does no geometry.** It draws solved transforms and sends back what the user did: a drag, a
+  pair of matching points, an accepted or rejected match. The solver turns these into constraints.
+- **Interaction stays fast.** A dragged image moves at once in the browser; the solved result follows.
+- **Matching and solving run in the background** and never hold up capture, logging or the operator. If
+  GloPTEM stops, the experiment carries on.
+- **Images are served as previews or tiles**, never as JSON.
+- **It works offline.** Microscope PCs often have no internet, so the built interface ships with the Python
+  package. Only people developing the interface need Node.
+- **Sources can run on another PC**, such as the Gatan PC, and send events to the same backend.
+
+The server listens on the local machine only by default, because it can trigger an exposure. Access from
+another machine must be switched on and use a token. Electron packaging can come later.
+
+### Commands
 
 ```bash
-pip install -e ".[dev]"
-gloptem check --host <scope-ip>                      # test the connection, change nothing
-gloptem live ./session --host <scope-ip> --watch <data-folder>
-gloptem open ./session                               # view a finished session
-gloptem close ./session                              # finish a recording: copy raw files, write checksums
-gloptem verify ./session                             # check a recording is complete
-gloptem replay ./session                             # play a recorded session back, for development
+gloptem check --host <scope-ip>                           # what can be read here; changes nothing
+gloptem live ./session --host <scope-ip> --watch <folder>
+gloptem open ./session
+gloptem close ./session                                   # copy raw files in, write checksums
+gloptem verify ./session                                  # is the recording complete?
+gloptem replay ./session                                  # play back a recording for development
+gloptem simulate ./session                                # generated session with known true positions
 ```
 
-- **Python 3.11 or newer**, because the AutoScript 1.17 client requires it.
-- **Works offline.** Microscope PCs often have no internet, so browser libraries are stored in the repo.
-- **AutoScript is installed separately** and never committed to this repo.
-- **The session survives a crash.** Everything is saved as it arrives, and `gloptem live` can resume an existing session.
+### Where each kind of information comes from
 
-## 3. How context is captured live
-
-In the AutoScript 1.17 client we found no way to be notified of images the operator takes in other software. It returns only the images it triggers itself. We therefore capture in two ways:
-
-| Route | How it works | Good for | Limits |
-|---|---|---|---|
-| **A. Capture button** | GloPTEM asks AutoScript for an image at the current position | Overview and STEM/TEM images. The image comes back with its metadata attached | Exposes the sample to the beam, so the operator must press the button |
-| **B. Watched folder** | The operator works as usual. GloPTEM notices each saved file and matches it to the state log by time | Diffraction, 4D-STEM, EDS, EELS and Gatan data | Only sees saved files. Needs the PC clocks to agree |
-
-Both depend on the **state log**: GloPTEM reads stage position and probe settings about once a second throughout the session. That gives us the probe history, the "you are here" marker, and the position for any file whose own metadata is incomplete.
-
-`acquire_stem_data` (used for 4D-STEM) does not return its data, so those files always arrive by route B.
-
-We build route A first, because it is the shortest path to something on the map.
-
-## 4. Architecture
-
-```
-                     ┌─> state monitor ──> state log ─────┐
- Real microscope ────┼─> capture button ──> image ────────┼──> Session ──> Server ──> Live map
- (AutoScript)        └─> operator's software              │     ^   |
-                              └─> saved files ─> watcher ─┘     |   v
-                                                           Registration
-```
-
-Four rules keep it safe and dependable:
-
-1. **All AutoScript code lives in one folder.** Nothing else talks to the microscope.
-2. **Raw data is never modified.** Sessions link to raw files while live, and copy them in when closed.
-3. **Reported positions are never overwritten.** Refined positions are stored alongside.
-4. **GloPTEM must never hold up the operator.** Registration and previews run in the background. If GloPTEM stops, the experiment carries on.
-
-### Proposed tools
-
-| Job | Choice | Why |
+| Information | Source | Why |
 |---|---|---|
-| Microscope | AutoScript TEM client 1.17 | the official Python interface |
-| Records | Pydantic | validation and JSON for free |
-| Storage | SQLite | one file, saved as we go |
-| Server | FastAPI with WebSockets | pushes updates to the map |
-| Map | OpenSeadragon, plain JavaScript | deep zoom with rotated images, no build step |
-| EMD and DM4 reading | RosettaSciIO | reads both; GPL-licensed, see section 10 |
-| Registration | scikit-image or OpenCV | try classical methods before training anything |
-| Quality | ruff, pyright, bandit, pytest | linting, types, security, tests |
+| Velox images and EDS | Watch the save folder for `.emd` | The operator works as usual; no extra exposure |
+| Overview and linking images | Capture button, through AutoScript | Arrives with its metadata; only a person can press it |
+| Stage, focus and stigmators over time | Poll AutoScript at about 1 Hz | Fills the gaps between acquisitions |
+| **True position and motion** | Matching between overlapping images | The stage reading cannot show slips or drift |
+| EELS and 4D-STEM (later) | Gatan connector, files first | Acquired in GMS with the K3 |
+| Operator notes and in situ events | Typed into the interface | Cannot be recovered afterwards |
+| Probe shape | Computed from suitable STEM images | No extra exposure |
 
-## 5. The shared contract
+File watching alone is enough for the minimum demo. AutoScript adds what happened between images.
 
-We agree this first, because all five workstreams depend on it.
+### Simulator and recordings
 
-### Conventions
-- **Units are SI everywhere:** metres, radians, seconds, volts. Convert only for display. AutoScript reports stage position in metres and radians.
-- **Time** is UTC in ISO 8601 format. Record the clock offset between PCs at the start of every session.
-- **Map frame:** x to the right, y up, with the origin at the centre of the first overview.
-- **Pixel frame:** origin at the top left, x to the right, y down.
-- **Rotation** is counter-clockwise positive in the map frame.
-- **Missing values are `null`**, never zero or a guess.
+Both are needed, for different reasons:
 
-### `MicroscopeState`: one row per reading
+- **Simulator:** the only source with *known* true positions. It creates a lamella and injects tilt, slips,
+  drift and noise. It tests geometry and solving; it does not imitate a microscope or AutoScript.
+- **Recordings:** show whether the method works on real contrast, noise and stage behaviour. Every microscope
+  session is recorded well enough to replay. Results on recordings decide what is ready.
 
-| Field | Meaning |
-|---|---|
-| `time` | when it was read |
-| `stage` | `x`, `y`, `z`, `alpha`, `beta` |
-| `beam_shift_m`, `image_shift_m` | deflector settings |
-| `scan_rotation_rad`, `scan_fov_m` | STEM only |
-| `mode` | TEM or STEM, imaging or diffraction |
-| `voltage_v`, `defocus_m`, `convergence_angle_rad`, `camera_length_m`, `spot_size` | probe settings |
-| `beam_blanked` | whether the sample was exposed |
+## Microscope integration
 
-Some settings exist only in certain modes or on certain microscopes. `gloptem check` reports which ones ours provides. For defocus, use the properties under `optics.focusing`; the older `optics.defocus` is deprecated.
+### AutoScript TEM
 
-### `Acquisition`: one row per image, pattern or spectrum
+Call names, units and pitfalls are in the team guide, [docs/autoscript.md](docs/autoscript.md), checked against
+client **1.17** but not yet run on our microscope. That guide is the reference; this section covers only what
+GloPTEM's geometry needs. Client 1.17 needs Python 3.11 or newer.
 
-| Field | Meaning |
-|---|---|
-| `id`, `parent_id` | unique ID, and the lower-magnification image it sits in |
-| `kind` | `image`, `diffraction`, `4dstem`, `eds`, `eels` |
-| `route` | `capture` or `watched` |
-| `time_start`, `time_end` | acquisition period |
-| `raw_path`, `preview_path` | raw file, and small PNG for the map |
-| `shape_px`, `pixel_size_m` | real-space size |
-| `state` | the matching `MicroscopeState` |
-| `state_match` | `exact`, `nearest` or `uncertain` |
-| `placement_reported` | map centre and rotation from the microscope's values |
-| `placement_refined` | centre, rotation, scale, confidence and method, or `null` |
-| `extra` | other vendor metadata, kept as is |
-
-### `Note`: one row per operator comment
-
-`time`, `author`, `text`, the `MicroscopeState` at that moment, and optionally the `acquisition_id` it refers to.
-
-### From pixel to map
-
-```
-map_xy = centre + R(rotation) · pixel_size · (col − col_centre, −(row − row_centre))
-
-centre   = M · (stage_xy − overview_stage_xy) + shift correction
-rotation = scan_rotation + fixed offset
-```
-
-`M` covers axis signs and the rotation between stage and image axes. `M`, the offset and the shift correction are **calibration for our microscope**. We measure them in Session 2; we do not assume them. They may differ between imaging modes.
-
-Version 1 assumes an untilted sample. Acquisitions at high tilt are flagged, not corrected.
-
-### Interfaces
-
-```python
-class Microscope(Protocol):
-    def read_state(self) -> MicroscopeState: ...
-    def capture(self, settings: CaptureSettings) -> CapturedImage: ...
-
-def register(child: Image, parent: Image, initial: Placement) -> RefinedPlacement | None: ...
-```
-
-`register` returns `None` when it is not confident. A missing refinement is much better than a wrong one.
-
-### Server API
-
-| Endpoint | Purpose |
-|---|---|
-| `GET /api/session` | session name, overview, map extent, connection status |
-| `GET /api/acquisitions` | all records |
-| `GET /api/acquisitions/{id}/preview` | preview PNG |
-| `GET /api/states` | state log over a time range |
-| `POST /api/capture` | take an image now |
-| `POST /api/notes` | add an operator note |
-| `WS /api/events` | new state, acquisition or refinement |
-
-The server listens only on the local machine by default, because it can trigger an exposure.
-
-## 6. Codebase layout
-
-```
-GloPTEM/
-├── GloPTEM.md                original concept
-├── PLAN.md                   this plan
-├── README.md                 install and quick start
-├── pyproject.toml            package, dependencies, tool config
-├── src/gloptem/
-│   ├── cli.py                all `gloptem` commands           (ML 2)
-│   ├── core/                                                   (Scope 1)
-│   │   ├── models.py         MicroscopeState, Acquisition, Placement
-│   │   ├── geometry.py       pixel, stage and map transforms
-│   │   ├── calibration.py    constants for our microscope
-│   │   ├── session.py        SQLite storage, save and resume
-│   │   └── archive.py        close and verify a recording
-│   ├── microscope/                                             (Scope 3)
-│   │   ├── base.py           Microscope interface
-│   │   ├── autoscript.py     the only file that imports AutoScript
-│   │   ├── monitor.py        polls state, writes the log
-│   │   └── check.py          connection and capability report
-│   ├── capture/                                                (Scope 2)
-│   │   ├── trigger.py        route A: capture button
-│   │   ├── watcher.py        route B: new files in a folder
-│   │   ├── readers.py        EMD and DM4
-│   │   └── match.py          match a file to the state log
-│   ├── registration/                                           (ML 1)
-│   │   ├── match.py          locate child in parent
-│   │   ├── worker.py         runs in the background
-│   │   └── evaluate.py       score against known answers
-│   └── server/                                                 (ML 2)
-│       ├── app.py            API and live events
-│       └── static/           map UI and stored browser libraries
-├── tests/
-│   └── recordings/           very small extracts of real sessions
-└── docs/
-    ├── calibration.md        how to measure the constants      (Scope 1)
-    └── session_checklist.md  what to do at the microscope      (Scope 3)
-```
-
-**Do not commit:** full raw datasets, AutoScript packages or manuals, or microscope addresses. Share large data by shared drive, and cover these in `.gitignore`.
-
-## 7. Working with the real microscope
-
-### Recording method
-
-Microscope time is limited, and five people cannot develop on it at once. Every session is therefore recorded well enough to play back later with `gloptem replay`. This is recorded data from our own microscope, not a simulation.
-
-**The test of a good recording:** someone who was not in the room can replay it, see what was done in order, and find the raw data behind every item on the map.
-
-#### What we record
-
-| What | When | How |
+| Need | Path from `microscope` | Used for |
 |---|---|---|
-| **Session details** | Once, at the start | Typed in: operator, sample, holder, microscope, purpose, software versions, calibration used |
-| **Clock offsets** | Start and end | Difference between the GloPTEM PC and each PC that saves data |
-| **Microscope state** | About once a second, all session | Automatic. Every reading is kept, including when nothing changes |
-| **State around a capture** | Just before and just after each capture | Automatic. Shows whether the stage or probe moved during it |
-| **Acquisitions** | As they happen | Automatic, by capture button or watched folder |
-| **Operator notes** | Any time | Typed into the map, saved with the time, position and current state |
-| **Gaps and errors** | As they happen | Automatic. A lost connection or failed reading is logged, never filled in |
+| Stage position | `specimen.stage.position` (`.x .y .z .a .b`) | Starting estimate of pose |
+| Stage moving | `specimen.stage.is_moving` | Reject positions read during a move |
+| Holder | `specimen.stage.get_holder_type()` | Whether beta tilt exists |
+| Scan geometry | `optics.scan_field_of_view`, `optics.scan_rotation` | Image scale and rotation |
+| Beam shift | `optics.deflectors.beam_shift` | Image moved while the stage did not |
+| Focus | `optics.focusing.stem.objective.defocus` | Probe; also a clue to height changes |
+| Convergence | `optics.convergence_angle` | Probe; may be unavailable |
+| Mode | `optics.optical_mode`, `optics.projector_mode` | Which values are valid |
+| Beam blanked | `optics.blanker.is_beam_blanked` | Whether the specimen was exposed |
+| High tension | `source.acceleration_voltage.value` | Once per session |
 
-Notes matter more than they seem to. "Sample drifting", "refocused" or "ignore the last image" cannot be recovered from the data afterwards.
+Stigmator values are listed in the 1.12 release notes as `optics.stigmators.condenser_stigmator`, but are not
+in the guide, so **(verify)** against the installed client. On a corrected instrument, the operator's
+stigmation may act through the corrector and not appear there at all.
 
-#### How a session is stored
+**Reading state**
 
-```
-2027-01-20_test-sample_01/       date, sample, run number
-├── session.sqlite               states, acquisitions, notes, gaps
-├── session.json                 session details and clock offsets
-├── raw/                         images from the capture button,
-│                                plus watched files copied in afterwards
-├── previews/                    small PNGs for the map
-└── checksums.txt                written when the session is closed
-```
+- **Everything is SI:** metres, radians, seconds, volts. Stage tilts are in radians.
+- **Read each value separately** and store `null` if it fails. What is available depends on the mode.
+  [The example script](examples/autoscript_read_state.py) already does this and is the starting point
+  for the state log.
+- **Reading and writing look alike.** `x = microscope.optics.scan_rotation` reads;
+  `microscope.optics.scan_rotation = x` changes the instrument. Version 1 never assigns to a microscope
+  property, and review checks for it.
+- **Use one connection**, with all calls through one place, so polling and capture do not collide.
+- **Polling may pause during an acquisition (verify).** Read state just before and just after each capture,
+  and record gaps as gaps.
 
-- **Save immediately.** Each reading, image and note is written as it arrives, so a crash costs seconds, not the session.
-- **Never edit the record.** Corrections are added as new entries. Raw files are never renamed or changed.
-- **Link now, copy later.** During the session, watched files stay where the microscope software saved them. Copying large files while acquiring could slow the microscope PC.
-- **Keep original filenames**, so files can be traced back to the microscope software.
+**Images**
 
-#### Matching saved files to the state log
+- **There is no notification of the operator's own images.** AutoScript returns only what it acquires
+  itself. Never poll by acquiring: it would expose the specimen and compete with the operator.
+- **Capture** uses `acquisition.acquire_stem_image(DetectorType.HAADF, size, dwell)`. It blocks until
+  finished: about `size² × dwell`, or 2 s for 1024 pixels at 2 µs.
+- **The returned image carries its own metadata**, including pixel size
+  (`metadata.binary_result.pixel_size`), stage position (`metadata.stage_settings.stage_position`) and scan
+  rotation (`metadata.scan_settings.scan_rotation`). Prefer these to the state log. Any part can be `None`.
+- **Save captures as TIFF**, which keeps the metadata. PNG does not.
+- **Dwell and start time matter here.** The geometry uses them to model drift during the scan.
 
-1. Wait until the file has stopped growing.
-2. Read the acquisition time from its metadata. Use the file's modified time only if there is nothing better, and flag it.
-3. Correct for the clock offset.
-4. Attach the state readings that cover the acquisition.
-5. Prefer the file's own metadata where it has it. If it disagrees with the state log, keep both and flag it.
-6. If the stage moved during the acquisition, or there is no reading close enough, mark it **uncertain** for a person to check.
+**What to establish on the microscope first**, because placement depends on it:
 
-#### Procedure
+1. Which way the image moves for positive stage x and y
+2. Which direction of scan rotation is positive
+3. Whether reported positions match the microscope's own screen
+4. Whether state can be read during a scan, and whether polling disturbs anything
 
-**Before**
-- [ ] Check free disk space on the GloPTEM PC and the data folder
-- [ ] Run `gloptem check`, and confirm the state values match the microscope's own screen
-- [ ] Record the clock offsets
-- [ ] Fill in the session details
-- [ ] Save one test file, and confirm that it appears on the map
+Record the answers in the table at the end of the guide.
 
-**During**
-- [ ] Take the overview first, then work up in magnification, with each image inside the last
-- [ ] Let the stage settle before acquiring
-- [ ] Add a note for every change of plan, problem or bad image
-- [ ] Return to one **reference feature** at the start, the middle and the end, to measure drift and stage error
-- [ ] Retake the overview if the sample moves or changes noticeably
-
-**After**
-- [ ] Record the clock offsets again
-- [ ] Run `gloptem close`, which copies in the watched files and writes checksums
-- [ ] Run `gloptem verify`, and resolve anything missing or uncertain while people still remember
-- [ ] Replay the session on a different PC
-- [ ] Copy it to the shared drive, keeping the originals until that copy is verified
-
-#### When a recording counts as usable
-
-- Every acquisition has a raw file, a time and a position, or is clearly marked as uncertain
-- Gaps in the state log are listed
-- The reference feature was imaged at least twice
-- It replays from start to finish on another PC
+**Structure:** only `microscope/autoscript.py` imports AutoScript, and does so inside a function, so
+everything else runs without it. Unit tests use a small fake with the same attribute paths, including values
+that raise errors.
 
 ### Safety
-- **No stage moves and no lens changes.** Version 1 only reads state and takes images.
-- **Only a person can trigger an exposure**, using the capture button. Nothing is captured automatically.
-- **The responsible operator is present** whenever GloPTEM connects, and can disconnect it at any time.
-- **Start on a robust test sample**, not on anything precious or beam-sensitive.
-- **Stage control needs its own reviewed plan**, with limits and a confirmation step, before anyone writes it.
 
-### Microscope sessions
+- **No stage moves, and no changes to lenses, deflectors or detectors** in version 1.
+- **Only a person triggers an exposure.** GloPTEM can suggest a linking image; the operator decides.
+- **The responsible operator is present** whenever GloPTEM connects.
+- Microscope addresses, AutoScript packages and manuals are never committed.
 
-| Session | Goal | Bring back |
+### Velox files
+
+RosettaSciIO reads Velox `.emd`, including `Stage.Position.x/y/z`, `Stage.AlphaTilt` and
+`Stage.BetaTilt`.
+
+**Use `original_metadata` for stage position, not the mapped `metadata`.** The mapped values are
+rounded to six decimals in metres, which is 1 µm: larger than many high-magnification fields of view.
+
+Other points:
+
+- Wait until a file has stopped growing and opens cleanly before ingesting it.
+- Match each file to the state log using its own acquisition time, corrected for the clock offset. Mark the
+  match `exact`, `nearest` or `uncertain`; it is uncertain if the stage was moving or no reading is close.
+- If the file and the state log disagree, keep both and flag it.
+- One `.emd` can hold several signals. Group them as one acquisition with several datasets.
+- Pruned Velox files keep spectrum images in a format RosettaSciIO cannot read.
+- Scan rotation and shift keys **(verify)** by dumping the metadata of a real file.
+
+### Gatan (later, but designed for now)
+
+EELS and 4D-STEM come from the K3 through GMS, so this is a second connector, not just another file type.
+It emits the same events, and the core needs no changes. What it has to handle:
+
+- **A separate computer.** The Gatan source must be able to run on its own PC and send events to the backend,
+  or the backend watches a shared folder.
+- **A separate clock.** Measure and store the offset from the microscope PC.
+- **A separate scan system (verify).** If GMS drives the scan for these datasets, its rotation, flips and
+  pixel calibration can differ from Velox's. Calibration is therefore stored per scan system.
+- **Missing position.** Which stage tags GMS writes depends on the installation **(verify)**. Otherwise
+  take position from the AutoScript state log by timestamp.
+- **Survey images.** A spectrum image or 4D scan is placed by its survey image plus the scan region
+  within it, where GMS saves both.
+- **Very large files.** Read headers and build previews lazily; never load or hash a full 4D dataset
+  during a session.
+
+Start with `.dm4` files through RosettaSciIO. Add a script inside GMS only if files lack something needed.
+
+## Experiment geometry
+
+This is the core of the project and its main technical risk. The stage reading is treated as *evidence*
+about where the beam was, not as the answer.
+
+### Frames
+
+| Frame | Fixed to | Used for |
 |---|---|---|
-| **1. Connect and record** | Run `gloptem check`, log state while the operator works, capture an overview and nested images | Our first recording, and a list of which settings are available |
-| **2. Calibrate** | Image one feature at several stage positions, rotations and magnifications. Run the first live map | Axis signs, rotation, and the size of the stage error |
-| **3. Full rehearsal** | Run a real experiment with all features on | A list of bugs, and a backup recording of the demo |
-| **4. Demo** | The real thing | The finished session |
+| **Specimen** (3D, metres) | The specimen itself | The map; everything is stored here |
+| **Lab** (3D, metres) | The microscope column, z along the beam | Where the stage puts the specimen |
+| **Image** (pixels) | One acquisition | Raw data |
 
-Test everything possible on a recording first, so that microscope time goes on what only the microscope can tell us.
+Fixing the map to the specimen is the key choice. If the holder moves, the specimen's *pose* changes and
+the map does not.
 
-## 8. Who owns what
+Conventions are shared with the team: SI units in storage and the API, converted only for display; UTC times;
+map x right and y up; pixel origin top left; rotation counter-clockwise positive.
 
-| Role | Name | Owns | At the microscope |
-|---|---|---|---|
-| **Scope 1** | _tbc_ | Record format, geometry, calibration, storage, merging | Runs calibration |
-| **Scope 2** | _tbc_ | Capture button, folder watcher, file readers, experiment design | Operates the microscope |
-| **Scope 3** | _tbc_ | AutoScript connection, state monitor, safety | Runs GloPTEM |
-| **ML 1** | _tbc_ | Live registration and its evaluation | Checks matches as they arrive |
-| **ML 2** | _tbc_ | Server, live map UI, command line | Watches the map, notes usability problems |
+### Forward model
 
-### Team milestones
+A specimen point **X** appears in the lab frame, then in the image, at:
 
-| | Milestone | Done when | Needs microscope |
-|---|---|---|---|
-| **M0** | Contract agreed | The record format is merged, with one hand-written example | No |
-| **M1** | Connected and recording | Session 1 meets the "usable" test in section 7 | **Session 1** |
-| **M2** | Live map | The marker follows the stage, and captured images appear on the map within seconds | **Session 2** |
-| **M3** | Full context | Files saved by the operator also appear, linked to the probe timeline | Recording, then Session 3 |
-| **M4** | Self-correcting map | New images snap into place during the session | Recording, then Session 3 |
-| **M5** | Demo ready | A full experiment runs without a restart | **Session 3** |
-
-**M0 to M3 plus M5 are the minimum demo.** M4 is the most impressive addition. If registration is not reliable in time, the map uses calibrated stage positions.
-
-### Scope 1: geometry and core
-
-| For | Deliverable | Done when |
-|---|---|---|
-| M0 | `models.py` and the hand-written example | All five have reviewed it |
-| M1 | Session storage with save and resume, plus `close` and `verify` | Killing the program loses no saved data, and `verify` finds a deliberately removed file |
-| M2 | Geometry code and calibration procedure | The same feature, imaged at different stage positions, lands in the same place on the map |
-| M3 | Positions for diffraction and spectra | Points and areas are placed correctly |
-| M4 | Refined positions stored beside reported ones | The map can switch between them |
-| M5 | Stable main branch | A fresh install works on the microscope-side PC |
-
-### Scope 2: capture and data
-
-| For | Deliverable | Done when |
-|---|---|---|
-| M0 | Session 1 booked, test sample chosen, saving software and formats confirmed | The whole team knows the date and the plan |
-| M1 | Capture button logic (route A) | An overview is saved as a valid record |
-| M2 | Nested captures at several magnifications | Each has a correct pixel size and parent |
-| M3 | Folder watcher and readers (route B) | Files are picked up only once fully written, and matched to the right state |
-| M4 | Hand-marked true positions for real images | ML 1 can score against them |
-| M5 | Demo experiment | Rehearsed from start to finish |
-
-### Scope 3: microscope connection and probe history
-
-| For | Deliverable | Done when |
-|---|---|---|
-| M0 | AutoScript installed, licence and network access confirmed | We know which PC will run GloPTEM |
-| M1 | `gloptem check` and the state monitor | State is logged for a full session without disturbing the operator, with any gaps marked |
-| M2 | Live stage and field-of-view updates | The map marker keeps up with the stage |
-| M3 | Probe history lookup | Returns the state for any time or acquisition |
-| M4 | Change alerts, such as a large defocus change | Shown on the timeline |
-| M5 | Reconnection and session checklist | Recovers from a dropped connection without losing data |
-
-### ML 1: registration
-
-| For | Deliverable | Done when |
-|---|---|---|
-| M0 | Test set cut from existing real TEM images, with known shift, rotation and scale | True answers are known for every pair |
-| M1 | Classical baseline | Scored on the test set |
-| M2 | Baseline run on Session 1 images, with a confidence score | We know how it performs on our own microscope |
-| M4 | Background registration during a session | Meets the targets below without slowing the map |
-| Stretch | Learned matching | Only if it beats the baseline on the same data |
-
-**Proposed targets [decide]:** median error of 2 parent pixels or less, fewer than 5% of accepted matches wrong, and a result within 10 seconds.
-
-**Approach:** use the reported position and measured stage error to limit the search area, rescale the new image to the parent's pixel size, then match. Register through intermediate magnifications rather than jumping straight to the overview.
-
-### ML 2: server, live map and command line
-
-| For | Deliverable | Done when |
-|---|---|---|
-| M0 | Map prototype with one image | Pan and zoom work |
-| M1 | Server and `gloptem replay` | A recording plays back on the map |
-| M2 | Live marker, footprints, capture button, note box, connection status | Usable by the operator without help |
-| M3 | Data panel and probe timeline | Selecting a time highlights its acquisitions, and the reverse |
-| M4 | Reported/refined switch and confidence display | The improvement is visible on screen |
-| M5 | Fixes from the rehearsal | The operator is happy to use it in the demo |
-
-### Hand-offs to watch
-
-| From | To | What |
-|---|---|---|
-| Scope 1 | everyone | record format (M0) |
-| Scope 3 | Scope 2 | working AutoScript connection (M1) |
-| Session 1 | everyone | first real recording (M1) |
-| Session 2 | ML 1 | measured stage error, which sets the search area (M2) |
-| Scope 2 | ML 1 | hand-marked positions (M4) |
-
-## 9. Ways of working
-
-- **Branches:** short-lived, one per task. Merge by pull request with one reviewer.
-- **`main` always works.** Replaying the latest recording must succeed before anything is merged.
-- **Freeze code before each microscope session.** Take a tested version, and avoid writing new features at the microscope.
-- **Two people review** any change in `microscope/`, one of them a microscope user.
-- **Contract changes:** tell the whole team, then update `models.py`, the example and this file together.
-- **Debrief after each session:** what worked, what broke, what to record next time.
-
-```bash
-ruff check --fix . && ruff format .
-pyright
-bandit -q -r src
-pytest --cov
+```
+X_lab = R(α, β) · X + T(x, y, z) + d(t)
+pixel = centre + (1/p) · F⁻¹ · R(−θ) · ( [X_lab]xy − B · b )
 ```
 
-## 10. Open decisions
+- `R(α, β)`: holder tilt, with both angles allowed a small correction to the reported value
+- `T`: stage translation, through calibrated axes and signs
+- `d(t)`: **the motion the stage does not report**: slip, drift, holder movement
+- `b`, `B`: beam shift and its calibration
+- `θ`, `F`, `p`: scan rotation including its fixed offset, flips and pixel size, for that scan system
 
-| Decision | Suggestion | Owner |
+Tilt-axis order, tilt centre, and whether stage x/y move with the tilt are instrument conventions
+**(verify)**, set by the calibration moves.
+
+Because `d(t)` is evaluated at the time each pixel was recorded, steady drift during a scan is part of the
+model: it shears or stretches the image and the result is still an affine transform.
+
+An image is placed by running this backwards: follow the beam from each pixel to the specimen surface.
+The surface starts as a plane with its own height and slope. For a plane this gives an affine transform,
+so tilted images are stretched correctly and still simple to draw. A height map can replace the plane later.
+
+### What each disturbance does
+
+| Disturbance | Appears as | Handled by |
 |---|---|---|
-| Microscope session dates | Book all four now; the milestones follow from them | Scope 2 |
-| Who takes which role | Give ML 2 to whoever has any web or dashboard experience | all |
-| Which PC runs GloPTEM | One that can reach both the microscope and the data folder | Scope 3 |
-| AutoScript licence and version on our microscope | Confirm before Session 1; this plan is based on client 1.17 | Scope 3 |
-| What the operator saves, and where | Find out which software and formats are used for each data type | Scope 2 |
-| Test sample | Robust, with distinctive, non-repeating features at every magnification | Scope 2 |
-| Registration targets | As proposed in section 8 | ML 1 |
-| Project licence | Decide before publishing: depending on RosettaSciIO (GPL) may limit the choice | Scope 1 |
+| Tilt | Foreshortening by cos(τ) perpendicular to the tilt axis | `R(α, β)` |
+| Specimen off the tilt axis, or uneven | Sideways shift that changes with tilt | Surface height, fitted |
+| Stage slip or backlash | Sudden offset, then constant | A step in `d(t)` |
+| Thermal or mechanical drift | Smooth motion | A slowly varying `d(t)` |
+| In situ change (cooling, biasing) | Fast motion near an event | `d(t)` allowed to move more around it |
+| Beam shift | Image moves, stage reading does not | `b` |
+| Steady drift during one scan | Shear or stretch within an image | `d(t)` at each pixel's time |
+| Jump or vibration during one scan | Torn or jagged lines | Flagged; not corrected at first |
 
-## 11. Risks
+### What limits accuracy at a few degrees of tilt
 
-| Risk | Effect | Response |
+Worked values for a 5° tilt:
+
+| Effect | Size | Consequence |
 |---|---|---|
-| AutoScript not licensed, or not reachable from our PC | No live state | Check this first. Fallback: watched folder only, using metadata in the files |
-| Too little microscope time | Slow progress | Record everything, and develop on recordings |
-| Microscope unavailable on demo day | No live demo | Replay the Session 3 recording, and say that it is a recording |
-| Stage error larger than the field of view | Images in the wrong place | Measure it in Session 2; registration; intermediate magnifications |
-| Wrong axis sign or rotation | Map looks plausible but is wrong | Check against a recognisable feature before M2 is signed off |
-| PC clocks disagree | Files matched to the wrong state | Record the offset at the start and end; prefer the file's own metadata |
-| State readings pause while the microscope is acquiring | No state for that period | Read just before and after each capture; mark the gap. Test in Session 1 |
-| Files picked up while still being written | Corrupt or missing data | Wait until the file size stops changing |
-| State polling interferes with the microscope | Disturbs the experiment | Start slowly, watch for side effects in Session 1, make the rate adjustable |
-| Repeating structures, such as lattices, match in several places | Confident wrong matches | Reject ambiguous matches; use intermediate magnifications |
-| Sample drifts or is damaged during the session | Older map areas no longer match | Show the age of each image; retake the overview when needed |
+| Height offset of 1 µm from the tilt axis | 87 nm sideways | Dominant. Height must be fitted, not assumed |
+| Foreshortening across 10 µm | 38 nm | Small, but matters when linking to the overview |
+| Top to bottom of a 50 nm thick lamella | 4.4 nm | A feature's position depends on its depth |
+| 1% pixel-size error across 1 µm (any tilt) | 10 nm | Pixel size must be refined for each magnification |
 
-## 12. Kickoff checklist
+The third row is a real limit on what a "position" means in projection. Positions are defined at one
+reference depth, and the thickness term is included in the uncertainty when images at different tilts are
+compared.
 
-- [ ] Confirm the AutoScript licence, version and network access
-- [ ] Book the microscope sessions
-- [ ] Assign the five roles
-- [ ] Agree section 5
-- [ ] Confirm that everyone can push to the repo
-- [ ] Choose the test sample
-- [ ] Scope 1 creates the package skeleton
-- [ ] Scope 3 writes `gloptem check`, ready for Session 1
+### Solving for placement
+
+1. **Predict.** Place a new acquisition immediately from the stage reading and the latest `d(t)`.
+2. **Match.** Compare it with images that overlap the predicted area, first warped to the same scale,
+   rotation and tilt.
+3. **Solve.** Fit all poses together so that the matches agree, with stage readings and tilt angles as
+   soft constraints. Use a robust fit so one bad match cannot pull the map apart.
+4. **Update.** New evidence can correct earlier placements too. A match back to the overview fixes
+   everything since the last good match.
+
+The matcher returns nothing when it is not confident: a missing match costs some accuracy, while a wrong one
+misplaces everything linked to it.
+
+Each placement records what supports it (stage only, matched, or manual) and its uncertainty. With no
+recent match, uncertainty grows with time, and faster after a tilt or in situ event. When the evidence
+conflicts, the interface says so instead of choosing silently.
+
+Manual correction is part of the model: dragging an image onto its feature adds a strong constraint, and
+everything linked to it moves accordingly.
+
+### Reaching high resolution
+
+Placement accuracy has two parts, always reported separately:
+
+- **Absolute:** position in the global map. It is limited by the chain of matches back to the overview,
+  and usually by the coarsest image in that chain.
+- **Relative:** position between two overlapping images. This can be far better, down to a fraction of a
+  lattice spacing when both resolve the lattice.
+
+To let good data reach its potential:
+
+1. **Work from coarse to fine.** Each match narrows the search for the next magnification.
+2. **Use the lattice last.** Once the uncertainty is clearly below half a lattice repeat, the lattice
+   removes the remaining error. Before that, keep the few possible positions as alternatives.
+3. **Use the crystal as a ruler.** Where the substrate's lattice is known, its measured spacing and angles
+   refine pixel size, rotation and shear for that image. Allow for strain, and thermal contraction in cryo.
+4. **Keep full precision.** Solve in double precision. The browser draws each image relative to a local
+   origin, because single-precision coordinates would otherwise add visible error.
+5. **Never average uncertainty away.** A low-resolution image keeps a wide uncertainty, and cannot loosen a
+   good match between sharper ones.
+
+### Cryo, biasing and FIB lamellae
+
+**FIB lamella (first case).** It offers good landmarks: the outline, protective layer, film interfaces,
+thickness steps and the mounting post. Model it as a plane first. Lamellae often bend, so a smoothly curved
+surface is the first upgrade when the fit errors show a pattern. In a cross-section, interfaces fix position
+*across* the layers well and *along* them poorly; defects, edges and thickness changes must supply the rest.
+
+**Cryo.** Expect large motion during cooling, then slower drift that may never fully settle, and jumps after
+refilling or large moves. Stage readings from before cooling should carry little weight afterwards. Ice and
+contamination build up and change contrast, so match against recent images and prefer fixed edges.
+
+**Biasing.** Expect small shifts or jumps when the voltage changes. They may come from specimen motion or from
+the field deflecting the beam; one image cannot tell them apart, and `d(t)` absorbs both. The bias may also
+change the specimen itself, such as its domain contrast, so interfaces and edges are safer than features that
+are expected to respond.
+
+For both, cooling, refill and voltage steps are logged as events, entered by hand at first.
+
+### Matching on these specimens
+
+- **Lattice images can match in the wrong place.** An atomic-resolution image of a single crystal fits
+  equally well at every lattice repeat. Filter out the lattice for the first match, using interfaces,
+  edges, defects and thickness contrast, and search only within the predicted uncertainty.
+- **Contrast changes with tilt.** Even a few degrees takes a crystal well off a zone axis. Prefer matches between
+  neighbouring tilts, and features visible in HAADF at all tilts, such as edges and interfaces.
+- **Scale gaps are hard.** Link overview to atomic resolution through intermediate magnifications.
+- **Featureless areas stay uncertain.** A uniform film may offer nothing to match along the layer. The
+  uncertainty is then long in that direction, and is drawn that way.
+- **In situ changes can alter the specimen itself.** Weight recent images more, and let the operator mark
+  a new overview as the reference while keeping the link to the old one.
+
+A quick low-magnification image after a tilt, slip or in situ step is the most valuable thing the operator
+can add. When uncertainty exceeds the field of view, GloPTEM
+suggests one, and the operator can take it with the capture button.
+
+### Spectra and 4D-STEM
+
+These inherit placement from their simultaneous or survey image, plus the scan region within it.
+
+### How correctness is measured
+
+- **Simulation:** error against the known position, with injected tilts, slips, drift and bad matches.
+- **Real data:** leave some matches or hand-marked features out of the fit and measure the error on them.
+- **Return test:** go away, tilt, come back, and check that the same feature lands in the same place.
+- **Accuracy against resolution:** plot the error against each image's pixel size. Errors that stop improving
+  as pixels shrink reveal a limit in the model, not the data.
+- **Honest uncertainty:** true positions fall inside the stated range about as often as claimed.
+
+Always report the stage-only error next to the solved error.
+
+**First targets for nested images**: median error of 2 pixels or less in the coarser
+image, fewer than 5% of accepted matches wrong, and a result within 10 seconds. These are a floor to pass, not
+a limit; sharper overlapping images should do far better.
+
+## Probe shape (supporting)
+
+A rough record of how the probe changed, shown on the same timeline as the geometry. It must never delay
+or block placement.
+
+The two support each other modestly: the geometry gives specimen height and tilt, which predict part of
+the focus change between images; and a degraded probe warns that a match may be less reliable.
+
+**Method.** The specimens are mostly single crystals, so an image FFT has discrete Bragg peaks and no smooth
+envelope. For lattice-resolved HAADF images, measure:
+
+- how much high-order peaks weaken relative to low-order ones (probe broadening)
+- whether symmetry-equivalent peaks become unequal (astigmatism with defocus, drift or mistilt)
+
+Report both relative to the sharpest image of the same material and orientation, analysing film and
+substrate separately. Where there is amorphous material or many small grains, fit an elliptical envelope as
+a cross-check.
+
+**Starting state.** Corrector output is stored with its measurement time and shown with its age. It comes
+from a standard sample and cannot be repeated during the experiment.
+
+**Later, if the descriptor proves useful:** fit defocus (C1), twofold astigmatism (A1) and a blur to the
+peaks, holding higher-order terms at the corrector values, and draw the estimated probe. This needs a focus
+series, because one image cannot give the sign of defocus or separate astigmatism cleanly.
+
+**Main limits.** Thickness, mistilt, channelling and drift also change peak heights, so comparisons across
+different tilts are not reliable. Images that do not resolve the lattice are reported as "not measurable".
+
+## Data model
+
+```
+Session        id, name, created, reference_overview_id, stage_calibration, clock_offsets,
+               surface{type, height, slope, curvature?, reference_depth, thickness?},
+               high_tension
+ScanSystem     name (Velox, GMS), rotation_offset, flips, pixel_scale per magnification
+Acquisition    id, scan_system, route (capture, watched), time_start, time_end, modality,
+               source_path, datasets[], state_match (exact, nearest, uncertain),
+               stage{x,y,z,alpha,beta} as reported, pixel_size, shape, scan_rotation,
+               scan_timing, beam_shift, optics{}
+Match          image_a, image_b, transform, uncertainty, method, accepted
+Event          time, kind (tilt, slip, cooling, refill, bias, gap, error), detail
+Note           time, author, text, acquisition_id?
+PoseSolution   version, created, per acquisition: pose, d(t), tilt correction,
+               image-to-specimen affine, absolute and relative uncertainty,
+               alternatives[], support, conflicts
+StateSample    time, stage{}, optics{defocus, stigmator, ...}, in_situ{}?, source
+ProbeEstimate  acquisition_id, region, sharpness, anisotropy, angle, quality, reference_id
+CorrectorState aberrations{}, measured_at, source_file?
+```
+
+Reported values are never overwritten. Solutions are versioned, so a placement can be traced to the
+matches behind it and recomputed as the solver improves.
+
+Modalities: STEM image, EDS, EELS, 4D-STEM, and single diffraction patterns (CBED, Ronchigram).
+Diffraction has reciprocal-space pixels, so its footprint comes from the probe position or scan area,
+never from its pixel size.
+
+### Session folder and recording
+
+```
+2027-01-20_lamella_01/
+  session.sqlite    acquisitions, matches, solutions, states, events, notes
+  session.json      operator, specimen, holder, software versions, calibration, clock offsets
+  raw/              captures at once; watched files copied in when the session is closed
+  previews/         images for the map
+  checksums.txt     written when the session is closed
+```
+
+- **Save as it arrives,** so a crash loses seconds. `gloptem live` can resume an existing session.
+- **Link now, copy later.** Copying large files during acquisition could slow the microscope PC. Very large
+  4D datasets may stay linked, and the record says so.
+- **Never edit the record.** Corrections are new entries, and raw files keep their names.
+- **Log gaps and errors** instead of filling them in.
+- **A recording is good enough** when someone who was not there can replay it and find the raw data behind
+  every item on the map.
+
+OME-Zarr export can come later for images; spectra and 4D data need separate thought.
+
+## User interface
+
+React and TypeScript, built with Vite. The map uses deck.gl with a flat orthographic view, which handles
+zooming from a wide overview down to nanometres, rotated images and many footprints. Positions are
+shown in µm or nm, whichever suits the zoom.
+
+- **Map:** drawn in the specimen frame, with acquisitions in place as images or outlines, coloured by
+  modality
+- **Uncertainty:** absolute and relative, shown for every footprint, with line style for stage-only, matched or manual
+- **Stage versus solved:** a toggle that moves each image between where the stage said it was and where it
+  belongs
+- **Live position:** a marker and field-of-view outline following the predicted beam position, with its
+  uncertainty
+- **Capture and notes:** a capture button that shows the exposure time first, and a note box
+- **Correction:** drag an image, or pick matching points in two images; accept or reject matches
+- **Markers:** fixed screen size, because small footprints vanish when zoomed out
+- **Timeline:** unreported motion `d(t)`, tilt and in situ events, with probe sharpness as an optional track
+- **Acquisition list and details:** linked to the map, with preview, reported and solved position, and
+  supporting matches
+
+Flags cover placement first: suspected slip, conflicting matches, and uncertainty larger than the field of
+view.
+
+## Build order
+
+Each phase ends in something that works. Cut from the bottom.
+
+| Phase | Deliverable | Done when |
+|---|---|---|
+| 0. Skeleton | Python backend, TypeScript interface, shared records, `gloptem check` | A test event reaches the browser, and the team has agreed the records |
+| 1. Geometry | Forward model with tilt, height and scan timing; simulated lamella with known poses, slips and drift; map | Undisturbed simulated images, tilted ones included, land exactly right |
+| 2. Real sessions | `.emd` ingest, folder watcher, recording and replay, calibration | A real session replays on another PC, placed as well as stage readings allow |
+| 3. Matching and solver | Nested image matching, joint fit, uncertainty, manual correction | **Minimum demo:** injected slips and drift are recovered; real error is well below stage-only |
+| 4. Precision | Matching across a few degrees of tilt, fitted height and slope, pixel-size refinement, lattice-level alignment | One feature stays in place through a real tilt series, and error keeps falling with pixel size |
+| 5. Live and in situ | Live map, capture button, events, time-varying `d(t)` | Placement survives a voltage step and a cryo drift series, real or simulated |
+| 6. Probe descriptor | Peak-based sharpness and anisotropy on the timeline | A real focus or stigmator change is visible |
+| 7. Gatan connector | K3 EELS, then 4D-STEM, from `.dm4` files | Both appear on the same map at the right scan region |
+| 8. Probe model | C1/A1 fit from the corrector state | Known focus steps are recovered within the reported range |
+
+The AutoScript state log does not wait for phase 5: the example script can record state from the first
+microscope session.
+
+Phases 1 to 5 are the project. **Matching and solving are not optional.** If time is short, improve phase 3 before starting phase 6. After phase 1,
+file ingest, matching and the map interface can proceed in parallel.
+
+### First microscope session
+
+Go as early as possible; it needs no GloPTEM code, and its data decides phases 2 to 5. On a FIB
+lamella:
+
+1. **Nested set:** overview, intermediate and atomic-resolution images of one area, saved from Velox.
+2. **Calibration moves:** one feature at three or more non-collinear stage positions, then with beam shift,
+   then at two scan rotations.
+3. **Tilt series:** the same area every degree or so to about ±5° in alpha, then beta if available, with a low and an intermediate
+   magnification image at each. Include a feature that can be recognised throughout.
+4. **Return test:** move far away and tilt, come back to the same stage reading, and image again. This
+   measures real slip and backlash.
+5. **Drift series:** repeated images of one area after a large move. If possible, repeat with the biasing
+   holder across a voltage step, and with the cryo holder after cooling and after a refill.
+6. **AutoScript check:** confirm the licence and version, run the read-only example while the operator works in
+   Velox, and answer the four questions in the AutoScript section. Ideally do this first, so that everything
+   above has a state log.
+7. **If time allows:** corrector output with its time; a short focus and stigmator series on one
+   lattice-resolved area; one small K3 EELS and one 4D-STEM dataset with survey images.
+
+Throughout: record the clock offset at the start and end, note every problem as it happens, and return to one
+reference feature at the start, middle and end.
+
+### Later
+
+Electron packaging, click-to-return navigation, Ronchigram analysis, live GMS scripting, curved
+surfaces, height maps and tomography, deforming specimens, correction of jumps within a scan, thickness maps,
+OME-Zarr export, suggested next targets.
+
+Navigation is the first feature that moves hardware. It needs its own
+reviewed plan, with limits, a visible target and confirmation each time. **Do not use AutoScript's
+`..._move_safe` calls for this without thought:** they set the tilt to zero first, which would lose the zone
+axis. Whether `move_to_pixel` does the same needs checking **(verify)**.
+
+## Proposed layout
+
+```
+pyproject.toml
+src/gloptem/
+  cli.py
+  core/            models.py, session.py, archive.py
+  geometry/        model.py, calibrate.py, solve.py
+  matching/        match.py, evaluate.py
+  microscope/      autoscript.py, monitor.py, check.py
+  capture/         trigger.py, watcher.py, readers.py, gatan.py (later)
+  simulate/        lamella.py
+  probe/           descriptor.py
+  server/          app.py, static/ (built interface)
+ui/                React and TypeScript source
+tests/             with very small extracts of real recordings
+docs/
+```
+
+## Open questions
+
+1. **Which cryo and biasing holders are used?** Do they have a beta tilt, and can temperature or voltage be
+   exported as a log?
+2. **Are lamellae usually cross-sections of films?** That decides how much placement along the layers
+   depends on defects and edges.
+3. **Can an intermediate-magnification image be part of the normal routine?** It is the cheapest way to
+   improve absolute accuracy.
+
+4. **Is AutoScript TEM licensed and reachable on the Spectra, and which version?** If not, the log between images is lost, but
+   placement still works from files.
+5. **Where may software be installed?** This decides which PC runs the backend, and whether it can reach both the
+   microscope and the data folder.
+6. **How long is the hackathon, and how many people?** The phases have no hours until that is known.
+7. **Are there past sessions with nested or tilted images?** Useful before the first microscope session.
+
+## Sources
+
+- [Team AutoScript guide](docs/autoscript.md): call names, units and pitfalls for client 1.17
+- [AutoScript TEM 1.12 release notes](https://documents.thermofisher.com/TFS-Assets/MSD/Product-Updates/autoscript-tem-release-notes-1-12.pdf):
+  API list, offline mode, mode-dependent properties
+- [RosettaSciIO Velox reader](https://github.com/hyperspy/rosettasciio/blob/main/rsciio/emd/_emd_velox.py):
+  metadata keys and rounding
+- [RosettaSciIO EMD documentation](https://rosettasciio.readthedocs.io/en/latest/supported_formats/emd.html):
+  pruned-file limitation
+- [Thermo Scientific Maps](https://www.thermofisher.com/order/catalog/product/de/en/MAPS2) and
+  [pyTEM](https://github.com/basf/pyTEM): related tools to review before building navigation
