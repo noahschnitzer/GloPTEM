@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gloptem"
+version = "0.0.1"
+description = "A live map of a STEM experiment, fixed to the specimen"
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.7", "fastapi>=0.115", "uvicorn[standard]>=0.30"]
+
+[project.optional-dependencies]
+dev = ["pytest", "numpy", "ruff", "pyright"]
+
+[project.scripts]
+gloptem = "gloptem.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gloptem"]
+artifacts = ["src/gloptem/server/static/**"]
+
+[tool.ruff]
+line-length = 110
+src = ["src"]
+extend-exclude = ["examples", "*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.pyright]
+include = ["src"]
+venvPath = "."
+venv = ".venv"

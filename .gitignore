@@ -19,6 +19,7 @@ build/
 
 # TypeScript interface
 node_modules/
+src/gloptem/server/static/
 *.tsbuildinfo
 
 # Local configuration and secrets
