@@ -136,6 +136,10 @@ export interface Acquisition {
    */
   pixel_size: [number, number] | null;
   scan_rotation: number | null;
+  /**
+   * Centre of the scanned area from the centre of the full scan field, (column, row) directions, metres. Non-zero when only part of the field was scanned, as in many spectrum images
+   */
+  scan_offset: [number, number] | null;
   dwell_time: number | null;
   /**
    * Start of one line to the next, with flyback

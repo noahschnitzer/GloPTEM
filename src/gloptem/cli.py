@@ -10,7 +10,7 @@ from gloptem.core.models import GloptemRecord
 from gloptem.core.store import Store
 
 
-def serve(store: Store, port: int, source=None) -> None:
+def serve(store: Store, port: int, source=None, previews: Path | None = None) -> None:
     import uvicorn
 
     from gloptem.server.app import STATIC, create_app
@@ -18,7 +18,7 @@ def serve(store: Store, port: int, source=None) -> None:
     if not STATIC.is_dir():
         print("The interface is not built. Run `npm install && npm run build` in ui/.", file=sys.stderr)
     print(f"GloPTEM: http://127.0.0.1:{port}")
-    uvicorn.run(create_app(store, source), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(create_app(store, source, previews), host="127.0.0.1", port=port, log_level="warning")
 
 
 def demo(args: argparse.Namespace) -> None:
@@ -34,7 +34,7 @@ def demo(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory() as folder:
         store = Store(Path(folder), create=True)
         try:
-            serve(store, args.port, source)
+            serve(store, args.port, source, args.records.parent / "previews")
         finally:
             store.close()
 
@@ -42,9 +42,19 @@ def demo(args: argparse.Namespace) -> None:
 def open_session(args: argparse.Namespace) -> None:
     store = Store(args.session)
     try:
-        serve(store, args.port)
+        serve(store, args.port, previews=args.session / "previews")
     finally:
         store.close()
+
+
+def import_files(args: argparse.Namespace) -> None:
+    """Read saved Velox files into a new session, placed by stage readings."""
+    from gloptem.capture.importer import import_velox
+
+    files = sorted(f for f in args.files if f.suffix == ".emd")
+    for f in import_velox(files, args.session):
+        print(f"{f.acquisition.name}: {', '.join(f.signals)}")
+    print(f"Session written to {args.session}. View it with: gloptem open {args.session}")
 
 
 def check(args: argparse.Namespace) -> None:
@@ -69,6 +79,11 @@ def main() -> None:
     p.add_argument("session", type=Path)
     p.add_argument("--port", type=int, default=8000)
     p.set_defaults(run=open_session)
+
+    p = commands.add_parser("import", help="read saved Velox .emd files into a new session")
+    p.add_argument("files", type=Path, nargs="+")
+    p.add_argument("--session", type=Path, required=True, help="folder for the new session")
+    p.set_defaults(run=import_files)
 
     p = commands.add_parser("check", help="read the microscope state once; read-only")
     p.add_argument("--host", required=True)

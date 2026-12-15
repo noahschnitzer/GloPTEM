@@ -3,7 +3,9 @@
 body { margin: 0; }
 h1 { font-size: 16px; margin: 0; }
 h2 { font-size: 13px; margin: 0 0 8px; }
+h2 button { float: right; font-size: 12px; padding: 1px 8px; font-weight: normal; }
 small { color: #9aa3ab; font-size: 12px; }
+select { font: inherit; color: inherit; background: #262b30; border: 1px solid #3a4148; border-radius: 4px; padding: 3px 6px; }
 button { font: inherit; color: inherit; background: #262b30; border: 1px solid #3a4148; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
 button:disabled { opacity: 0.45; cursor: default; }
 :focus-visible { outline: 2px solid #56b4e9; outline-offset: 1px; }
@@ -26,7 +28,10 @@ ul { list-style: none; margin: 0; padding: 0; }
 .list button[aria-pressed="true"] { background: #2b333a; border-color: #56b4e9; }
 .list i { width: 10px; height: 10px; border-radius: 2px; flex: none; }
 .list small { margin-left: auto; }
+.list li { display: flex; align-items: center; gap: 4px; }
+.list li.hidden button { opacity: 0.45; }
 dl { display: grid; grid-template-columns: 92px 1fr; gap: 4px 8px; margin: 0; }
 dt { color: #9aa3ab; }
 dd { margin: 0; font-variant-numeric: tabular-nums; }
 .timeline li { display: grid; margin-bottom: 10px; }
+.signals { flex-wrap: wrap; margin-bottom: 10px; }

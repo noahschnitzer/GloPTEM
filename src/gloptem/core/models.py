@@ -145,6 +145,11 @@ class Acquisition(Record):
         default=None, description="Reported real-space size (column, row) in metres"
     )
     scan_rotation: float | None = None
+    scan_offset: Vec2 | None = Field(
+        default=None,
+        description="Centre of the scanned area from the centre of the full scan field, in (column, row) "
+        "directions, metres. Non-zero when only part of the field was scanned, as in many spectrum images",
+    )
     dwell_time: Positive | None = None
     line_time: Positive | None = Field(
         default=None, description="Start of one line to the next, with flyback"

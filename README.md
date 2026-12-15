@@ -28,6 +28,7 @@ python3 -m venv .venv
 |---|---|
 | `gloptem demo` | Play the example records into the map |
 | `gloptem open <session>` | View a saved session |
+| `gloptem import <files.emd> --session <folder>` | Read saved Velox files into a new session, placed by stage readings |
 | `gloptem check --host <scope-ip>` | Read the microscope state once. Read-only, but have the operator present |
 
 ## Develop

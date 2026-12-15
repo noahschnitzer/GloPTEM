@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import urllib.error
+import urllib.request
 from contextlib import asynccontextmanager
 
 import pytest
@@ -19,9 +21,9 @@ def note(text):
 
 
 @asynccontextmanager
-async def running(folder, source=None):
+async def running(folder, source=None, previews=None):
     store = Store(folder, create=True)
-    server = uvicorn.Server(uvicorn.Config(create_app(store, source), port=0, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(create_app(store, source, previews), port=0, log_level="warning"))
     task = asyncio.create_task(server.serve())
     while not server.started:
         await asyncio.sleep(0.01)
@@ -74,3 +76,37 @@ def test_other_websites_cannot_connect(tmp_path, headers):
                     pass
 
     asyncio.run(run())
+
+
+def test_previews_are_listed_and_served_only_from_their_folder(tmp_path):
+    previews = tmp_path / "previews"
+    (previews / "overview").mkdir(parents=True)
+    (previews / "overview" / "0_HAADF.png").write_bytes(b"haadf")
+    (previews / "overview" / "3_BF-S.png").write_bytes(b"bf")
+    (previews / "overview" / "notes.txt").write_bytes(b"not a preview")
+    (tmp_path / "secret.png").write_bytes(b"secret")
+
+    def get(url):
+        try:
+            with urllib.request.urlopen(url, timeout=5) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as e:
+            return e.code, None
+
+    async def run():
+        async with running(tmp_path / "session", previews=previews) as address:
+            base = f"http://{address}/api/previews"
+            paths = [
+                "",
+                "/overview/3_BF-S.png",
+                "/overview/missing.png",
+                "/overview/..%2F..%2Fsecret.png",
+                "/..%2Fsecret.png",
+            ]
+            return [await asyncio.to_thread(get, base + path) for path in paths]
+
+    listing, found, missing, *escapes = asyncio.run(run())
+    assert listing == (200, b'{"overview":["0_HAADF","3_BF-S"]}')
+    assert found == (200, b"bf")
+    assert missing[0] == 404
+    assert all(status in (404, 422) for status, _ in escapes)

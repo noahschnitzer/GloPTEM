@@ -1,13 +1,16 @@
 """Web server: sends the browser every saved record, then new ones as they arrive."""
 
 import asyncio
+import re
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi import Path as PathParam
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from gloptem.core.models import AnyRecord, StoredRecord
@@ -44,7 +47,8 @@ class Hub:
 Source = Callable[[Hub], Coroutine[None, None, None]]
 
 
-def create_app(store: Store, source: Source | None = None) -> FastAPI:
+def create_app(store: Store, source: Source | None = None, previews: Path | None = None) -> FastAPI:
+    """`previews` holds `<acquisition id>/<signal>.png` for each image that can be drawn on the map."""
     hub = Hub(store)
 
     @asynccontextmanager
@@ -83,6 +87,29 @@ def create_app(store: Store, source: Source | None = None) -> FastAPI:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    # Names must match this pattern, so a request cannot leave the previews folder.
+    name = r"^[A-Za-z0-9_-]+$"
+
+    @app.get("/api/previews")
+    def list_previews() -> dict[str, list[str]]:
+        """Signals with a preview, by acquisition id. Simultaneous detectors are separate signals."""
+        if previews is None or not previews.is_dir():
+            return {}
+        return {
+            folder.name: sorted(f.stem for f in folder.glob("*.png") if re.match(name, f.stem))
+            for folder in sorted(previews.iterdir())
+            if folder.is_dir() and re.match(name, folder.name)
+        }
+
+    @app.get("/api/previews/{acquisition_id}/{signal}.png")
+    def preview(
+        acquisition_id: str = PathParam(pattern=name), signal: str = PathParam(pattern=name)
+    ) -> FileResponse:
+        path = previews / acquisition_id / f"{signal}.png" if previews else None
+        if path is None or not path.is_file():
+            raise HTTPException(404, "no preview")
+        return FileResponse(path, media_type="image/png")
 
     if STATIC.is_dir():
         app.mount("/", StaticFiles(directory=STATIC, html=True))
