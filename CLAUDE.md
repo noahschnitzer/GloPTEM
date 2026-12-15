@@ -205,6 +205,21 @@ Other areas rely on these. Changing one needs the team's agreement, not just pas
 - Interface packages go through `npm install <package>`, committing `package.json` and `package-lock.json`
   together. Use `npm ci` to install. Never delete or hand-edit the lock file.
 
+## When offering changes for review
+
+Run both viewers with the latest changes and leave them available for the user to try.
+Rebuild the UI first if its source has changed. Use separate terminals or background processes.
+
+- **Normal viewer** — run `.venv/bin/gloptem` and verify the session setup screen opens on port 8000.
+  Leave microscope logging off and do not start a real acquisition session for review.
+- **Test viewer** — run `.venv/bin/gloptem --dev` and verify the simulated map loads on port 5173.
+  Select an acquisition and switch between **Solved** and **Stage only**.
+
+Reuse a running viewer if it serves the current changes. If a port is busy, use
+`.venv/bin/gloptem setup --port <port>` or `.venv/bin/gloptem --dev --port <port>` without
+interrupting another session. Give the user both working links and the ports to forward in VS Code over SSH.
+If either viewer cannot run, explain what blocked it and which checks remain.
+
 ## Before committing
 
 ```bash

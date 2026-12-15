@@ -271,10 +271,20 @@ def setup(args: argparse.Namespace) -> None:
     )
 
 
+def dev(args: argparse.Namespace) -> None:
+    from gloptem.dev import run
+
+    run(args.port)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="gloptem")
     commands = parser.add_subparsers()
     parser.set_defaults(run=setup, sessions=Path("sessions"), port=8000)
+
+    p = commands.add_parser("dev", help="open a simulated map with UI hot reload (also --dev or -dev)")
+    p.add_argument("--port", type=int, default=5173)
+    p.set_defaults(run=dev)
 
     p = commands.add_parser("setup", help="choose watch folders and start or resume a session in the browser")
     p.add_argument("--sessions", type=Path, default=Path("sessions"), help="where to save sessions")
@@ -328,7 +338,10 @@ def main() -> None:
     p.add_argument("--microscope-port", type=int, default=7521)
     p.set_defaults(run=check)
 
-    args = parser.parse_args()
+    argv = sys.argv[1:]
+    if argv and argv[0] in ("--dev", "-dev"):
+        argv[0] = "dev"
+    args = parser.parse_args(argv)
     args.run(args)
 
 

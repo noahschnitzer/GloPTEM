@@ -34,5 +34,5 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 ## Check a change
 
 `npm run build` checks types as well. `npm run test:browser` runs the browser tests in the installed Chrome. Then
-look at it: run `gloptem demo` in one terminal and `npm run dev` in another. `examples/u2/records.jsonl` has one
-image for each placement case.
+look at it: run `gloptem --dev` for a populated simulated map with hot reload on port 5173, or `gloptem demo` in one
+terminal and `npm run dev` in another. `examples/u2/records.jsonl` has one image for each placement case.

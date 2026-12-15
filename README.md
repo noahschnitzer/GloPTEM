@@ -52,6 +52,22 @@ To choose another location or port, run `gloptem setup --sessions ./sessions --p
 | `gloptem simulate <session>` | Save a made-up session with a tilt and a slip, matched and solved. Takes about 30 seconds |
 | `gloptem check --host <scope-ip>` | Read the microscope state once. Read-only, but have the operator present |
 
+## Preview changes with fake data
+
+```bash
+.venv/bin/gloptem --dev
+```
+
+Open [the simulated map](http://127.0.0.1:5173) or forward **5173** in VS Code over SSH.
+The map starts with ten simulated acquisitions, including a tilt and a slip. It uses a temporary
+session and never starts a watcher or microscope connection. Select an acquisition and switch
+between **Solved** and **Stage only** to compare positions.
+
+With Node 22 and the dependencies installed in `ui/`, Vite reloads frontend edits on save.
+Otherwise the command serves the last built interface if available. Restart after Python edits.
+Ctrl+C stops both servers. Use `gloptem --dev --port 18446` to choose a different port.
+For a slower replay of example records, use `gloptem demo`.
+
 ## Develop
 
 ```bash

@@ -74,3 +74,36 @@ def test_other_websites_cannot_connect(tmp_path, headers):
                     pass
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("flag", ["--dev", "-dev", "dev"])
+def test_dev_command(monkeypatch, flag):
+    import sys
+
+    from gloptem import cli, dev
+
+    ports = []
+    monkeypatch.setattr(dev, "run", ports.append)
+    monkeypatch.setattr(sys, "argv", ["gloptem", flag])
+    cli.main()
+    monkeypatch.setattr(sys, "argv", ["gloptem", flag, "--port", "18446"])
+    cli.main()
+    assert ports == [5173, 18446]
+
+
+def test_dev_session_has_matched_images_and_previews(tmp_path):
+    from contextlib import closing
+
+    from gloptem.core import previews
+    from gloptem.dev import populate
+
+    with closing(Store(tmp_path, create=True)) as store:
+        populate(tmp_path, store)
+        records = [item.record for item in store.all()]
+    assert records[0].name == "Simulated"
+    images = [r for r in records if r.type == "acquisition"]
+    assert len(images) == 10 and all(a.route == "simulated" for a in images)
+    ids = {a.id for a in images}
+    assert previews.available(tmp_path) == {key: ["Simulated"] for key in ids}
+    assert {p.acquisition_id for p in records[-1].placements} == ids
+    assert any(p.support == "matched" for p in records[-1].placements)
