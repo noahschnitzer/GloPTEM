@@ -27,7 +27,7 @@ something visible. Estimates are for one person and assume the backend part is s
 
 | # | Milestone | Done when | Needs from backend | Estimate |
 |---|---|---|---|---|
-| U1 | **Images on the map** | Previews draw inside their footprints, rotated and tilt-stretched by the affine, sharp from overview down to the atomic image | Preview endpoints, `GET /api/previews` and `GET /api/previews/{id}/{signal}.png` | 2–3 days |
+| U1 | **Images on the map** | Previews draw inside their footprints, rotated and tilt-stretched by the affine, sharp from overview down to the atomic image | Preview routes, `GET /api/previews` and `GET /api/acquisitions/{id}/preview?detector=` | 2–3 days |
 | U2 | **Placement you can trust at a glance** | Line style shows reference / predicted / matched / manual; alternatives and conflicts drawn; flags for suspected slip, conflicting matches, uncertainty larger than the field of view; stage↔solved toggle animates | None | 2 days |
 | U3 | **Correlation and navigation** | Click a point: list everything acquired there. Coverage view. Matches drawn as links. Details panel shows preview, reported vs solved position, supporting matches | None | 2–3 days |
 | U4 | **Timeline** | `d(t)`, tilt, defocus and events on a shared time axis; scrubbing it shows the map as it was at that time (solution version) | None | 3 days |

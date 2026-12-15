@@ -49,7 +49,7 @@ function Details({ acquisition: a, placement: p, signals, signal, onSignal, flag
           {signals.map((s) => (
             <label key={s}>
               <input type="radio" name="signal" checked={s === signal} onChange={() => onSignal(s)} />
-              {signalLabel(s, signals)}
+              {signalLabel(s)}
             </label>
           ))}
         </fieldset>

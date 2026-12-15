@@ -10,6 +10,9 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/App.tsx` | Page layout, list and details |
 | `src/format.ts` | Turning SI values into text |
 | `src/colours.ts` | Colour and name of each modality |
+| `src/previews.ts` | Fetching previews from the server, and naming their detectors |
+| `src/flags.ts` | Placement warnings, read from the records |
+| `e2e/` | Browser tests, on `examples/u2/records.jsonl` |
 
 ## Keep
 
@@ -30,5 +33,6 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 
 ## Check a change
 
-`npm run build` checks types as well. Then look at it: run `gloptem demo` in one terminal and `npm run dev` in
-another. There are no automated interface tests.
+`npm run build` checks types as well. `npm run test:browser` runs the browser tests in the installed Chrome. Then
+look at it: run `gloptem demo` in one terminal and `npm run dev` in another. `examples/u2/records.jsonl` has one
+image for each placement case.

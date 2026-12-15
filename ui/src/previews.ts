@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-/** Signals with a preview, by acquisition id, e.g. overview -> ["0_HAADF", "1_DF-S"]. Rechecked as ids arrive. */
+/** Detectors with a preview, by acquisition id, e.g. overview -> ["HAADF", "DF-S", "DF-S_2"]. Rechecked as ids arrive. */
 export function usePreviewList(ids: string[]): Map<string, string[]> {
   const [list, setList] = useState(new Map<string, string[]>());
   const key = ids.join(" ");
@@ -17,7 +17,7 @@ export function usePreviewList(ids: string[]): Map<string, string[]> {
   return list;
 }
 
-/** Loaded images by "id/signal", each fetched once. */
+/** Loaded images by "id/detector", each fetched once (server/CLAUDE.md, Previews). */
 export function usePreviewImages(wanted: string[]): Map<string, ImageBitmap> {
   const [images, setImages] = useState(new Map<string, ImageBitmap>());
   const requested = useRef(new Set<string>());
@@ -26,7 +26,8 @@ export function usePreviewImages(wanted: string[]): Map<string, ImageBitmap> {
     for (const path of wanted) {
       if (requested.current.has(path)) continue;
       requested.current.add(path);
-      fetch(`/api/previews/${path.split("/").map(encodeURIComponent).join("/")}.png`)
+      const [id, detector] = path.split("/");
+      fetch(`/api/acquisitions/${encodeURIComponent(id!)}/preview?detector=${encodeURIComponent(detector!)}`)
         .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`${r.status}`))))
         .then((blob) => createImageBitmap(blob))
         .then((bitmap) => setImages((m) => new Map(m).set(path, bitmap)))
@@ -36,11 +37,8 @@ export function usePreviewImages(wanted: string[]): Map<string, ImageBitmap> {
   return images;
 }
 
-/** "1_DF-S" -> "DF-S": the detector, without its channel. */
-export const detectorName = (signal: string): string => signal.replace(/^\d+_/, "");
+/** "DF-S_2" -> "DF-S": the detector, without the number core/previews.py adds when a name repeats. */
+export const detectorName = (signal: string): string => signal.replace(/_\d+$/, "");
 
-/** "1_DF-S" -> "DF-S 1" when the detector name repeats in `all`, otherwise just "DF-S". */
-export function signalLabel(signal: string, all: string[]): string {
-  const repeats = all.filter((s) => detectorName(s) === detectorName(signal)).length > 1;
-  return repeats ? `${detectorName(signal)} ${signal.split("_")[0]}` : detectorName(signal);
-}
+/** "DF-S_2" -> "DF-S 2", as the operator would say it. */
+export const signalLabel = (signal: string): string => signal.replace(/_/g, " ");

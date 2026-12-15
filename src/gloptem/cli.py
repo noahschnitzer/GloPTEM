@@ -34,7 +34,7 @@ def demo(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory() as folder:
         store = Store(Path(folder), create=True)
         try:
-            serve(store, args.port, source)
+            serve(store, args.port, source, session=args.records.parent)  # previews/ beside the records
         finally:
             store.close()
 
