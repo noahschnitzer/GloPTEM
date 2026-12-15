@@ -25,6 +25,7 @@ change affects.
 | Saving and loading a session | `Store` in `core/store.py` |
 | Sending a record to the browser | `Hub.publish` in `server/app.py` |
 | Reading the microscope | `connect` and `read_state` in `microscope/autoscript.py` |
+| Finding one image inside another | `match` and `to_record` in `matching/match.py` |
 | Test or demo data | `examples/session/records.jsonl` |
 | TypeScript record types | `ui/src/records.ts` (generated) |
 | Session state in the browser | `useSession` in `ui/src/session.ts` |
