@@ -14,6 +14,20 @@ It saves records and passes them to browsers. Geometry, matching and microscope 
 - **The server listens on `127.0.0.1`, and checks `Host` and `Origin`.** These stop other websites from reaching
   it, and later from triggering an exposure. Do not remove them or add permissive CORS to fix a connection.
 
+## Previews
+
+| Route | Gives |
+|---|---|
+| `GET /api/previews` | `{acquisition id: [detectors]}` for every acquisition that has a picture |
+| `GET /api/acquisitions/{id}/preview` | Greyscale PNG from the first detector, or 404 |
+| `...?detector=BF-S` | The same for another detector |
+
+A preview covers exactly the area of its image, whatever its size in pixels. **Stretch it over the image's corners; do
+not use its own size as a scale.** Parts that were never scanned are transparent. 4D-STEM scans and EDS or EELS maps have
+none; show the image they were taken with.
+
+The files are written by `core/previews.py`, from `cli.py`.
+
 ## Adding a route
 
 - Put it under `/api/`; the development server forwards nothing else.

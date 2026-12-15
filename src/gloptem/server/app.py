@@ -6,10 +6,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, HTTPException, WebSocket
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from gloptem.core import previews
 from gloptem.core.models import AnyRecord, StoredRecord
 from gloptem.core.store import Store
 
@@ -44,7 +46,8 @@ class Hub:
 Source = Callable[[Hub], Coroutine[None, None, None]]
 
 
-def create_app(store: Store, source: Source | None = None) -> FastAPI:
+def create_app(store: Store, source: Source | None = None, session: Path | None = None) -> FastAPI:
+    """session: the folder to serve previews from. Without it there are none."""
     hub = Hub(store)
 
     @asynccontextmanager
@@ -83,6 +86,22 @@ def create_app(store: Store, source: Source | None = None) -> FastAPI:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    @app.get("/api/previews")
+    def all_previews() -> dict[str, list[str]]:
+        """Acquisitions that have a picture, with the detectors each was taken with."""
+        return previews.available(session) if session else {}
+
+    @app.get("/api/acquisitions/{acquisition_id}/preview", response_class=FileResponse)
+    def preview(acquisition_id: str, detector: str | None = None) -> FileResponse:
+        try:
+            found = previews.detectors(session, acquisition_id) if session else {}
+        except ValueError:
+            found = {}
+        path = found.get(detector) if detector else next(iter(found.values()), None)
+        if path is None:
+            raise HTTPException(404, "no preview")
+        return FileResponse(path, media_type="image/png")
 
     if STATIC.is_dir():
         app.mount("/", StaticFiles(directory=STATIC, html=True))
