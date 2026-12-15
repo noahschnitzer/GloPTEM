@@ -1,0 +1,219 @@
+"""Following a folder, filling gaps in files from the state log, and placing images as they arrive."""
+
+import os
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+import pytest
+
+from gloptem.capture.readers import Recording
+from gloptem.capture.state import fill
+from gloptem.capture.watcher import Watcher
+from gloptem.core import previews
+from gloptem.core.models import Acquisition, Match, Optics, Solution, StagePosition, StateSample
+from gloptem.pipeline import Pipeline
+from gloptem.simulate.lamella import Shot, render, simulate
+
+NOW = datetime(2027, 1, 20, 10, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def opened(monkeypatch):
+    """Pretend that a .tif can be read once it holds 'whole'."""
+    from gloptem.capture import watcher
+
+    def read(path):
+        if path.read_text() != "whole":
+            raise watcher.ReadError(f"{path.name}: not complete")
+        return [path.name]
+
+    monkeypatch.setattr(watcher, "read", read)
+
+
+def look(w):
+    return [name for names in w.look() for name in names]
+
+
+def test_a_file_is_read_once_after_it_stops_growing(tmp_path, opened):
+    w = Watcher([tmp_path], datetime.now(UTC), settle=0.05)
+    file = tmp_path / "a.tif"
+    file.write_text("who")
+    assert look(w) == []
+    file.write_text("whole")
+    assert look(w) == []  # it has just changed
+    time.sleep(0.06)
+    assert look(w) == ["a.tif"]
+    time.sleep(0.06)
+    assert look(w) == []
+
+
+def test_a_file_that_is_full_size_but_not_finished_is_tried_again(tmp_path, opened):
+    problems = []
+    w = Watcher([tmp_path], datetime.now(UTC), problems.append, settle=0.02)
+    file = tmp_path / "scan.tif"
+    file.write_text("-----")
+    stamp = file.stat().st_mtime
+    look(w)
+    time.sleep(0.03)
+    assert look(w) == [] and not problems
+    file.write_text("whole")
+    os.utime(file, (stamp, stamp))  # same size and time as before
+    assert look(w) == ["scan.tif"]
+
+
+def test_a_bad_file_is_given_up_on_without_stopping_the_rest(tmp_path, opened):
+    problems = []
+    w = Watcher([tmp_path], datetime.now(UTC), problems.append, settle=0.01, patience=0.03)
+    (tmp_path / "bad.tif").write_text("bad")
+    (tmp_path / "good.tif").write_text("whole")
+    found = []
+    for _ in range(6):
+        found += look(w)
+        time.sleep(0.015)
+    assert found == ["good.tif"] and len(problems) == 1 and "bad.tif" in problems[0]
+
+
+def test_old_files_are_left_alone_and_a_missing_folder_is_reported_once(tmp_path, opened):
+    (tmp_path / "old.tif").write_text("whole")
+    os.utime(tmp_path / "old.tif", (1e9, 1e9))
+    problems = []
+    w = Watcher([tmp_path, tmp_path / "offline"], datetime.now(UTC), problems.append, settle=0)
+    assert look(w) == look(w) == look(w) == []
+    assert len(problems) == 1
+    (tmp_path / "offline").mkdir()
+    (tmp_path / "offline/new.tif").write_text("whole")
+    assert look(w) + look(w) == ["new.tif"]
+
+
+def test_a_velox_scan_waits_for_its_description(tmp_path):
+    w = Watcher([tmp_path], datetime.now(UTC), settle=0)
+    (tmp_path / "Velox-1.mrc").write_bytes(b"")
+    assert look(w) == look(w) == []
+    when = "<DateTimeWithTimeZone>2026-09-28T14:15:56+01:00</DateTimeWithTimeZone>"
+    text = f"<A><Info>{when}</Info><Images><Image/></Images></A>"
+    (tmp_path / "Velox-1.xml").write_text(text)
+    assert len(look(w) + look(w)) == 1
+
+
+def test_watching_stops_when_told(tmp_path):
+    stop = threading.Event()
+    stop.set()
+    assert list(Watcher([tmp_path], datetime.now(UTC)).run(stop)) == []
+
+
+def scan(start=0.0, length=10.0, **fields):
+    begin = NOW + timedelta(seconds=start)
+    fields = {"stage": StagePosition(), "optics": Optics(), "state_match": "uncertain"} | fields
+    return Acquisition(
+        name="scan",
+        modality="4dstem",
+        scan_system="Velox",
+        route="watched",
+        time_start=begin,
+        time_end=begin + timedelta(seconds=length),
+        **fields,
+    )
+
+
+def log(seconds, x=lambda t: 1e-6, moving=lambda t: False):
+    return [
+        StateSample(
+            time=NOW + timedelta(seconds=t),
+            stage=StagePosition(x=x(t), y=0.0, alpha=0.1),
+            stage_moving=moving(t),
+            optics=Optics(defocus=-1e-8, high_tension=3e5),
+            scan_rotation=0.5,
+        )
+        for t in seconds
+    ]
+
+
+def test_a_missing_stage_position_comes_from_the_log():
+    a = fill(scan(optics=Optics(defocus=-9e-8)), log(range(-20, 30)))
+    assert (a.stage.x, a.stage.alpha, a.scan_rotation, a.state_match) == (1e-6, 0.1, 0.5, "exact")
+    assert (a.optics.defocus, a.optics.high_tension) == (-9e-8, 3e5)  # what the file says comes first
+
+
+def test_how_well_the_log_fits_is_stated():
+    blocked = [*range(-20, 0), *range(40, 60)]  # nothing while the scan ran
+    assert fill(scan(length=35), log(blocked)).state_match == "nearest"
+    assert fill(scan(), log(range(-60, -20))).state_match == "nearest"
+    assert fill(scan(), log(range(-20, 30), moving=lambda t: t == 5)).state_match == "uncertain"
+    assert fill(scan(), log(range(-20, 30), x=lambda t: 1e-6 * (t > 5))).state_match == "uncertain"
+    far = fill(scan(), log(range(-500, -400)))
+    assert far.stage.x is None and far.state_match == "uncertain"
+
+
+def test_the_clock_offset_is_used_and_a_known_position_is_kept():
+    shifted = log(range(0, 40), x=lambda t: 1e-6 * (t // 20))
+    assert fill(scan(start=2, length=1), shifted).stage.x == 0
+    assert fill(scan(start=2, length=1), shifted, clock_offset_s=25).stage.x == 1e-6
+    known = scan(stage=StagePosition(x=7e-6, y=0.0))
+    assert fill(known, shifted) is known
+
+
+@pytest.fixture(scope="module")
+def session():
+    """An overview, then a close-up after a slip, as files would give them."""
+    rng = np.random.default_rng(11)
+    shots = [
+        Shot("overview", 0, 6e-6, (0.0, 0.0), 1024),
+        Shot("close", 6, 1.5e-6, (1e-6, 5e-7), 512, slip=(4e-7, -3e-7)),
+    ]
+    made = simulate(shots, rng)
+
+    def picture(a):
+        return lambda: render(made.transforms[a.id], a.shape[0], 1, np.random.default_rng(2))
+
+    recordings = [Recording(a, {"HAADF": picture(a)}) for a in made.records if isinstance(a, Acquisition)]
+    calibration = next(r for r in made.records if r.type == "calibration")
+    return made, calibration, recordings
+
+
+def test_images_are_placed_as_they_arrive(session, tmp_path):
+    made, calibration, (overview, close) = session
+    records = []
+    pipeline = Pipeline(tmp_path, records.append)
+    pipeline.note(calibration)
+    pipeline.add([overview])
+    assert [r.type for r in records] == ["acquisition", "solution"]
+    pipeline.add([close])
+    assert [r.type for r in records[2:]] == ["acquisition", "solution", "match", "solution"]
+    assert pipeline.add([close]) == []  # the same file again
+    first = next(p for p in records[3].placements if p.acquisition_id == "close")
+    assert first.support == "predicted"  # shown at once, then corrected
+    last = records[-1]
+    assert last.version == 3 and last.reference_id == "overview"
+    p = next(p for p in last.placements if p.acquisition_id == "close")
+    assert np.hypot(*(np.array(p.position) - made.centres["close"])) < 5e-9
+    assert set(previews.available(tmp_path)) == {"overview", "close"}
+
+
+def test_a_restarted_session_carries_on(session, tmp_path):
+    _, calibration, (overview, close) = session
+    before = [calibration]
+    first = Pipeline(tmp_path, before.append)
+    first.note(calibration)
+    first.add([overview])
+    after = []
+    second = Pipeline(tmp_path, after.append)
+    second.restore(before, [overview])
+    assert second.add([overview]) == [] and after == []
+    second.add([close])
+    assert any(isinstance(r, Match) for r in after)
+    solution = after[-1]
+    assert isinstance(solution, Solution) and solution.version == 3 and solution.reference_id == "overview"
+
+
+def test_an_overview_taken_late_places_what_came_before_without_moving_the_map(session, tmp_path):
+    _, calibration, (overview, close) = session
+    records = []
+    pipeline = Pipeline(tmp_path, records.append)
+    pipeline.note(calibration)
+    pipeline.add([close])
+    pipeline.add([overview])
+    assert any(isinstance(r, Match) for r in records)
+    assert records[-1].reference_id == "close"
+    assert all(p.support != "predicted" for p in records[-1].placements)

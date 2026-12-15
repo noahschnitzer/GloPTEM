@@ -2,6 +2,8 @@
 
 | File | Job |
 |---|---|
+| `watcher.py` | `Watcher` notices new files once they are complete. It looks every second, as that also works on network drives |
+| `state.py` | `fill` adds the stage position from the state log to a file that has none |
 | `readers.py` | `read` turns one file into `Recording`s. `link` connects scans to the survey images they were drawn on |
 
 A `Recording` holds the `Acquisition` record, functions that load its images, the lazy 4D-STEM array, and warnings.
@@ -32,5 +34,5 @@ A `Recording` holds the `Acquisition` record, functions that load its images, th
 
 - Where the scanned area of a Velox image sits when its full-field image is missing: the `Acquisition` record has no
   place for it
-- Stage positions for Velox 4D-STEM, from the state log
+- The scan size and region of Velox 4D-STEM. Its stage position now comes from the state log
 - The rotation sign of GMS and Velox relative to each other, which must be measured

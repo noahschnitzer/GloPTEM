@@ -22,7 +22,9 @@ PATHS = {
     "scan_rotation_rad": "optics.scan_rotation",
     "beam_shift_m": "optics.deflectors.beam_shift",
     "image_shift_m": "optics.deflectors.image_shift",
-    "defocus_stem_m": "optics.focusing.stem.objective.defocus",
+    # The STEM defocus on the microscope's screen is the sum of these two.
+    "defocus_stem_objective_m": "optics.focusing.stem.objective.defocus",
+    "defocus_stem_condenser_m": "optics.focusing.stem.intensity.defocus",
     "defocus_tem_m": "optics.focusing.tem.defocus",
     "convergence_angle_rad": "optics.convergence_angle",
     "camera_length": "optics.camera_length.value",
