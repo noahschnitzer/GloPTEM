@@ -13,6 +13,7 @@ from time import monotonic
 
 import numpy as np
 
+from gloptem.capture.cube import Cube
 from gloptem.capture.past import raw_files
 from gloptem.capture.readers import ReadError, Recording, link, read
 from gloptem.capture.state import fill
@@ -147,6 +148,19 @@ def raw_image(a: Acquisition, session: Path, watched: Sequence[Path], detector: 
                     return np.asarray(load(), float)
         except (ReadError, OSError):
             continue
+    return None
+
+
+def open_cube(a: Acquisition, session: Path, watched: Sequence[Path]) -> Cube | None:
+    """The spectra or patterns of one acquisition, read lazily from its raw file. None if it is not here."""
+    own = session / (a.source_path or "")
+    for path in [own] if own.is_file() else raw_files([a], [f for f in watched if f.is_dir()]):
+        try:
+            found = next((r for r in read(path) if r.acquisition.id == a.id), None)
+        except (ReadError, OSError):
+            continue
+        if found and (cube := Cube.of(found)):
+            return cube
     return None
 
 

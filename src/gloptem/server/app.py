@@ -38,6 +38,7 @@ from gloptem.core.models import (
 )
 from gloptem.core.spectrum import spectrum
 from gloptem.core.store import Store
+from gloptem.server import cube as cube_routes
 
 STATIC = Path(__file__).parent / "static"
 LOCAL = ["localhost", "127.0.0.1"]
@@ -183,6 +184,7 @@ def create_app(
     watched: Sequence[Path] = (),
     search: Search | None = None,
     raw: Raw | None = None,
+    cube: cube_routes.Opener | None = None,
 ) -> FastAPI:
     """session: the folder to serve previews from. Without it there are none. watched: where raw files are."""
     hub = Hub(store, ActivityLog(session))
@@ -451,6 +453,9 @@ def create_app(
         if made is None:
             raise HTTPException(404, "There is no picture to transform.")
         return picture(*made)
+
+    if cube and session:
+        cube_routes.add_routes(app, acquisition, lambda a: cube(a, session, watched))
 
     if STATIC.is_dir():
         app.mount("/", StaticFiles(directory=STATIC, html=True))

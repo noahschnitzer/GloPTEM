@@ -32,6 +32,26 @@ none; show the image they were taken with.
 
 The files are written by `core/previews.py`, from `cli.py`.
 
+## Inside a spectrum image or 4D-STEM scan
+
+`server/cube.py`, added by `create_app(cube=...)` (`open_cube` in `pipeline.py`) when there is a session folder. All read the raw file,
+404 if it is not here, and save nothing. Numbers come as raw little-endian float32 with `X-Shape` (and `X-Count`, `X-Range`), not
+JSON or a picture.
+
+| Route | Gives |
+|---|---|
+| `GET /api/acquisitions/{id}/cube` | `{kind, rows, columns, signal, energy?, bright_field?}` |
+| `.../cube/signal?left=&top=&right=&bottom=` | The average spectrum or pattern of a box, or of the whole scan without them. One pixel is `right=left+1` |
+| `.../cube/virtual?low=&high=` | EELS: one value for each position, summed from `low` to `high` eV |
+| `.../cube/virtual?column=&row=&inner=&outer=` | 4D-STEM: the same over a ring of the pattern. The undiffracted disc without them |
+
+`/cube` also says `fits`: whether the scan is held in memory after the first look, so that the browser can wait less before asking
+again. `signal` and `virtual` send `X-Seconds`, the time they took. Only one pass over a file runs at a time, identical requests
+share one, and a queued one is skipped if everyone who asked for it has gone, as happens while a mask is dragged. Scans held in
+memory are dropped, oldest first, above 4 GiB in all.
+
+Look the acquisition up on the event loop, and open the file in a thread: the store may be used only on the loop.
+
 ## Decisions
 
 `POST /api/decisions` saves an `ImageDecision` or `MatchDecision`, then has everything placed again. In a live session

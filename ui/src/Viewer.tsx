@@ -3,6 +3,7 @@ import DeckGL from "@deck.gl/react";
 import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useApi } from "./api";
 import { ContrastLayer, shade } from "./Contrast";
+import { CubeView } from "./Cube";
 import { isIncomplete, scannedPercent } from "./flags";
 import { formatDate, formatLength, formatPoint } from "./format";
 import { ScaleBar } from "./Map";
@@ -149,7 +150,7 @@ function recorded(a: Acquisition, levels?: Levels): [string, string][] {
   ];
 }
 
-const CARDS = ["Image", "FFT", "Metadata", "Comments"] as const;
+const CARDS = ["Virtual image", "Image", "Signal", "FFT", "Metadata", "Comments"] as const;
 type CardName = (typeof CARDS)[number];
 
 interface Props {
@@ -204,11 +205,11 @@ export function Viewer({ acquisition: a, type, signals, signal, onSignal, notes,
     if (!wrong) write("");
   };
 
-  const card = (name: CardName, body: ReactNode, extra?: ReactNode) => (
+  const card = (name: CardName, body: ReactNode, extra?: ReactNode, title: string = name) => (
     <section
       key={name}
       className="view-card"
-      aria-label={name}
+      aria-label={title}
       data-card={name}
       hidden={!!only && only !== name}
       onDoubleClick={(e: MouseEvent) => {
@@ -218,7 +219,7 @@ export function Viewer({ acquisition: a, type, signals, signal, onSignal, notes,
       }}
     >
       <header>
-        <h3>{name}</h3>
+        <h3>{title}</h3>
         {extra}
         <button type="button" className="expand" onClick={() => setOnly(only ? undefined : name)}>
           {only ? "Show all" : "Fill view"}
@@ -228,17 +229,10 @@ export function Viewer({ acquisition: a, type, signals, signal, onSignal, notes,
     </section>
   );
   const waiting = (p: Picture | null | undefined, none: string) => <p className="nothing">{!signal || p === null ? none : "Loading"}</p>;
+  const inside = a.modality === "eels" || a.modality === "4dstem"; // there is a spectrum or pattern in each position
   const metres = a.shape && a.pixel_size ? [a.shape[0] * a.pixel_size[0], a.shape[1] * a.pixel_size[1]] : a.shape;
 
-  return (
-    <div className="viewer" ref={box} tabIndex={-1} role="region" aria-label={`Image ${a.name}`}>
-      <div className="viewer-head">
-        <button type="button" onClick={onClose}>← Map</button>
-        <h2 title={a.name}>{a.name}</h2>
-        <small>{only ? "Double-click to show all the cards" : "Double-click a card to fill the view"}</small>
-      </div>
-      <div className={only ? "view-cards one" : "view-cards"}>
-        {card(
+  const imageCard = card(
           "Image",
           picture && metres ? (
             <Canvas
@@ -252,30 +246,53 @@ export function Viewer({ acquisition: a, type, signals, signal, onSignal, notes,
               {larger && finer === null && <small>Raw file not found: no finer detail</small>}
               {larger && near && finer === undefined && <small>Loading full detail</small>}
             </Canvas>
-          ) : waiting(picture, "There is no picture of this one"),
+          ) : waiting(picture, inside ? "No ADF image was recorded with this scan" : "There is no picture of this one"),
           signals.length > 1 && (
             <select aria-label="Detector" value={signal} onChange={(e) => onSignal(e.target.value)}>
               {signals.map((s) => <option key={s} value={s}>{signalLabel(s)}</option>)}
             </select>
           ),
+        );
+
+  return (
+    <div className="viewer" ref={box} tabIndex={-1} role="region" aria-label={`Image ${a.name}`}>
+      <div className="viewer-head">
+        <button type="button" onClick={onClose}>← Map</button>
+        <h2 title={a.name}>{a.name}</h2>
+        <small>{only ? "Double-click to show all the cards" : "Double-click a card to fill the view"}</small>
+      </div>
+      <div className={only ? "view-cards one" : inside ? "view-cards with-data" : "view-cards"}>
+        {inside ? (
+          <CubeView of={of ?? `${base}/acquisitions/${encodeURIComponent(a.id)}`}>
+            {(p) => (
+              <>
+                {card("Virtual image", p.virtual, p.virtualNote && <small>{p.virtualNote}</small>)}
+                {imageCard}
+                {card("Signal", p.signal, undefined, p.signalTitle)}
+              </>
+            )}
+          </CubeView>
+        ) : (
+          imageCard
         )}
-        {card(
-          "FFT",
-          fft?.levels?.bounds ? (
-            <Canvas
-              key={`${a.id}/${signal}`}
-              picture={fft}
-              bounds={fft.levels.bounds}
-              bar={(perPixel) => fft.levels!.scaled && <ScaleBar perPixel={perPixel} most={110} format={perNm} />}
-              tell={([x, y]) => {
-                const g = Math.hypot(x, y);
-                return fft.levels!.scaled && g > 0 ? `d = ${formatLength(1 / g)}, ${perNm(g)}` : undefined;
-              }}
-            >
-              {fft.levels.source === "preview" && larger && <small>From the reduced picture: the raw file was not found</small>}
-            </Canvas>
-          ) : waiting(fft, "There is no picture to transform"),
-        )}
+        {!inside &&
+          card(
+            "FFT",
+            fft?.levels?.bounds ? (
+              <Canvas
+                key={`${a.id}/${signal}`}
+                picture={fft}
+                bounds={fft.levels.bounds}
+                bar={(perPixel) => fft.levels!.scaled && <ScaleBar perPixel={perPixel} most={110} format={perNm} />}
+                tell={([x, y]) => {
+                  const g = Math.hypot(x, y);
+                  return fft.levels!.scaled && g > 0 ? `d = ${formatLength(1 / g)}, ${perNm(g)}` : undefined;
+                }}
+              >
+                {fft.levels.source === "preview" && larger && <small>From the reduced picture: the raw file was not found</small>}
+              </Canvas>
+            ) : waiting(fft, "There is no picture to transform"),
+          )}
         {card(
           "Metadata",
           <dl>

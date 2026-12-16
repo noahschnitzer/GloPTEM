@@ -14,7 +14,7 @@ def serve(store: Store, port: int, source=None, session: Path | None = None, wat
     import uvicorn
 
     from gloptem.geometry.solve import match_by_hand
-    from gloptem.pipeline import focus_view, match_in_box, raw_image, resolve
+    from gloptem.pipeline import focus_view, match_in_box, open_cube, raw_image, resolve
     from gloptem.server.app import STATIC, create_app
 
     if not STATIC.is_dir():
@@ -22,7 +22,16 @@ def serve(store: Store, port: int, source=None, session: Path | None = None, wat
     print(f"GloPTEM: http://127.0.0.1:{port}")
     uvicorn.run(
         create_app(
-            store, source, session, focus_view, resolve, match_by_hand, watched, match_in_box, raw_image
+            store,
+            source,
+            session,
+            focus_view,
+            resolve,
+            match_by_hand,
+            watched,
+            match_in_box,
+            raw_image,
+            open_cube,
         ),
         host="127.0.0.1",
         port=port,
@@ -551,7 +560,7 @@ def setup(args: argparse.Namespace) -> None:
 
     from gloptem.capture import past
     from gloptem.geometry.solve import match_by_hand
-    from gloptem.pipeline import focus_view, match_in_box, raw_image, resolve
+    from gloptem.pipeline import focus_view, match_in_box, open_cube, raw_image, resolve
     from gloptem.server.app import STATIC
     from gloptem.server.setup import create_setup_app
 
@@ -568,6 +577,7 @@ def setup(args: argparse.Namespace) -> None:
             past,
             match_in_box,
             raw_image,
+            open_cube,
             windows=args.windows,
         ),
         host="127.0.0.1",
