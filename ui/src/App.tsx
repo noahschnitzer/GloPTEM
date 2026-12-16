@@ -6,6 +6,7 @@ import { SpecimenMap } from "./Map";
 import { detectorName, previewUrl, signalLabel, usePreviewList } from "./previews";
 import type { Acquisition, Match, Placement } from "./records";
 import { useSession } from "./session";
+import { type Kind, Shape } from "./symbols";
 import { Thumbnail } from "./Thumbnail";
 
 const SUPPORT: { [S in Placement["support"]]: string } = {
@@ -180,7 +181,8 @@ export function App({settings}: {settings?: ReactNode}) {
   const inParts = new Set([...parts.values()].flat().map((a) => a.id));
   const acquisitions = state.acquisitions.filter((a) => !inParts.has(a.id));
   // An image recorded with a spectrum takes the spectrum's colour, so EDS scans stand apart from plain images.
-  const colourOf = (a: Acquisition) => COLOURS[parts.get(a.id)?.[0]?.modality ?? a.modality];
+  const kindOf = (a: Acquisition): Kind => parts.get(a.id)?.[0]?.modality ?? a.modality;
+  const colourOf = (a: Acquisition) => COLOURS[kindOf(a)];
   const placements = new Map(solution?.placements.map((p) => [p.acquisition_id, p]));
   const current = acquisitions.find((a) => a.id === selected);
   const flags = placementFlags(acquisitions, placements, timeline);
@@ -228,7 +230,7 @@ export function App({settings}: {settings?: ReactNode}) {
           {connected ? "Connected" : "Connection lost, retrying"}
         </span>
       </header>
-      <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf, matches, links, coverage }} onSelect={setSelected} />
+      <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage }} onSelect={setSelected} />
       <Resizer width={side} onWidth={setSide} />
       <aside>
         <section>
@@ -259,7 +261,7 @@ export function App({settings}: {settings?: ReactNode}) {
                     }
                   />
                   <button type="button" aria-pressed={a.id === selected} onClick={() => setSelected(a.id)}>
-                    <i style={{ background: `rgb(${colourOf(a)})` }} />
+                    <Shape kind={kindOf(a)} colour={colourOf(a)} />
                     <span className="name" title={a.name}>{a.name}</span>
                     {flags.has(a.id) && (
                       <span className="flag" title={flags.get(a.id)!.map((f) => FLAG_TEXT[f]).join("; ")}>

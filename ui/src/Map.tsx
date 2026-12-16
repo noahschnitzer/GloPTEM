@@ -1,6 +1,6 @@
 import { type OrthographicViewState, OrthographicView } from "@deck.gl/core";
 import { PathStyleExtension, type PathStyleExtensionProps } from "@deck.gl/extensions";
-import { BitmapLayer, LineLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
+import { BitmapLayer, IconLayer, LineLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
 import DeckGL from "@deck.gl/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FLAG_COLOUR, type Flag } from "./flags";
@@ -9,6 +9,8 @@ import { pack } from "./packing";
 import { type Member, Packs } from "./Packs";
 import { usePreviewImages } from "./previews";
 import type { Acquisition, Match, Placement, Solution } from "./records";
+import { COLOURS, MODALITY_NAMES } from "./colours";
+import { icon, type Kind, Shape } from "./symbols";
 
 type Point = [number, number];
 type Quad = [Point, Point, Point, Point]; // pixel corners, clockwise from the top left
@@ -148,12 +150,13 @@ const DASH: { [S in Placement["support"]]: [number, number] } = {
   manual: [1.5, 3],
 };
 
-function Legend() {
+function Legend({ kinds }: { kinds: Kind[] }) {
   const line = (dash: string, colour = "#ededed") => (
     <svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" stroke={colour} strokeWidth="2" strokeDasharray={dash} /></svg>
   );
   return (
     <ul className="legend" aria-label="Map key">
+      {kinds.map((k) => <li key={k}><span className="symbol"><Shape kind={k} colour={COLOURS[k]} /></span>{MODALITY_NAMES[k]}</li>)}
       <li>{line("")}Reference or matched</li>
       <li>{line("6 4")}Stage only</li>
       <li>{line("1.5 3")}By hand</li>
@@ -193,6 +196,7 @@ interface Props {
   circles: boolean;
   flags: Map<string, Flag[]>;
   colourOf: (a: Acquisition) => [number, number, number];
+  kindOf: (a: Acquisition) => Kind;
   matches: Match[];
   links: boolean;
   coverage: boolean;
@@ -201,7 +205,7 @@ interface Props {
   signals: Map<string, string>;
 }
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, matches, links, coverage }: Props) {
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<OrthographicViewState>();
   const [size, setSize] = useState<Point>([0, 0]);
@@ -369,20 +373,29 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       getLineWidth: 2.5,
       lineWidthUnits: "pixels",
     }),
-    // Fixed size on screen, because small images vanish when zoomed out.
-    new ScatterplotLayer<Item>({
+    // A white outline around the selected image's symbol.
+    new IconLayer<Item>({
+      id: "marker-halo",
+      data: shown.filter((i) => i.acquisition.id === selected && i.placement.support !== "reference"),
+      getIcon: (i) => icon(kindOf(i.acquisition), false),
+      getPosition: at,
+      getSize: 26,
+      sizeUnits: "pixels",
+      getColor: [255, 255, 255],
+      updateTriggers: { getPosition: tick },
+    }),
+    // One symbol per kind, hollow when placed by the stage alone. Fixed size on screen, because small images
+    // vanish when zoomed out.
+    new IconLayer<Item>({
       id: "markers",
       data: shown.filter((i) => i.placement.support !== "reference"),
+      getIcon: (i) => icon(kindOf(i.acquisition), i.placement.support !== "predicted"),
       getPosition: at,
-      getRadius: (i) => (i.acquisition.id === selected ? 7 : 5),
-      radiusUnits: "pixels",
-      getFillColor: (i) => (i.placement.support === "predicted" ? [0, 0, 0, 0] : colour(i)),
-      getLineColor: (i) => (i.acquisition.id === selected ? [255, 255, 255] : colour(i)),
-      stroked: true,
-      getLineWidth: 2,
-      lineWidthUnits: "pixels",
+      getSize: (i) => (i.acquisition.id === selected ? 18 : 15),
+      sizeUnits: "pixels",
+      getColor: colour,
       pickable: true,
-      updateTriggers: { getRadius: selected, getLineColor: selected, getPosition: tick },
+      updateTriggers: { getSize: selected, getPosition: tick },
     }),
   ];
 
@@ -411,7 +424,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             onOpen={setOpen}
           />
           <ScaleBar zoom={view.zoom as number} />
-          <Legend />
+          <Legend kinds={[...new Set(visible.map((i) => kindOf(i.acquisition)))].sort()} />
           <div className="map-buttons">
             <button type="button" onClick={() => show(reference)}>Overview</button>
             <button type="button" onClick={() => show(selected)} disabled={!selected}>Zoom to selected</button>

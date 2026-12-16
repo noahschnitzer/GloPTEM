@@ -40,10 +40,13 @@ test("a spectrum from the same scan is shown with its image, not on its own", as
   await expect(page.locator("aside section").nth(1)).toContainText("STEM image with EDS");
 });
 
-test("an image recorded with EDS takes the EDS colour", async ({ page }) => {
-  const dot = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) }).locator("xpath=..").locator("i");
-  await expect(dot("Matched to the overview")).toHaveCSS("background-color", "rgb(0, 158, 115)");
-  await expect(dot("Not matched yet")).toHaveCSS("background-color", "rgb(86, 180, 233)");
+test("an image recorded with EDS takes the EDS colour and symbol", async ({ page }) => {
+  const shape = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) }).locator(".shape path");
+  await expect(shape("Matched to the overview")).toHaveAttribute("fill", "rgb(0,158,115)");
+  await expect(shape("Not matched yet")).toHaveAttribute("fill", "rgb(86,180,233)");
+  const eds = await shape("Matched to the overview").getAttribute("d");
+  expect(eds).not.toEqual(await shape("Not matched yet").getAttribute("d"));
+  await expect(page.getByLabel("Map key")).toContainText("EDS");
 });
 
 test("the side panel is resized by dragging its edge, or with the arrow keys", async ({ page }) => {
