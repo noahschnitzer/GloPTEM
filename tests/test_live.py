@@ -49,6 +49,26 @@ def test_a_file_is_read_once_after_it_stops_growing(tmp_path, opened):
     assert look(w) == []
 
 
+def test_watcher_counts_only_outstanding_files(tmp_path, opened):
+    updates = []
+    watcher = Watcher(
+        [tmp_path],
+        datetime.now(UTC),
+        settle=0,
+        progress=lambda phase, remaining, name: updates.append((phase, remaining)),
+    )
+    for name in ("a.tif", "b.tif"):
+        (tmp_path / name).write_text("whole")
+    assert not look(watcher)
+    assert len(look(watcher)) == 2
+    assert updates == [
+        ("Waiting for files to finish writing", 2),
+        ("Reading", 2),
+        ("Reading", 1),
+        ("Up to date", 0),
+    ]
+
+
 def test_a_file_that_is_full_size_but_not_finished_is_tried_again(tmp_path, opened):
     problems = []
     w = Watcher([tmp_path], datetime.now(UTC), problems.append, settle=0.02)
@@ -175,12 +195,24 @@ def session():
 def test_images_are_placed_as_they_arrive(session, tmp_path):
     made, calibration, (overview, close) = session
     records = []
-    pipeline = Pipeline(tmp_path, records.append)
+    phases, correlations = [], []
+    pipeline = Pipeline(
+        tmp_path,
+        records.append,
+        correlation=correlations.append,
+        progress=lambda phase, detail: phases.append(phase),
+    )
     pipeline.note(calibration)
     pipeline.add([overview])
     assert [r.type for r in records] == ["acquisition", "solution"]
     pipeline.add([close])
     assert [r.type for r in records[2:]] == ["acquisition", "solution", "match", "solution"]
+    assert phases == ["Solving positions", "Solving positions", "Matching images", "Solving positions"]
+    assert correlations[-1].outcome == "Accepted"
+    assert correlations[-1].score > 0 and correlations[-1].seconds > 0
+    search = [c for c in correlations if c.phase == "Rotation and scale"]
+    assert search[0].done == 0 and search[-1].done == search[-1].total
+    assert any(c.phase == "Refining peak" for c in correlations)
     assert pipeline.add([close]) == []  # the same file again
     first = next(p for p in records[3].placements if p.acquisition_id == "close")
     assert first.support == "predicted"  # shown at once, then corrected
@@ -217,3 +249,46 @@ def test_an_overview_taken_late_places_what_came_before_without_moving_the_map(s
     assert any(isinstance(r, Match) for r in records)
     assert records[-1].reference_id == "close"
     assert all(p.support != "predicted" for p in records[-1].placements)
+
+
+def test_matching_only_checks_three_closest_wider_candidates_and_new_pairs(tmp_path, session, monkeypatch):
+    _, calibration, (overview, close) = session
+    pipeline = Pipeline(tmp_path, lambda record: None)
+    pipeline.note(calibration)
+    tried = []
+
+    def compare(parent, child):
+        tried.append((parent.acquisition.id, child.acquisition.id))
+
+    monkeypatch.setattr(pipeline, "_match", compare)
+
+    def recording(source, name, width):
+        a = source.acquisition.model_copy(
+            update={"id": name, "pixel_size": (width / source.acquisition.shape[0],) * 2}
+        )
+        return Recording(a, {"HAADF": lambda: np.ones((4, 4))})
+
+    pipeline.add([recording(overview, str(n), n * 1e-6) for n in (10, 9, 8, 7)])
+    pipeline.add([recording(close, "detail", 2e-6)])
+    assert tried == [(n, "detail") for n in ("7", "8", "9")]
+    tried.clear()
+    pipeline.add([recording(overview, "late", 6.9e-6)])
+    assert tried == [("late", "detail")]
+
+
+def test_image_cache_evicts_old_frames(tmp_path, session, monkeypatch):
+    from gloptem import pipeline
+
+    monkeypatch.setattr(pipeline, "CACHE_BYTES", 16)
+    _, _, (overview, close) = session
+    loaded = []
+
+    def load():
+        loaded.append(1)
+        return np.ones((4, 4), np.uint8)
+
+    a, b = [Recording(r.acquisition, {"HAADF": load}) for r in (overview, close)]
+    worker = Pipeline(tmp_path, lambda r: None)
+    for recording in (a, a, b, a):
+        worker._image(recording, "HAADF")
+    assert len(loaded) == 3

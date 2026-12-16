@@ -2,12 +2,13 @@ import { largestSigma } from "./format";
 import type { Acquisition, Note, Placement, Event as SessionEvent } from "./records";
 
 /** Placement flags. The solver decides placements; these only read what its records already say. */
-export type Flag = "slip" | "conflict" | "uncertain";
+export type Flag = "slip" | "conflict" | "uncertain" | "series";
 
 /** The ring that marks a flag, on the map and beside text. Same as --flag in style.css. */
 export const FLAG_COLOUR: [number, number, number] = [232, 121, 58];
 
 export const FLAG_TEXT: { [F in Flag]: string } = {
+  series: "Possible magnification series. Drift may shift the centre.",
   slip: "Slip suspected just before this image",
   conflict: "Its matches disagree",
   uncertain: "Uncertainty is larger than the image",
@@ -31,6 +32,7 @@ export function placementFlags(
   }
   for (const a of acquisitions) {
     const p = placements.get(a.id);
+    if (p?.series_anchor_id) add(a.id, "series");
     if (!p || p.support === "reference") continue;
     if (p.conflicting_match_ids.length) add(a.id, "conflict");
     const field = a.shape && a.pixel_size && Math.min(a.shape[0] * a.pixel_size[0], a.shape[1] * a.pixel_size[1]);

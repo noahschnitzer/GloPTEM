@@ -142,7 +142,15 @@ def test_dates_that_read_two_ways_are_reported(tmp_path):
 
 
 def velox_image(
-    f, key, data, area=(0, 0, 1, 1), detector="HAADF", start=1709189884, analytical=None, **stage
+    f,
+    key,
+    data,
+    area=(0, 0, 1, 1),
+    detector="HAADF",
+    start=1709189884,
+    analytical=None,
+    detectors=None,
+    **stage,
 ):
     group = f.create_group(f"Data/Image/{key}")
     group["Data"] = data
@@ -162,6 +170,8 @@ def velox_image(
         "Optics": {"AccelerationVoltage": "300000", "Defocus": "-2e-8", "OperatingMode": "2"},
         "Acquisition": {"AcquisitionStartDatetime": {"DateTime": str(start)}},
     }
+    if detectors:
+        meta["Detectors"] = detectors
     if analytical:  # the EDS detector the file names, e.g. SuperX1 for a "SuperX" map
         meta["Detectors"] = {"Detector-1": {"DetectorType": "AnalyticalDetector", "DetectorName": analytical}}
     text = np.frombuffer(json.dumps(meta).encode() + b"\0" * 10, np.uint8)
@@ -247,3 +257,15 @@ def test_the_same_file_always_gets_the_same_identifier(tmp_path):
     (a,), (b,) = read(tmp_path / "a.tif"), read(tmp_path / "copy.tif")
     assert a.acquisition.id == b.acquisition.id and a.acquisition.shape == (4, 3)
     assert a.acquisition.pixel_size is None and any("pixel size" in w for w in a.warnings)
+
+
+def test_velox_reads_gain_and_bias_for_each_matching_detector(tmp_path):
+    detectors = {
+        "Detector-0": {"DetectorName": "HAADF", "Gain": "1.5", "Offset": "0"},
+        "Detector-1": {"DetectorName": "BF", "Gain": "3", "Bias": "-1"},
+    }
+    with h5py.File(tmp_path / "a.emd", "w") as f:
+        for name in ("HAADF", "BF", "DF"):
+            velox_image(f, name, np.ones((4, 4, 1), np.uint16), detector=name, detectors=detectors)
+    (r,) = read(tmp_path / "a.emd")
+    assert r.detector_settings == {"HAADF": {"gain": 1.5, "bias": 0}, "BF": {"gain": 3, "bias": -1}, "DF": {}}

@@ -68,7 +68,7 @@ def test_identifiers_cannot_leave_the_session(tmp_path):
 
 def test_the_server_sends_previews(tmp_path):
     images = {"HAADF": np.eye(8), "BF-S": 1 - np.eye(8), "DF4 2": np.eye(8)}
-    previews.save(tmp_path, "img-1", images)
+    previews.save(tmp_path, "img-1", images, {"HAADF": {"gain": 1.5, "bias": 0}})
 
     def get(address, path):
         try:
@@ -84,7 +84,33 @@ def test_the_server_sends_previews(tmp_path):
             status, kind, data = await ask("acquisitions/img-1/preview")
             assert (status, kind) == (200, "image/png") and decode(data)[0][0, 0] == 255
             assert decode((await ask("acquisitions/img-1/preview?detector=BF-S"))[2])[0][0, 0] == 0
+
+            def levels():
+                with urllib.request.urlopen(
+                    f"http://{address}/api/acquisitions/img-1/preview?levels=true"
+                ) as r:
+                    return json.loads(r.headers["X-Levels"]), r.read()
+
+            info, packed = await asyncio.to_thread(levels)
+            assert info == dict(minimum=0, maximum=1, low=0, high=1, gain=1.5, bias=0)
+            assert packed[25] == 6  # RGBA
             for missing in ("missing/preview", "img-1/preview?detector=no", "..%2F..%2Fx/preview"):
                 assert (await ask(f"acquisitions/{missing}"))[0] == 404
 
     asyncio.run(run())
+
+
+def test_levels_preserve_extremes_before_per_image_clipping(tmp_path):
+    original = np.arange(10000).reshape(100, 100) + 18000
+    saved(tmp_path, original)
+    path = previews.detectors(tmp_path, "a")["HAADF"]
+    info = json.loads(path.with_suffix(".json").read_text())
+    assert info["minimum"] < info["low"] < info["high"] < info["maximum"]
+    data = path.with_suffix(".levels").read_bytes()
+    start = data.index(b"IDAT")
+    size = struct.unpack(">I", data[start - 4 : start])[0]
+    rows = np.frombuffer(zlib.decompress(data[start + 4 : start + 4 + size]), np.uint8).reshape(100, -1)
+    red, green, _, alpha = rows[:, 1:].reshape(100, 100, 4).transpose(2, 0, 1)
+    values = red.astype(float) * 256 + green
+    restored = info["minimum"] + values * (info["maximum"] - info["minimum"]) / 65535
+    assert np.all(alpha == 255) and np.allclose(restored, original, atol=0.1)

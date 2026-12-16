@@ -130,7 +130,11 @@ def import_files(args: argparse.Namespace) -> None:
 
     try:
         publish(Session(name=args.session.name, operator=args.operator, specimen=args.specimen))
-        pipeline = Pipeline(args.session, publish, compare_images=args.match)
+
+        def progress(phase: str, detail: str) -> None:
+            print(f"{phase} {detail}".rstrip(), file=sys.stderr, flush=True)
+
+        pipeline = Pipeline(args.session, publish, compare_images=args.match, progress=progress)
         added = pipeline.add(recordings)
     finally:
         store.close()
@@ -158,10 +162,11 @@ def prepare_live(args: argparse.Namespace):
 
     from gloptem.capture.readers import ReadError, read
     from gloptem.capture.watcher import Watcher
-    from gloptem.core.models import Acquisition, ClockOffset, Event, Session
+    from gloptem.core.models import Acquisition, ClockOffset, Correlation, Event, Session
     from gloptem.microscope.autoscript import connect
     from gloptem.microscope.monitor import StateLog
     from gloptem.pipeline import Pipeline
+    from gloptem.server.app import Registration
 
     if not args.host and not args.watch:
         raise ValueError("Give --host to log the microscope, --watch to follow a folder, or both")
@@ -198,30 +203,94 @@ def prepare_live(args: argparse.Namespace):
         log = StateLog(lambda: connect(args.host, args.microscope_port), publish, args.interval)
         log.samples += [r for r in saved if r.type == "state"]
 
+        compare = getattr(args, "match", True)
+        if args.watch:
+            hub.update_registration(Registration(compare))
+
         def follow() -> None:
+            done = pending = failed = 0
+            current = ""
+            recent: tuple[Correlation, ...] = ()
+            compared = accepted = 0
+
+            def progress(phase: str, detail: str = "", active: Correlation | None = None) -> None:
+                if not stop.is_set():
+                    snapshot = Registration(
+                        phase=phase,
+                        detail=detail or current,
+                        compare=compare,
+                        done=done,
+                        total=done + pending,
+                        failed=failed,
+                        correlation=active,
+                        recent=recent,
+                        compared=compared,
+                        accepted=accepted,
+                    )
+                    loop.call_soon_threadsafe(hub.update_registration, snapshot)
+
+            def correlation(update: Correlation) -> None:
+                nonlocal recent, compared, accepted
+                if stop.is_set():
+                    raise InterruptedError("Session stopped")
+                if update.outcome:
+                    compared += 1
+                    accepted += int(update.outcome == "Accepted")
+                    recent = (update, *recent[:9])
+                progress("Matching images", update.pair, None if update.outcome else update)
+
+            def watching(phase: str, remaining: int, name: str) -> None:
+                nonlocal current, pending, failed, done
+                if phase == "Skipped":
+                    failed += 1
+                    done += 1
+                elif remaining and not pending:
+                    done = failed = 0  # a new batch after the queue emptied
+                current, pending = name, remaining
+                progress(phase)
+
             pipeline = Pipeline(
                 args.session,
                 publish,
                 lambda: list(log.samples),
                 offsets,
-                compare_images=getattr(args, "match", True),
+                compare_images=compare,
+                progress=progress,
+                correlation=correlation,
             )
             again = []
             for path in {r.source_path for r in saved if isinstance(r, Acquisition) and r.source_path}:
                 try:
+                    progress("Reopening", Path(path).name)
                     again += read(Path(path))
                 except ReadError as e:
                     print(f"Could not reopen {e}", file=sys.stderr)
             pipeline.restore(saved, again)
-            for recordings in Watcher(args.watch, began, problem).run(stop):
+            for recordings in Watcher(args.watch, began, problem, progress=watching).run(stop):
+                progress("Preparing previews")
                 try:
                     for line in report(pipeline, pipeline.add(recordings)):
                         print(line)
                 except Exception as e:  # one bad file must not end the session
+                    if stop.is_set():
+                        return
+                    failed += 1
                     problem(f"Could not place {recordings[0].acquisition.name}: {type(e).__name__}: {e}")
 
+                done += 1
+
+        def monitor() -> None:
+            try:
+                follow()
+            except Exception as e:
+                if not stop.is_set():
+                    loop.call_soon_threadsafe(
+                        hub.update_registration, Registration(compare, "Stopped", str(e), failed=1)
+                    )
+                    problem(f"Folder monitoring stopped: {e}")
+
         jobs = [threading.Thread(target=log.run, args=(stop,), daemon=True)] if args.host else []
-        jobs += [threading.Thread(target=follow, daemon=True)] if args.watch else []
+        jobs += [threading.Thread(target=monitor, daemon=True)] if args.watch else []
         for job in jobs:
             job.start()
         try:

@@ -1,0 +1,119 @@
+import { useEffect, useState } from "react";
+
+type Correlation = {
+  pair: string;
+  phase: string;
+  done: number;
+  total: number;
+  score: number | null;
+  seconds: number;
+  outcome: string;
+};
+
+type Progress = {
+  correlation?: Correlation | null;
+  recent?: Correlation[];
+  compared?: number;
+  accepted?: number;
+  phase: string;
+  detail: string;
+  compare: boolean;
+  done: number;
+  total: number;
+  failed: number;
+};
+
+function Correlations({ status }: { status: Progress }) {
+  const { correlation, recent = [], accepted = 0, compared = 0 } = status;
+  return (
+    <div className="correlations" id="correlation-details">
+      {correlation ? (
+        <>
+          <div className="section-head">
+            <span>{correlation.phase}</span>
+            <small>{correlation.seconds.toFixed(1)} s</small>
+          </div>
+          <progress aria-label="Correlation step" max={correlation.total}
+            value={correlation.total > 1 ? correlation.done : undefined} />
+          <div className="section-head">
+            <small>{correlation.total > 1 ? `${correlation.done} / ${correlation.total} checked` : "In progress"}</small>
+            {correlation.score !== null && <small>Peak {correlation.score.toFixed(3)}</small>}
+          </div>
+        </>
+      ) : <span>No correlation running</span>}
+      <div className="section-head">
+        <h2>Recent comparisons</h2>
+        <small>{accepted} of {compared} accepted</small>
+      </div>
+      {recent.length > 0 && (
+        <ol>
+          {recent.map((result, i) => (
+            <li key={i}>
+              <span title={result.pair}>{result.pair}</span>
+              <small>{result.seconds.toFixed(1)} s</small>
+              <span className={result.outcome === "Accepted" ? "accepted" : ""}>{result.outcome}</span>
+              <small>{result.score?.toFixed(3) ?? "—"}</small>
+            </li>
+          ))}
+        </ol>
+      )}
+      <small>Peak is the correlation score. A strong peak can still be ambiguous.
+        Counts cover this run. Only the last ten comparisons are listed.</small>
+    </div>
+  );
+}
+
+/** File counts include a file only once its last comparison and solve have finished. */
+export function Registration() {
+  const [expanded, setExpanded] = useState(false);
+  const [status, setStatus] = useState<Progress | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: number;
+    async function poll() {
+      try {
+        const response = await fetch("/api/registration", { signal: controller.signal, cache: "no-store" });
+        if (!response.ok) throw new Error();
+        const next: Progress | null = await response.json();
+        if (!next) return; // no watcher in a saved map or demo
+        setStatus(next);
+      } catch {
+        if (!controller.signal.aborted) setStatus(null);
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, expanded ? 250 : 750);
+    }
+    void poll();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [expanded]);
+
+  if (!status) return null;
+  const { phase, done, total, failed, detail, compare } = status;
+  const idle = phase === "Up to date";
+  const active = !idle && done < total && !phase.startsWith("Waiting") && !phase.startsWith("Folder");
+  const stopped = phase === "Stopped";
+  return (
+    <div className="registration" aria-label="Registration" role="region">
+      <div className="section-head">
+        {compare ? (
+          <button type="button" aria-expanded={expanded} aria-controls="correlation-details"
+            title="Show or hide correlation details" onClick={() => setExpanded(!expanded)}>
+            Registration <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
+          </button>
+        ) : <h2>Import</h2>}
+        {total > 0 && <small>{done} / {total} {total === 1 ? "file" : "files"} processed</small>}
+      </div>
+      {!stopped && (total > 0 || !idle) && (
+        <progress className={active ? "active" : ""} aria-label="Files processed" max={total || 1} value={total ? done : undefined} />
+      )}
+      <span aria-live="polite">{idle && !total ? "Watching for files" : phase}
+        {!compare && " · Image matching off"}
+        {failed > 0 && !stopped && <strong> · {failed} failed</strong>}
+      </span>
+      {detail && <small title={detail}>{detail}</small>}
+      {compare && expanded && <Correlations status={status} />}
+    </div>
+  );
+}

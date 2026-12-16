@@ -53,6 +53,46 @@ To choose another location or port, run `gloptem setup --sessions ./sessions --p
 | `gloptem focus <session>` | List where the focus was set. `--at X Y` predicts the defocus at a stage position in um; `--check` tests the predictions |
 | `gloptem check --host <scope-ip>` | Read the microscope state once. Read-only, but have the operator present |
 
+## Review a recorded dataset
+
+Start a new session with **Include files saved before this session** checked. Leave **Microscope logging**
+off. Importing into a new session keeps previous results intact. Older previews lack the original intensity
+range needed for shared contrast, and saved solutions predate magnification series detection.
+
+- **Registration** shows files processed in the current batch, the current operation and the image pair
+  being compared. A completed file can still have an uncertain or unmatched placement. Check failures
+  under **Events and notes**. Click **Registration** to expand the side panel. It shows the rotation
+  and scale search, peak refinement, rival checks, scores and the last ten completed comparisons.
+  The blue bar counts trials within the current step. The file bar shows the whole batch.
+  A correlation can pass the image test and still be disputed by the geometry solver.
+- **Contrast → Global** uses a shared intensity range for the overview. **Detector + gain + bias** shares
+  a range only when the signal name and both recorded values match. Unknown settings fall back to
+  per-image contrast. Select an image and choose **Adjust → Selected signal** for local display gain
+  and brightness. Reset all adjustments before comparing intensities across the map. Display changes
+  last until reload and leave the recorded pixels and registration unchanged.
+- Hover over a sidebar symbol to identify the acquisition type. An image and a spectrum recorded in the
+  same scan share a row.
+- **Series estimate** indicates that a smaller field of view inherited a likely centre from a wider image.
+  The current threshold allows up to 1 nm of stage jitter. Select the image to see its low-magnification
+  reference and uncertainty. Drift can shift the centre, and image matches can override the estimate.
+  Use **Stage only** to compare the original coordinates.
+
+## How matching scales
+
+A recorded survey region can place a scan directly. Otherwise each unmatched image can try up to
+three images whose physical widths exceed 1.5 times its own, closest in width first. The overview
+qualifies only if it is among those candidates. The solver checks the predicted overlap and uncertainty
+before loading pixels. A successful correlation stops the search for that child. A new wide image can
+also help earlier unmatched children. Adding a file never triggers a retry between two old images.
+
+Broad position uncertainty increases the number of translations to test. Without a common detector
+the matcher tries both contrast directions. Each accepted match updates the whole map so subsequent
+comparisons use the latest positions. Recorded regions and skipped candidates do not count as correlations.
+
+Run `python examples/benchmark_registration.py --images 200` to time map growth on a support PC.
+It uses a 256 × 256 overview and repeated 64 × 64 crops in a temporary folder. Larger images and broad
+searches can take considerably longer. No microscope connection or recorded dataset is needed.
+
 ## Preview changes with fake data
 
 ```bash

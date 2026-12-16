@@ -70,6 +70,7 @@ class Recording:
         None  # the computer's own clock, if the file does not say how far it is from UTC
     )
     utc_offset: timedelta | None = None  # known only if the file holds both
+    detector_settings: dict[str, dict[str, float]] = field(default_factory=dict)
 
 
 def find_files(paths: list[Path]) -> list[Path]:
@@ -191,6 +192,9 @@ def _gms(path: Path) -> list[Recording]:
         found.append(
             Recording(
                 acquisition,
+                detector_settings={
+                    _gms_detector(image, path): _settings(scan) | _settings(image.get("DataBar", {}))
+                },
                 images={_gms_detector(image, path): _image(data, axes)}
                 if axes.modality == "stem_image"
                 else {},
@@ -304,7 +308,8 @@ def _velox(path: Path) -> list[Recording]:
                 continue  # fitted element maps, which repeat a scan that is already here
             area = tuple(sorted((meta.get("Scan", {}).get("ScanArea") or {}).items()))
             one = scans.setdefault(
-                (data.shape[:2], area), {"meta": meta, "measured": {}, "calculated": {}, "maps": []}
+                (data.shape[:2], area),
+                {"meta": meta, "measured": {}, "calculated": {}, "maps": [], "settings": {}},
             )
             kind = "measured" if np.issubdtype(data.dtype, np.integer) else "calculated"
             if kind == "measured" and not one["measured"]:
@@ -312,6 +317,7 @@ def _velox(path: Path) -> list[Recording]:
             detector = names.get(key) or meta["BinaryResult"].get("Detector") or "image"
             name = _free(detector, one["measured"] | one["calculated"])
             one[kind][name] = key
+            one["settings"][name] = _velox_settings(meta, detector)
             if kind == "calculated" and _is_element_map(meta):
                 one["maps"].append(name)
         spectra = {"eds": bool(f.get("Data/SpectrumImage")), "eels": bool(f.get("Data/EelsSpectrumImage"))}
@@ -323,7 +329,7 @@ def _velox(path: Path) -> list[Recording]:
         recording = _velox_scan(
             path, one["meta"], shape, one["measured"] | maps if one["measured"] else one["calculated"]
         )
-        found.append(recording)
+        found.append(replace(recording, detector_settings=one["settings"]))
         mapped = recording.region is not None or len(scans) == 1
         for modality in (m for m, present in spectra.items() if present and mapped):
             image = recording.acquisition
@@ -335,6 +341,36 @@ def _velox(path: Path) -> list[Recording]:
             # Same scan, so it belongs exactly where its image does and needs no region of its own.
             found.append(Recording(image.model_copy(update={**spectrum, "survey_id": image.id})))
     return found
+
+
+def _settings(fields: dict) -> dict[str, float]:
+    values = {}
+    for label, keys in (
+        ("gain", ("Gain", "Detector Gain", "DetectorGain")),
+        ("bias", ("Bias", "Detector Bias", "DetectorBias", "DetectorOffset")),
+    ):
+        for key in keys:
+            if (number := _number(fields.get(key))) is not None:
+                values[label] = number
+                break
+    return values
+
+
+def _velox_settings(meta: dict, name: str) -> dict[str, float]:
+    result = meta["BinaryResult"]
+    detectors = meta.get("Detectors") or {}
+    for label in (name, result.get("Detector")):
+        if not label:
+            continue
+        matches = [
+            d for k, d in detectors.items() if isinstance(d, dict) and label in (k, d.get("DetectorName"))
+        ]
+        if len(matches) == 1:
+            fields = matches[0]
+            if "Bias" not in fields and "Offset" in fields:
+                fields = fields | {"Bias": fields["Offset"]}
+            return _settings(fields) | _settings(result)
+    return _settings(result)
 
 
 def _velox_scan(path: Path, meta: dict, shape: tuple, keys: dict[str, str]) -> Recording:
