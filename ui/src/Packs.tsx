@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { type Pack, type Packable, type Point, ring } from "./packing";
+import { useApi } from "./api";
 import { previewUrl, signalLabel } from "./previews";
 import type { Acquisition, Match, Placement } from "./records";
 import { Thumbnail } from "./Thumbnail";
@@ -29,6 +30,7 @@ interface Props {
 
 /** Circles for packed images, and the ring of thumbnails a circle bursts into when clicked. */
 export function Packs({ packs, project, open, spread, onOpen, selected, onSelect, matches, signals, colourOf, flagged }: Props) {
+  const base = useApi();
   // Keep drawing the last opened pack while it folds back.
   const last = useRef<string>(undefined);
   if (open) last.current = open;
@@ -106,7 +108,7 @@ export function Packs({ packs, project, open, spread, onOpen, selected, onSelect
             onClick={() => onSelect(a.id)}
           >
             {signal && a.shape ? (
-              <Thumbnail url={previewUrl(a.id, signal)} shape={a.shape} affine={p.pixel_to_specimen ?? p.stage_pixel_to_specimen} fit="slice" label="" />
+              <Thumbnail url={previewUrl(base, a.id, signal)} shape={a.shape} affine={p.pixel_to_specimen ?? p.stage_pixel_to_specimen} fit="slice" label="" />
             ) : (
               <span>{a.name}</span>
             )}

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { App } from "./App";
+import { ApiBase } from "./api";
 import "./setup.css";
 
 type Mode = "new" | "resume" | "view";
@@ -8,7 +9,9 @@ type Settings = {
   host: string; microscope_port: number; interval: number; velox_clock: number; gms_clock: number;
   include_existing: boolean; match: boolean; remove_incomplete: boolean;
 };
-type Status = { enabled: boolean; key: string; active: Settings | null };
+/** A session that is open, with a tab. Live means logging the microscope through AutoScript. */
+type Tab = { key: string; kind: "live" | "watching" | "saved"; settings: Settings };
+type Status = { enabled: boolean; key: string; active: Settings | null; opened: string; sessions: Tab[] };
 type Choices = { root: string; cwd: string; today: string; sessions: Settings[] };
 type Listing = { path: string; parent: string; folders: string[]; separator: string };
 
@@ -19,7 +22,7 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }),
   });
-  if (response.status === 404 && !path) return { enabled: false, key: "", active: null } as T;
+  if (response.status === 404 && !path) return { enabled: false, key: "", active: null, opened: "", sessions: [] } as T;
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     if (error?.detail?.[0]?.loc?.at(-1) === "name") {
@@ -110,8 +113,8 @@ function fresh(choices: Choices): Settings {
     microscope_port: 7521, interval: 1, velox_clock: 0, gms_clock: 0, include_existing: false, match: true, remove_incomplete: false };
 }
 
-function Configure({choices, resume, started}: {
-  choices: Choices; resume?: string; started: (s: Status) => void;
+function Configure({choices, resume, started, importer}: {
+  choices: Choices; resume?: string; started: (s: Status) => void; importer?: ReactNode;
 }) {
   const saved = choices.sessions;
   const [form, setForm] = useState(() => saved.find(s => s.name === resume) ?? fresh(choices));
@@ -148,7 +151,7 @@ function Configure({choices, resume, started}: {
     logging && !form.host.trim() ? "Enter a host or turn off microscope logging." :
     !logging && !folders.length ? "Choose a folder or turn on logging to start." : "";
   return <main className="setup">
-    <nav><div className="wordmark"><Icon name="logo" />GloPTEM</div><span>Session setup</span></nav>
+    <nav><div className="wordmark"><Icon name="logo" />GloPTEM</div><span>Session setup</span>{importer}</nav>
     <div className="setup-body">
       <h1>Set up your session</h1>
       <p>Choose where your data arrives and how GloPTEM should follow it.</p>
@@ -250,66 +253,126 @@ function Configure({choices, resume, started}: {
   </main>;
 }
 
+const KINDS = { live: "Live acquisition", watching: "Watching", saved: "" };
+
+/** Pick an exported .gloptem.zip. The server opens it as a saved session and it gets a tab. */
+function ImportButton({busy, onFile}: {busy: boolean; onFile: (file: File) => void}) {
+  return <label className="import" aria-disabled={busy}>
+    <input type="file" accept=".zip" hidden disabled={busy} aria-label="Open an exported file"
+      onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) onFile(file); }} />
+    {busy ? "Opening…" : "Open file…"}
+  </label>;
+}
+
 export function Launcher() {
   const [status, setStatus] = useState<Status>();
   const [choices, setChoices] = useState<Choices>();
+  const [tab, setTab] = useState("");  // the key of a session, or "new" for the setup page
   const [resume, setResume] = useState<string>();
   const [error, setError] = useState("");
-  const [stopping, setStopping] = useState(false);
+  const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const sessions = status?.sessions ?? [];
+  // Without a choice, show the newest session; with none open, the setup page.
+  const current = tab === "new" ? undefined : sessions.find(s => s.key === tab) ?? sessions.at(-1);
+  const setup = !!status?.enabled && !current;
+
   useEffect(() => {
     let cancelled = false;
     let timer: number;
     async function refresh() {
       try {
         const next = await api<Status>("");
-        if (cancelled) return;
-        setStatus(s => s && s.key === next.key && s.enabled === next.enabled ? s : next);
-        if (!next.enabled) return;
-        if (next.active && choices) setChoices(undefined);
-        if (!next.active && !choices) {
-          const options = await api<Choices>("/sessions");
-          if (!cancelled) setChoices(options);
-        }
+        if (!cancelled) setStatus(next);
       } catch (e) { if (!cancelled) setError((e as Error).message); }
       if (!cancelled) timer = window.setTimeout(refresh, 3000);
     }
     refresh();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [choices, status?.key]);
-  if (status && !status.enabled) return <App />;
-  if (!status?.active) return choices ? <Configure choices={choices} resume={resume} started={s => {
-    setChoices(undefined); setStatus(s);
-  }} /> : <p className="empty">{error || "Opening GloPTEM…"}</p>;
+  }, []);
 
-  const active = status.active;
-  const view = active.mode === "view";
-  async function stop() {
-    setStopping(true);
+  useEffect(() => {
+    // The setup page lists the sessions saved on disk, so read them each time it is opened.
+    if (!setup) { setChoices(undefined); return; }
+    let cancelled = false;
+    api<Choices>("/sessions").then(c => { if (!cancelled) setChoices(c); },
+      e => { if (!cancelled) setError((e as Error).message); });
+    return () => { cancelled = true; };
+  }, [setup, sessions.length]);
+
+  const adopt = (next: Status) => { setStatus(next); setTab(next.opened); setError(""); };
+
+  async function importFile(file: File) {
+    setBusy(true);
+    setError("");
     try {
-      const next = await api<Status>("/stop?session_key=" + status!.key, {});
-      setResume(active.name);
-      setChoices(undefined);
-      setStatus(next);
+      const response = await fetch("/api/setup/import?filename=" + encodeURIComponent(file.name), {
+        method: "POST", headers: { "Content-Type": "application/zip" }, body: file, cache: "no-store",
+      });
+      if (!response.ok) {
+        const detail = (await response.json().catch(() => null))?.detail;
+        throw new Error(typeof detail === "string" ? detail : "That file could not be opened.");
+      }
+      adopt(await response.json());
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  async function close(t: Tab, edit = false) {
+    if (t.kind !== "saved" && !window.confirm(
+      `Stop ${t.kind === "live" ? "the live acquisition" : "watching"} and close "${t.settings.name}"? ` +
+      "The session and its map stay saved.")) return;
+    try {
+      setStatus(await api<Status>("/stop?session_key=" + t.key, {}));
+      if (edit) { setResume(t.settings.name); setTab("new"); } else if (tab === t.key) setTab("");
       setError("");
     } catch (e) { setError((e as Error).message); }
-    finally { setStopping(false); }
   }
-  return <>
-    <App key={status.key} settings={<button onClick={() => dialog.current?.showModal()}>
-      <Icon name="sliders" />Session settings</button>} />
-    <dialog className="setup active-settings" ref={dialog}>
-      <h2>{active.name}</h2>
-      <p>{view ? "Viewing a saved map" : "Live session"}</p>
-      {!view && <>
-        {active.watch.length > 0 && <h3>Watch folders</h3>}{active.watch.map(path => <p key={path}>{path}</p>)}
-        <p>Microscope logging · {active.host || "Off"}</p>
-        <p>Image matching · {active.match ? "On" : "Off"}</p>
-        <p>Stop monitoring to change settings. The session and its map are saved.</p>
-      </>}
-      {error && <p role="alert">{error}</p>}
-      <footer><button onClick={() => dialog.current?.close()}>Cancel</button>
-        <button className="primary" disabled={stopping} onClick={stop}>{stopping ? "Closing…" : view ? "Close map" : "Stop & edit setup"}</button></footer>
-    </dialog>
-  </>;
+
+  if (status && !status.enabled) return <App />;
+  if (!status) return <p className="empty">{error || "Opening GloPTEM…"}</p>;
+  const importer = <ImportButton busy={busy} onFile={importFile} />;
+  return <div className="shell">
+    {sessions.length > 0 && <div className="tabs">
+      <div role="tablist" aria-label="Open sessions">
+        {sessions.map(t => <div key={t.key} className="tab" data-active={t.key === current?.key}>
+          <button role="tab" aria-selected={t.key === current?.key} onClick={() => setTab(t.key)}>
+            {KINDS[t.kind] && <span className={`badge ${t.kind}`}>{KINDS[t.kind]}</span>}
+            {t.settings.name}
+          </button>
+          <button className="close" aria-label={`Close ${t.settings.name}`} onClick={() => close(t)}>×</button>
+        </div>)}
+        <div className="tab" data-active={!current}>
+          <button role="tab" aria-selected={!current} onClick={() => setTab("new")}>+ New session</button>
+        </div>
+      </div>
+      {importer}
+      {error && <span role="alert" className="problem">{error}</span>}
+    </div>}
+    {current ? <>
+      <ApiBase.Provider value={`/api/s/${current.key}`}>
+        <App key={current.key} settings={<button onClick={() => dialog.current?.showModal()}>
+          <Icon name="sliders" />Session settings</button>} />
+      </ApiBase.Provider>
+      <dialog className="setup active-settings" ref={dialog}>
+        <h2>{current.settings.name}</h2>
+        <p>{current.kind === "saved" ? "Viewing a saved map" :
+          current.kind === "live" ? "Live acquisition, logging the microscope" : "Watching folders"}</p>
+        {current.kind !== "saved" && <>
+          {current.settings.watch.length > 0 && <h3>Watch folders</h3>}
+          {current.settings.watch.map(path => <p key={path}>{path}</p>)}
+          <p>Microscope logging · {current.settings.host || "Off"}</p>
+          <p>Image matching · {current.settings.match ? "On" : "Off"}</p>
+          <p>Stop monitoring to change settings. The session and its map are saved.</p>
+        </>}
+        {error && <p role="alert">{error}</p>}
+        <footer><button onClick={() => dialog.current?.close()}>Cancel</button>
+          <button className="primary" onClick={() => { dialog.current?.close(); void close(current, true); }}>
+            {current.kind === "saved" ? "Close map" : "Stop & edit setup"}</button></footer>
+      </dialog>
+    </> : choices ? <Configure choices={choices} resume={resume} started={adopt}
+      importer={sessions.length ? undefined : importer} />
+      : <p className="empty">{error || "Opening GloPTEM…"}</p>}
+    {!sessions.length && error && choices && <p role="alert" className="shell-error">{error}</p>}
+  </div>;
 }

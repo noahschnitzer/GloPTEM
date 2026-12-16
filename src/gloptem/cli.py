@@ -44,9 +44,22 @@ def demo(args: argparse.Namespace) -> None:
 
 
 def open_session(args: argparse.Namespace) -> None:
-    store = Store(args.session)
+    session = args.session
+    if session.is_file():  # a bundle saved with Export: make a session folder from it, once
+        from gloptem.core import bundle
+
+        folder = args.sessions / session.name.removesuffix(".zip").removesuffix(".gloptem")
+        try:
+            bundle.unpack(session, folder)
+        except bundle.BundleError as e:
+            sys.exit(str(e))
+        except FileExistsError:
+            sys.exit(f"{folder} already holds a session. Open it with: gloptem open {folder}")
+        print(f"Unpacked to {folder}. Next time: gloptem open {folder}")
+        session = folder
+    store = Store(session)
     try:
-        serve(store, args.port, session=args.session)
+        serve(store, args.port, session=session)
     finally:
         store.close()
 
@@ -477,8 +490,9 @@ def main() -> None:
     p.add_argument("--port", type=int, default=8000)
     p.set_defaults(run=demo)
 
-    p = commands.add_parser("open", help="view a saved session")
-    p.add_argument("session", type=Path)
+    p = commands.add_parser("open", help="view a saved session, or a bundle saved with Export")
+    p.add_argument("session", type=Path, help="a session folder, or a .gloptem.zip bundle")
+    p.add_argument("--sessions", type=Path, default=Path("sessions"), help="where to unpack a bundle")
     p.add_argument("--port", type=int, default=8000)
     p.set_defaults(run=open_session)
 

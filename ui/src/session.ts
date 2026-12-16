@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useApi } from "./api";
 import type { Acquisition, Match, Note, Event as SessionEvent, Session, Solution, StoredRecord } from "./records";
 
 export interface SessionState {
@@ -49,6 +50,7 @@ function add(state: SessionState, { record }: StoredRecord): SessionState {
 
 /** Everything in the session so far, kept up to date. The server resends it all after a reconnection. */
 export function useSession(): { state: SessionState; connected: boolean } {
+  const base = useApi();
   const [state, setState] = useState(EMPTY);
   const [connected, setConnected] = useState(false);
 
@@ -68,7 +70,7 @@ export function useSession(): { state: SessionState; connected: boolean } {
 
     const connect = () => {
       const scheme = location.protocol === "https:" ? "wss" : "ws";
-      socket = new WebSocket(`${scheme}://${location.host}/api/events`);
+      socket = new WebSocket(`${scheme}://${location.host}${base}/events`);
       socket.onopen = () => {
         if (stopped) return;
         waiting = [];
@@ -93,7 +95,7 @@ export function useSession(): { state: SessionState; connected: boolean } {
       clearTimeout(flush);
       socket.close();
     };
-  }, []);
+  }, [base]);
 
   return { state, connected };
 }
@@ -103,9 +105,9 @@ type Decision =
   | { type: "match_decision"; match_id: string; accepted: boolean };
 
 /** Save a decision. It comes back as a record, so nothing here changes the state. Returns what went wrong. */
-export async function decide(decision: Decision, author: string): Promise<string | undefined> {
+export async function decide(base: string, decision: Decision, author: string): Promise<string | undefined> {
   try {
-    const response = await fetch("/api/decisions", {
+    const response = await fetch(`${base}/decisions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...decision, author: author || "Operator" }),

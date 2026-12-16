@@ -3,9 +3,13 @@
 import argparse
 import asyncio
 import os
+import re
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Callable
 from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -18,11 +22,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.types import Receive, Scope, Send
 
+from gloptem.core import bundle
 from gloptem.core.store import Store
 from gloptem.server.app import LOCAL, STATIC, Focus, Resolve, Source, create_app
 
 Prepare = Callable[[argparse.Namespace], tuple[Store, Source]]
 SETTINGS = "gloptem.local.json"
+PREFIX = "/api/s/"  # /api/s/<key>/previews reaches /api/previews of that open session
+MAX_OPEN = 8
+MAX_IMPORT = 8 * 1024**3  # bytes
+Kind = Literal["live", "watching", "saved"]
 
 
 class Settings(BaseModel):
@@ -105,20 +114,46 @@ def validate(root: Path, settings: Settings) -> Path:
     return folder
 
 
+@dataclass
+class Opened:
+    """One session that is open now. Several can be, each with its own tab in the browser."""
+
+    key: str
+    settings: Settings
+    folder: Path
+    app: FastAPI
+    close: AsyncExitStack
+
+
+def kind(settings: Settings) -> Kind:
+    """Live if it logs the microscope through AutoScript, watching if it only follows folders."""
+    return "saved" if settings.mode == "view" else "live" if settings.host else "watching"
+
+
+def folder_name(wanted: str, root: Path) -> str:
+    """A name that suits Settings and is not used yet, such as `Lamella_1`, then `Lamella_1-2`."""
+    base = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", wanted).strip(" ._")[:100] or "imported"
+    name, n = base, 2
+    while (root / name).exists():
+        name, n = f"{base}-{n}", n + 1
+    return name
+
+
 def create_setup_app(
     root: Path, prepare: Prepare, focus: Focus | None = None, resolve: Resolve | None = None
 ) -> FastAPI:
     root = root.expanduser().resolve()
-    active: FastAPI | None = None
-    config: Settings | None = None
-    key = ""
-    stack = AsyncExitStack()
+    opened: dict[str, Opened] = {}
     lock = asyncio.Lock()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        async with stack:
+        try:
             yield
+        finally:
+            for one in list(opened.values()):
+                await one.close.aclose()
+            opened.clear()
 
     app = FastAPI(title="GloPTEM setup", lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL)
@@ -128,9 +163,46 @@ def create_setup_app(
         if origin.hostname not in LOCAL or origin.scheme not in ("http", "https"):
             raise HTTPException(403, "Open setup in a local browser.")
 
+    def status(shown: str = ""):
+        """`key` and `active` are the newest session, as before there could be several."""
+        last = next(reversed(opened.values()), None)
+        return {
+            "enabled": True,
+            "key": last.key if last else "",
+            "active": last.settings if last else None,
+            "opened": shown,
+            "sessions": [
+                {"key": o.key, "kind": kind(o.settings), "settings": o.settings} for o in opened.values()
+            ],
+        }
+
+    async def open_one(settings: Settings, folder: Path) -> Opened:
+        try:
+            async with AsyncExitStack() as opening:
+                if settings.mode == "view":
+                    store, source = Store(folder), None
+                else:
+                    if settings.mode == "new":
+                        folder.mkdir(parents=True, exist_ok=False)
+                    args = argparse.Namespace(**settings.model_dump(), session=folder)
+                    args.watch = list(map(Path, settings.watch))
+                    store, source = prepare(args)
+                opening.callback(store.close)
+                inner = create_app(store, source, folder, focus, resolve)
+                if settings.mode != "view":
+                    temporary = folder / f".{uuid4().hex}.tmp"
+                    temporary.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
+                    temporary.replace(folder / SETTINGS)
+                await opening.enter_async_context(inner.router.lifespan_context(inner))
+                one = Opened(uuid4().hex, settings, folder, inner, opening.pop_all())
+        except (OSError, sqlite3.Error, ValueError) as e:
+            raise HTTPException(400, f"Could not open the session. {e}") from e
+        opened[one.key] = one
+        return one
+
     @app.get("/api/setup")
-    async def status():
-        return {"enabled": True, "key": key, "active": config}
+    async def current():
+        return status()
 
     @app.get("/api/setup/sessions")
     def choices():
@@ -161,55 +233,85 @@ def create_setup_app(
 
     @app.post("/api/setup/start")
     async def start(request: Request, settings: Settings):
-        nonlocal active, config, key
         local(request)
         async with lock:
-            if active:
-                raise HTTPException(409, "A session is already open. Refresh to join it.")
             folder = await asyncio.to_thread(validate, root, settings)
+            already = next((o for o in opened.values() if o.folder == folder), None)
+            if already:  # opening it again just goes to its tab
+                return status(already.key)
+            if len(opened) >= MAX_OPEN:
+                raise HTTPException(409, f"{MAX_OPEN} sessions are open. Close one first.")
+            if kind(settings) == "live" and any(kind(o.settings) == "live" for o in opened.values()):
+                raise HTTPException(
+                    409, "The microscope is already being logged in another tab. Close that first."
+                )
+            return status((await open_one(settings, folder)).key)
+
+    @app.post("/api/setup/import")
+    async def import_file(request: Request, filename: str = ""):
+        """Open an exported bundle sent as the request body, as a saved session in the sessions folder."""
+        local(request)
+        async with lock:
+            if len(opened) >= MAX_OPEN:
+                raise HTTPException(409, f"{MAX_OPEN} sessions are open. Close one first.")
+            root.mkdir(parents=True, exist_ok=True)
+            handle, temporary = tempfile.mkstemp(dir=root, prefix=".import-", suffix=".zip")
+            part = Path(temporary)
+            folder: Path | None = None
             try:
-                async with AsyncExitStack() as opening:
-                    if settings.mode == "view":
-                        store, source = Store(folder), None
-                    else:
-                        if settings.mode == "new":
-                            folder.mkdir(parents=True, exist_ok=False)
-                        args = argparse.Namespace(**settings.model_dump(), session=folder)
-                        args.watch = list(map(Path, settings.watch))
-                        store, source = prepare(args)
-                    opening.callback(store.close)
-                    inner = create_app(store, source, folder, focus, resolve)
-                    if settings.mode != "view":
-                        temporary = folder / f".{uuid4().hex}.tmp"
-                        temporary.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
-                        temporary.replace(folder / SETTINGS)
-                    await opening.enter_async_context(inner.router.lifespan_context(inner))
-                    stack.push_async_callback(opening.pop_all().aclose)
-            except (OSError, sqlite3.Error, ValueError) as e:
-                raise HTTPException(400, f"Could not open the session. {e}") from e
-            key, config, active = uuid4().hex, settings, inner
-            return await status()
+                size = 0
+                with os.fdopen(handle, "wb") as out:
+                    async for chunk in request.stream():
+                        size += len(chunk)
+                        if size > MAX_IMPORT:
+                            raise HTTPException(413, "That file is too large to open here.")
+                        out.write(chunk)
+                manifest = await asyncio.to_thread(lambda: bundle.read(part)[0])
+                name = folder_name(
+                    manifest.get("name") or filename.removesuffix(".zip").removesuffix(".gloptem"), root
+                )
+                folder = root / name
+                await asyncio.to_thread(bundle.unpack, part, folder)
+                one = await open_one(Settings(name=name, mode="view"), folder)
+            except bundle.BundleError as e:
+                raise HTTPException(400, str(e)) from e
+            except BaseException:
+                if folder is not None and not any(o.folder == folder for o in opened.values()):
+                    shutil.rmtree(folder, ignore_errors=True)  # only what this request just made
+                raise
+            finally:
+                part.unlink(missing_ok=True)
+            return status(one.key)
 
     @app.post("/api/setup/stop")
     async def stop(request: Request, session_key: str):
-        nonlocal active, config, key
         local(request)
         async with lock:
-            if not active or key != session_key:
-                raise HTTPException(409, "The active session changed. Refresh the page.")
-            await stack.aclose()
-            active, config, key = None, None, ""
-            return await status()
+            one = opened.pop(session_key, None)
+            if one is None:
+                raise HTTPException(409, "That session is already closed. Refresh the page.")
+            await one.close.aclose()
+            return status()
 
     static = StaticFiles(directory=STATIC, html=True, check_dir=False)
 
     async def dispatch(scope: Scope, receive: Receive, send: Send):
-        if active:
-            await active(scope, receive, send)
-        elif scope["type"] == "websocket":
+        """Send /api/s/<key>/x to that session's /api/x. With one session open, /api/x goes to it as well."""
+        socket = scope["type"] == "websocket"
+        if scope["path"].startswith("/api/"):
+            path, target = scope["path"], None
+            if path.startswith(PREFIX):
+                key, _, rest = path[len(PREFIX) :].partition("/")
+                target, path = opened.get(key), "/api/" + rest
+            elif len(opened) == 1:
+                target = next(iter(opened.values()))
+            if target is not None:
+                await target.app({**scope, "path": path, "raw_path": path.encode()}, receive, send)
+                return
+            if not socket:
+                raise HTTPException(404, "No session is open.")
+        if socket:
             await send({"type": "websocket.close", "code": 1000})
-        elif scope["path"].startswith("/api/"):
-            raise HTTPException(404, "No session is open.")
         else:
             await static(scope, receive, send)
 

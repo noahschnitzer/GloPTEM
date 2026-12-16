@@ -1,3 +1,4 @@
+import { useApi } from "./api";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
 import { formatLength, formatTime } from "./format";
 import "./focus.css";
@@ -89,6 +90,7 @@ function scaleBar(width: number): number {
 
 /** Where the focus was set, and what to set at a new place. It suggests a number and changes nothing. */
 export function Focus({ session, onSelect }: { session: string; onSelect: (id: string) => void }) {
+  const base = useApi();
   const storage = `gloptem-focus-${session}`;
   const [open, setOpen] = useState(false);
   const [marks, setMarks] = useState(() => load(storage));
@@ -125,7 +127,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
     let timer: number;
     async function ask() {
       try {
-        const response = await fetch(`/api/focus?${question}${area}`, { signal: controller.signal, cache: "no-store" });
+        const response = await fetch(`${base}/focus?${question}${area}`, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error();
         const next: View = await response.json();
         if (controller.signal.aborted) return;
@@ -151,7 +153,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
       controller.abort();
       clearTimeout(timer);
     };
-  }, [open, question, left, bottom, width]);
+  }, [open, question, left, bottom, width, base]);
 
   const mark = (p: Point, sharp: boolean) => {
     const rest = (ids: string[]) => ids.filter((id) => !p.images.includes(id));

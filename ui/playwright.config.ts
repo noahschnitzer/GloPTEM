@@ -21,5 +21,11 @@ export default defineConfig({
       url: "http://127.0.0.1:8125/api/setup",
       reuseExistingServer: false,
     },
+    {
+      // The launcher with no session open, and an export file to open in it (e2e/tabs.spec.ts).
+      command: "../.venv/bin/python e2e/fixtures/make_bundle.py && ../.venv/bin/gloptem setup --sessions /tmp/gloptem-e2e/sessions --port 8126",
+      url: "http://127.0.0.1:8126/api/setup",
+      reuseExistingServer: false,
+    },
   ],
 });
