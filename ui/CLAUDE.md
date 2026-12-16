@@ -18,6 +18,7 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/Packs.tsx` | The circles, and the ring of thumbnails a circle opens into |
 | `src/Thumbnail.tsx` | A preview turned the way the map draws it |
 | `src/Curate.tsx` | Removing, restoring and grouping images, and checking placements |
+| `src/autoContrast.ts` | The intensity range of what can be seen in the image that fills most of the view |
 | `src/stacks.ts` | Which unmatched images lie in which wider one |
 | `src/Fan.tsx` | Their decks on the map, and the fan a deck opens into |
 | `src/Focus.tsx` | The Focus panel, over the map's images. Asks and answers in stage coordinates, using `to_map` from the server |
@@ -37,7 +38,7 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 - **An unmatched image inside a wider one is drawn only in its stack**, so that the map does not show a position nobody
   knows. The stage-only and coverage views still draw every image.
 - **Records are applied in bursts**, every 50 ms, so that a busy session does not draw once for each.
-- **Only pictures that can be seen are fetched**, unless a shared contrast scale needs them all.
+- **Only pictures that can be seen are fetched.** A shared contrast scale takes every picture's range from `/api/levels`.
 - **State is cleared on reconnection**, because the server sends everything again. Removing this duplicates
   every record.
 - **After the first view of the overview, the view belongs to the user.** New records must not move it.

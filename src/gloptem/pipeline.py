@@ -61,6 +61,7 @@ class Pipeline:
         correlation: Callable[[Correlation], None] | None = None,
         remove_incomplete: bool = False,
         decisions: Callable[[], list[AnyRecord]] = list,
+        queue: Callable[[list[str]], None] | None = None,
     ):
         self._session, self._publish, self._samples = session, publish, samples
         self._offsets = clock_offsets or {}
@@ -68,6 +69,7 @@ class Pipeline:
         self._progress = progress
         self._correlation = correlation
         self._remove_incomplete = remove_incomplete
+        self._queue = queue  # told the names of the images to match, the current one first
         self._decisions = decisions  # people's decisions since it was last called, already published
         self._pixels: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
         self._bytes = 0
@@ -220,12 +222,20 @@ class Pipeline:
         # more images. Only new children and newly available wider parents need work.
         widths = [-_field(r) for r in images]
         widest_new = max((_field(r) for r in images if r.acquisition.id in new), default=0)
-        for child in images:
+
+        def due(r: Recording) -> bool:
+            threshold = CLOSER * _field(r)
+            wider = _field(images[0]) > threshold and (r.acquisition.id in new or widest_new > threshold)
+            return wider and r.acquisition.id not in self._matched | gone
+
+        for n, child in enumerate(images):
             if self._note_decisions():  # between images, so nobody waits for the whole batch
                 gone = removed(self._records)
                 self._show()
             if child.acquisition.id in gone:
                 continue
+            if self._queue and due(child):
+                self._queue([r.acquisition.name for r in images[n:] if due(r)])
             fresh = child.acquisition.id in new
             threshold = CLOSER * _field(child)
             if child.acquisition.id in self._matched or (not fresh and widest_new <= threshold):
@@ -239,6 +249,8 @@ class Pipeline:
                     self._accept(found)
                     self._solve()
                     break
+        if self._queue:
+            self._queue([])
         return len(self._matched) > before
 
     def _match(self, parent: Recording, child: Recording) -> Match | None:

@@ -5,6 +5,7 @@ import DeckGL from "@deck.gl/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FLAG_COLOUR, type Flag, isIncomplete } from "./flags";
 import { formatLength } from "./format";
+import { useAutoContrast, visibleRange } from "./autoContrast";
 import { ContrastLayer, useContrast } from "./Contrast";
 
 import { pack } from "./packing";
@@ -209,7 +210,7 @@ function RegisteringLabel({ registering: r, items, project, size }: { registerin
 
 function ScaleBar({ zoom }: { zoom: number }) {
   const metresPerPixel = 1 / (2 ** zoom * UM);
-  const longest = 140 * metresPerPixel;
+  const longest = 260 * metresPerPixel;
   const power = 10 ** Math.floor(Math.log10(longest));
   const length = [5, 2, 1].map((n) => n * power).find((l) => l <= longest) ?? power;
   return (
@@ -363,8 +364,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   const shown = visible.filter((i) => !packed.has(i.acquisition.id) || motion.moving.get(i.acquisition.id)?.joining);
   const footprints = shown.filter((i) => i.outline);
 
-  // Fetch only pictures that can be seen: a long session has gigabytes of them. A shared contrast scale needs all.
-  const [shared, setShared] = useState(false);
+  // Fetch only pictures that can be seen: a long session has gigabytes of them.
   const inView = (i: Item) => {
     const corners = i.outline!.map(project);
     const [xs, ys] = [corners.map((c) => c[0]), corners.map((c) => c[1])];
@@ -375,13 +375,24 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   // The image being placed, drawn where the pointer is.
   const held = placing && items.find((i) => i.acquisition.id === placing.id);
   const moved = held?.outline && placing?.at && (held.outline.map(([x, y]) => [x + placing.at![0] - held.centre[0], y + placing.at![1] - held.centre[1]]) as Quad);
-  const wanted = shared
-    ? paths
-    : view
-      ? [...footprints.filter((i) => i.acquisition.id === selected || inView(i)), ...(held ? [held] : [])].flatMap((i) => path(i) ?? [])
-      : [];
+  const wanted = view
+    ? [...footprints.filter((i) => i.acquisition.id === selected || inView(i)), ...(held ? [held] : [])].flatMap((i) => path(i) ?? [])
+    : [];
   const images = usePreviewImages(wanted);
-  const { controls, transform } = useContrast(paths, images, selected && `${selected}/${signals.get(selected)}`, setShared);
+  const [auto, setAuto] = useState(false);
+  const follow = useAutoContrast(
+    auto && !coverage,
+    () =>
+      visibleRange(
+        footprints
+          .filter((i) => images.has(path(i) ?? "") && inView(i))
+          .sort((a, b) => pixelSize(a) - pixelSize(b)) // finest on top, as drawn
+          .map((i) => ({ path: path(i)!, name: i.acquisition.name, corners: i.outline!.map(project), preview: images.get(path(i)!)! })),
+        size,
+      ),
+    [view, size, images, items, hidden, stacked, signals],
+  );
+  const { controls, transform } = useContrast(paths, images, selected && `${selected}/${signals.get(selected)}`, follow);
   const image = (i: Item) => images.get(path(i) ?? "");
   const centres = new Map(shown.map((i) => [i.acquisition.id, at(i)]));
   const conflicting = new Set(solution?.placements.flatMap((p) => p.conflicting_match_ids));
@@ -637,6 +648,9 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
           <div className="map-buttons">
             <button type="button" onClick={() => show(reference)}>Overview</button>
             <button type="button" onClick={() => show(selected)} disabled={!selected}>Zoom to selected</button>
+            <button type="button" aria-pressed={auto} title="Set brightness and contrast from the image that fills most of the view, and follow as you move" onClick={() => setAuto(!auto)}>
+              Auto contrast
+            </button>
             {controls}
           </div>
           {front && openHost && !placing && (

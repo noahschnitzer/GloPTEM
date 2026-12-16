@@ -65,8 +65,12 @@ range needed for shared contrast, and saved solutions predate magnification seri
   and scale search, peak refinement, rival checks, scores and the last ten completed comparisons.
   The blue bar counts trials within the current step. The file bar shows the whole batch.
   A correlation can pass the image test and still be disputed by the geometry solver.
-- **Contrast → Global** uses a shared intensity range for the overview. **Detector + gain + bias** shares
-  a range only when the signal name and both recorded values match. Unknown settings fall back to
+- **Queue**, in the same tab, lists what is being registered now and then what is waiting, in the order it will
+  be done: images to match, then files to read. Files saved during a long batch join when it ends.
+- **Auto contrast** sets the brightness and contrast from the visible part of the image that fills most of the view, and
+  follows as you pan and zoom. The other images share its range, so they may look too dark or too bright.
+- **Contrast → Global**, the default, uses one intensity range for every image. **Per image** stretches
+  each one. **Detector + gain + bias** shares a range only when the signal name and both recorded values match. Unknown settings fall back to
   per-image contrast. Select an image and choose **Adjust → Selected signal** for local display gain
   and brightness. Reset all adjustments before comparing intensities across the map. Display changes
   last until reload and leave the recorded pixels and registration unchanged.

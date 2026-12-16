@@ -168,6 +168,10 @@ def report(pipeline, added) -> list[str]:
     return lines
 
 
+QUEUE_SHOWN = 50  # sent to the browser several times a second
+WORKING = ("Reading", "Preparing previews", "Solving positions", "Matching images")
+
+
 def prepare_live(args: argparse.Namespace):
     """Follow a session as it happens: log the microscope, and place each file as it is saved."""
     import queue
@@ -180,7 +184,7 @@ def prepare_live(args: argparse.Namespace):
     from gloptem.microscope.autoscript import connect
     from gloptem.microscope.monitor import StateLog
     from gloptem.pipeline import Pipeline
-    from gloptem.server.app import Registration
+    from gloptem.server.app import Queued, Registration
 
     if not args.host and not args.watch:
         raise ValueError("Give --host to log the microscope, --watch to follow a folder, or both")
@@ -230,12 +234,20 @@ def prepare_live(args: argparse.Namespace):
         def follow() -> None:
             done = pending = failed = 0
             current = ""
+            images: list[str] = []  # being matched, then waiting to be
+            files: list[str] = []  # waiting to be read
             recent: tuple[Correlation, ...] = ()
             compared = accepted = 0
 
             def progress(phase: str, detail: str = "", active: Correlation | None = None) -> None:
                 if not stop.is_set():
+                    now = images[:1] or [current] * bool(current and phase in WORKING)
+                    queue = [Queued(n, "now") for n in now]
+                    queue += [Queued(n, "image") for n in images[1 : QUEUE_SHOWN + 1]]
+                    queue += [Queued(n, "file") for n in files[:QUEUE_SHOWN]]
                     snapshot = Registration(
+                        queue=tuple(queue[:QUEUE_SHOWN]),
+                        queued=len(now) + len(images[1:]) + len(files),
                         phase=phase,
                         detail=detail or current,
                         compare=compare,
@@ -259,8 +271,13 @@ def prepare_live(args: argparse.Namespace):
                     recent = (update, *recent[:9])
                 progress("Matching images", update.pair, None if update.outcome else update)
 
+            def matching(names: list[str]) -> None:
+                nonlocal images
+                images = names
+
             def watching(phase: str, remaining: int, name: str) -> None:
-                nonlocal current, pending, failed, done
+                nonlocal current, pending, failed, done, images, files
+                images, files = [], watcher.waiting
                 if phase == "Skipped":
                     failed += 1
                     done += 1
@@ -279,6 +296,7 @@ def prepare_live(args: argparse.Namespace):
                 correlation=correlation,
                 remove_incomplete=getattr(args, "remove_incomplete", False),
                 decisions=decisions,
+                queue=matching,
             )
             again = []
             for path in {r.source_path for r in saved if isinstance(r, Acquisition) and r.source_path}:

@@ -52,7 +52,9 @@ label { display: flex; align-items: center; gap: 4px; }
 @keyframes registered { 75% { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .registering { animation: none; } }
 .map-buttons { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; }
-.scale-bar { position: absolute; bottom: 16px; left: 16px; border-bottom: 3px solid var(--text); text-align: center; pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.scale-bar { position: absolute; bottom: 26px; left: 30px; isolation: isolate; padding-bottom: 12px; color: #fff; font-size: 24px; font-weight: 600; line-height: 28px; text-align: center; pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.scale-bar::before { content: ""; position: absolute; z-index: -1; inset: -6px -14px -12px; background: rgb(15 15 16 / 78%); border-radius: 8px; } /* readable on a bright image */
+.scale-bar::after { content: ""; position: absolute; inset: auto 0 0; height: 7px; background: #fff; }
 .legend { position: absolute; bottom: 12px; right: 12px; display: grid; gap: 4px; padding: 8px 12px; background: rgb(15 15 16 / 88%); border: 1px solid var(--line); border-radius: 8px; color: var(--text-2); font-size: 12px; line-height: 16px; pointer-events: none; }
 .packs { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .packs button { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; }
@@ -150,6 +152,11 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 .registration, .correlations { grid-template-columns: minmax(0, 1fr); }
 .registration button { padding: 0 6px; margin-left: -6px; color: var(--text); font-weight: 500; }
 .registration button span { margin-left: 4px; color: var(--text-2); }
+.queue { display: grid; gap: 6px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); grid-template-columns: minmax(0, 1fr); }
+.queue ol { margin: 0; padding: 0; max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; }
+.queue li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 4px 8px; font-size: 12px; line-height: 17px; border-left: 2px solid transparent; }
+.queue li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue li[aria-current] { border-left-color: #61c2ae; background: var(--raised); color: var(--text); }
 .correlations {
   display: grid;
   gap: 6px;
