@@ -109,6 +109,11 @@ export const decide = (decision: Decision, author: string) => post("/api/decisio
 export const placeByHand = (image: string, on: string, position: [number, number], sigma: number, author: string) =>
   post("/api/placements", { acquisition_id: image, parent_id: on, position, sigma, author: author || "Operator" });
 
+/** Register an image only inside a box drawn on the map: two opposite corners, in metres. Without a box, near where
+ * the image is now. Waits for the matcher. */
+export const searchInBox = (image: string, box: [[number, number], [number, number]] | null, author: string) =>
+  post("/api/searches", { acquisition_id: image, box, author: author || "Operator" });
+
 async function post(url: string, body: object): Promise<string | undefined> {
   try {
     const response = await fetch(url, {

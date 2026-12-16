@@ -13,11 +13,12 @@ from time import monotonic
 
 import numpy as np
 
-from gloptem.capture.readers import Recording, link
+from gloptem.capture.readers import ReadError, Recording, link, read
 from gloptem.capture.state import fill
 from gloptem.core import previews
 from gloptem.core.decisions import removed
 from gloptem.core.models import (
+    Acquisition,
     AnyRecord,
     Calibration,
     Correlation,
@@ -39,6 +40,96 @@ COMPLETE = 0.99  # fraction of the rows; a complete scan may still end in a blan
 
 
 focus_view = partial(view, to_map=stage_to_map)  # for the Focus panel, drawn over the map's images
+
+
+def match_in_box(
+    records: list[AnyRecord],
+    session: Path,
+    child_id: str,
+    box: tuple[tuple[float, float], tuple[float, float]] | None = None,
+) -> Match | str:
+    """Look for an image only inside a box a person drew on the map: its middle lies somewhere in the box.
+
+    box: two opposite corners on the map, metres. Without one, a box twice the image's size around where it is
+    now, as after placing it by hand. It is searched in the smallest image at least CLOSER times wider that
+    holds the middle of the box, read from the raw files. Returns the match, or why there is none.
+    """
+    gone = removed(records)
+    images = {r.id: r for r in records if isinstance(r, Acquisition) and r.id not in gone}
+    solution = max((r for r in records if isinstance(r, Solution)), key=lambda s: s.version, default=None)
+    child = images.get(child_id)
+    if solution is None or child is None or not child.shape:
+        return "That image is not on the map."
+    placed = {
+        p.acquisition_id: np.array(p.pixel_to_specimen) for p in solution.placements if p.pixel_to_specimen
+    }
+    if box is None:
+        here = next((p.position for p in solution.placements if p.acquisition_id == child_id), None)
+        if here is None or not child.pixel_size:
+            return "Place it by hand first, then register near there."
+        half = max(child.shape[0] * child.pixel_size[0], child.shape[1] * child.pixel_size[1])
+        box = ((here[0] - half, here[1] - half), (here[0] + half, here[1] + half))
+    corners = np.array([[x, y] for x in (box[0][0], box[1][0]) for y in (box[0][1], box[1][1])])
+
+    def width(a: Acquisition) -> float:
+        return a.shape[0] * a.pixel_size[0] if a.shape and a.pixel_size else 0.0
+
+    def in_pixels(a: Acquisition, points: np.ndarray) -> np.ndarray:
+        affine = placed[a.id]
+        return np.linalg.solve(affine[:, :2], (points - affine[:, 2]).T).T
+
+    def holds(a: Acquisition) -> bool:
+        col, row = in_pixels(a, corners.mean(axis=0, keepdims=True))[0]
+        return a.shape is not None and 0 <= col <= a.shape[0] and 0 <= row <= a.shape[1]
+
+    wider = [
+        a
+        for a in images.values()
+        if a.id in placed and a.id != child_id and width(a) >= CLOSER * width(child) and holds(a)
+    ]
+    if not wider:
+        return "No image wide enough to search holds the middle of that box."
+    parent = min(wider, key=width)
+    around = solve(records, parent.id)  # with the parent as reference: only the size and turn are used
+    told = predicted_match(around, parent.id, child_id) if around else None
+    if told is None or not parent.shape:
+        return "Those images have no pixel size."
+    linear = told[0][:, :2]
+    pixels = in_pixels(parent, corners)
+    low, high = pixels.min(axis=0), pixels.max(axis=0)
+    predicted = np.column_stack([linear, (low + high) / 2 - linear @ (np.array(child.shape) / 2)])
+    covariance = np.diag(
+        ((high - low) / 6) ** 2
+    )  # the matcher searches three sigma either way: the whole box
+
+    def detectors(a: Acquisition):
+        path = Path(a.source_path or "")
+        found = read(path if path.is_absolute() else session / path)
+        return next((r.images for r in found if r.acquisition.id == a.id), {})
+
+    try:
+        wide, close = detectors(parent), detectors(child)
+    except (ReadError, OSError) as e:
+        return f"Could not read the raw files: {e}"
+    if not wide or not close:
+        return "The raw files hold no image for these acquisitions."
+    shared = next((d for d in close if d in wide), None)
+    attempt = match(
+        np.asarray(wide[shared or next(iter(wide))]()),
+        np.asarray(close[shared or next(iter(close))]()),
+        predicted,
+        covariance,
+        np.radians(1),
+        0.03,
+        "same" if shared else "either",
+    )
+    if attempt is None:
+        return f"{child.name} is too small to find in {parent.name}."
+    if attempt.reason:
+        return f"Not found in the box: {attempt.reason}."
+    found = to_record(attempt, parent.id, child_id)
+    assert found is not None
+    return found
 
 
 def resolve(records: list[AnyRecord]) -> Solution | None:

@@ -253,15 +253,3 @@ export function Check(props: CheckProps) {
   );
 }
 
-/** Accept or reject one match, in an image's details. */
-export function Verdict({ match, verdict, author }: { match: Match; verdict?: boolean; author: string }) {
-  const { busy, problem, run } = useDecide(author);
-  const say = (accepted: boolean) => run({ type: "match_decision", match_id: match.id, accepted });
-  return (
-    <span className="verdict">
-      <button type="button" disabled={busy} aria-pressed={verdict === true} title="Accept this match" aria-label="Accept this match" onClick={() => say(true)}>✓</button>
-      <button type="button" disabled={busy} aria-pressed={verdict === false} title="Reject this match" aria-label="Reject this match" onClick={() => say(false)}>✕</button>
-      {problem && <small role="alert">{problem}</small>}
-    </span>
-  );
-}

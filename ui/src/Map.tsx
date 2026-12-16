@@ -10,7 +10,8 @@ import { ContrastLayer, useContrast } from "./Contrast";
 import { pack } from "./packing";
 import { type Deck, Decks, Fan } from "./Fan";
 import { type Stacked, stacks } from "./stacks";
-import { placeByHand } from "./session";
+import type { Tool } from "./Registration";
+import { placeByHand, searchInBox } from "./session";
 import { type Member, Packs } from "./Packs";
 import { usePreviewImages } from "./previews";
 import type { Acquisition, Match, Placement, Solution } from "./records";
@@ -267,9 +268,12 @@ interface Props {
   /** Gather unmatched images into stacks */
   stacking: boolean;
   author: string;
+  /** Chosen in the Registration tab: what a drag on the map does to the selected image */
+  tool?: Tool;
+  onTool: (tool?: Tool) => void;
 }
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author }: Props) {
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author, tool, onTool }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<OrthographicViewState>();
   const [size, setSize] = useState<Point>([0, 0]);
@@ -303,7 +307,10 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   const hostOf = new Map([...stacked].flatMap(([host, members]) => members.map((m) => [m.id, host] as const)));
   const openHost = selected && hostOf.get(selected);
   const [byHand, setByHand] = useState(false); // opened from the map, so it may take the keyboard
-  const [placing, setPlacing] = useState<{ id: string; host: string; at?: Point; problem?: string; busy?: boolean }>();
+  // host: the image to place it on. Without one, the smallest wider image under the pointer, as for Move.
+  const [placing, setPlacing] = useState<{ id: string; host?: string; at?: Point; problem?: string; busy?: boolean }>();
+  // A box drawn where an image should be, to look for it only there.
+  const [boxing, setBoxing] = useState<{ id: string; from?: Point; to?: Point; problem?: string; busy?: boolean }>();
 
   const show = (id?: string) => {
     const outline = items.find((i) => i.acquisition.id === ((id && hostOf.get(id)) ?? id))?.outline;
@@ -409,27 +416,57 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     }
   }
 
+  const width = (i: Item) => (i.acquisition.shape?.[0] ?? 0) * pixelSize(i);
+  // The smallest image wider than this one with the point on it: what a moved image is placed on.
+  const under = (id: string, at: Point) => {
+    const own = items.find((i) => i.acquisition.id === id);
+    return items
+      .filter((i) => i.acquisition.id !== id && i.outline && contains(i.outline, at) && (!own || width(i) > width(own)))
+      .toSorted((a, b) => width(a) - width(b))[0];
+  };
   const put = async (at: Point) => {
     if (!placing || placing.busy) return;
-    const host = items.find((i) => i.acquisition.id === placing.host);
+    const host = placing.host ? items.find((i) => i.acquisition.id === placing.host) : under(placing.id, at);
     if (!host?.outline || !contains(host.outline, at)) {
-      setPlacing({ ...placing, at, problem: "That is outside the image." });
+      setPlacing({ ...placing, at, problem: placing.host ? "That is outside the image." : "Put it on a wider image." });
       return;
     }
     setPlacing({ ...placing, at, busy: true, problem: undefined });
     // Nobody points closer than a few pixels on the screen, or than one pixel of the image beneath.
     const sigma = Math.max(4 / scale / UM, pixelSize(host));
-    const problem = await placeByHand(placing.id, placing.host, [at[0] / UM, at[1] / UM], sigma, author);
+    const problem = await placeByHand(placing.id, host.acquisition.id, [at[0] / UM, at[1] / UM], sigma, author);
     setPlacing(problem ? { ...placing, at, problem } : undefined);
+    if (!problem && !placing.host) onTool(undefined);
+  };
+  const search = async (from: Point, to: Point) => {
+    if (!boxing || boxing.busy) return;
+    if (Math.abs(to[0] - from[0]) * scale < 8 || Math.abs(to[1] - from[1]) * scale < 8) return setBoxing({ id: boxing.id });
+    setBoxing({ ...boxing, from, to, busy: true, problem: undefined });
+    const corners: [[number, number], [number, number]] = [[from[0] / UM, from[1] / UM], [to[0] / UM, to[1] / UM]];
+    const problem = await searchInBox(boxing.id, corners, author);
+    setBoxing(problem ? { id: boxing.id, from, to, problem } : undefined);
+    if (!problem) onTool(undefined);
   };
   useEffect(() => {
-    if (!placing) return;
-    const cancel = (e: KeyboardEvent) => e.key === "Escape" && setPlacing(undefined);
+    const id = selected && selected !== reference ? selected : undefined;
+    setPlacing((p) => (tool === "move" && id ? { id } : p?.host ? p : undefined));
+    setBoxing((b) => (tool === "box" && id ? { id } : b?.busy ? b : undefined));
+  }, [tool]);
+  useEffect(() => {
+    if (!placing && !boxing) return;
+    const cancel = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setPlacing(undefined);
+      setBoxing((b) => (b?.busy ? b : undefined));
+      onTool(undefined);
+    };
     window.addEventListener("keydown", cancel);
     return () => window.removeEventListener("keydown", cancel);
-  }, [!placing]);
+  }, [!placing && !boxing]);
   useEffect(() => {
     if (placing && selected !== placing.id) setPlacing(undefined); // moved on to something else
+    if (boxing && !boxing.busy && selected !== boxing.id) setBoxing(undefined);
+    if (tool && (placing || boxing)) onTool(undefined);
   }, [selected]);
 
   const click = (at: Point | undefined, marker: string | undefined) => {
@@ -582,6 +619,17 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     ...(held && moved && image(held)
       ? [new ContrastLayer({ id: "held", image: image(held)!.bitmap, ...transform(path(held)!), bounds: [moved[3], moved[0], moved[1], moved[2]], opacity: 0.75 })]
       : []),
+    new PolygonLayer<Quad, PathStyleExtensionProps<Quad>>({
+      id: "search-box",
+      data: boxing?.from && boxing.to ? [[boxing.from, [boxing.to[0], boxing.from[1]], boxing.to, [boxing.from[0], boxing.to[1]]] as Quad] : [],
+      getPolygon: (q) => q,
+      getFillColor: [97, 194, 174, 30],
+      getLineColor: [97, 194, 174],
+      getLineWidth: 2,
+      lineWidthUnits: "pixels",
+      getDashArray: [6, 4],
+      extensions: [new PathStyleExtension({ dash: true })],
+    }),
     new PolygonLayer<Quad>({
       id: "held-outline",
       data: moved ? [moved] : [],
@@ -603,7 +651,8 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             viewState={view}
             onViewStateChange={(e) => setView(e.viewState as OrthographicViewState)}
             // Double-click zoom makes every single click wait ~300 ms to rule out a double click.
-            controller={{ doubleClickZoom: false }}
+            // Moving an image or drawing a box takes the drag; the wheel still zooms.
+            controller={{ doubleClickZoom: false, dragPan: !placing && !boxing }}
             layers={layers}
             onClick={(info) =>
               click(
@@ -614,7 +663,22 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             onHover={(info) => {
               if (placing && !placing.busy && info.coordinate) setPlacing({ ...placing, at: info.coordinate as Point });
             }}
-            getCursor={({ isHovering }) => (placing ? "crosshair" : isHovering ? "pointer" : "grab")}
+            onDragStart={(info) => {
+              const at = info.coordinate as Point | undefined;
+              if (boxing && !boxing.busy && at) setBoxing({ id: boxing.id, from: at, to: at });
+            }}
+            onDrag={(info) => {
+              const at = info.coordinate as Point | undefined;
+              if (!at) return;
+              if (placing && !placing.busy) setPlacing({ ...placing, at });
+              if (boxing?.from && !boxing.busy) setBoxing({ ...boxing, to: at });
+            }}
+            onDragEnd={(info) => {
+              const at = info.coordinate as Point | undefined;
+              if (placing && at) void put(at);
+              if (boxing?.from && at) void search(boxing.from, at);
+            }}
+            getCursor={({ isHovering }) => (placing || boxing ? "crosshair" : isHovering ? "pointer" : "grab")}
           />
           <Packs
             {...{ packs, project, open, spread, selected, onSelect, matches, signals, colourOf }}
@@ -663,10 +727,19 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
           {placing && (
             <div className="placing" role="group" aria-label="Place by hand">
               <span>
-                {placing.busy ? "Saving" : <>Click where <strong>{names.get(placing.id)}</strong> belongs on {names.get(placing.host)}. Scroll to zoom in.</>}
+                {placing.busy ? "Saving" : placing.host ? <>Click where <strong>{names.get(placing.id)}</strong> belongs on {names.get(placing.host)}. Scroll to zoom in.</> : <>Drag <strong>{names.get(placing.id)}</strong>, or click, where it belongs. Scroll to zoom in.</>}
                 {placing.problem && <span role="alert"> {placing.problem}</span>}
               </span>
-              <button type="button" onClick={() => setPlacing(undefined)}>Cancel</button>
+              <button type="button" onClick={() => { setPlacing(undefined); if (!placing.host) onTool(undefined); }}>Cancel</button>
+            </div>
+          )}
+          {boxing && (
+            <div className="placing" role="group" aria-label="Register in a box">
+              <span role="status">
+                {boxing.busy ? <>Registering <strong>{names.get(boxing.id)}</strong> in the box. This can take a minute.</> : <>Drag a box where <strong>{names.get(boxing.id)}</strong> should be. It is registered only there.</>}
+                {boxing.problem && <span role="alert"> {boxing.problem}</span>}
+              </span>
+              {!boxing.busy && <button type="button" onClick={() => { setBoxing(undefined); onTool(undefined); }}>Cancel</button>}
             </div>
           )}
         </>

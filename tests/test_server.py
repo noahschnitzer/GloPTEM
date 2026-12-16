@@ -21,9 +21,9 @@ def note(text):
 
 
 @asynccontextmanager
-async def running(folder, source=None, session=None, focus=None, resolve=None, by_hand=None):
+async def running(folder, source=None, session=None, focus=None, resolve=None, by_hand=None, search=None):
     store = Store(folder, create=True)
-    app = create_app(store, source, session, focus, resolve, by_hand)
+    app = create_app(store, source, session, focus, resolve, by_hand, search)
     server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
     task = asyncio.create_task(server.serve())
     while not server.started:
@@ -216,9 +216,97 @@ def test_decisions_are_saved_solved_and_checked(tmp_path):
             near = next(p for p in hubs[0].solution().placements if p.acquisition_id == "near")
             assert near.support == "manual" and near.position == pytest.approx((2e-8, 1e-8), abs=1e-9)
 
+            # Moved again: the earlier placement is rejected, so the new one stands alone.
+            earlier = {r.id for r in hubs[0].records() if r.type == "match"}
+            assert await send(hand | {"position": [-2e-8, 0.0]}, route="placements") == 200
+            near = next(p for p in hubs[0].solution().placements if p.acquisition_id == "near")
+            assert near.position == pytest.approx((-2e-8, 0.0), abs=1e-9) and not near.conflicting_match_ids
+            rejected = {
+                r.match_id for r in hubs[0].records() if r.type == "match_decision" and not r.accepted
+            }
+            assert rejected == earlier
+
+            # A box search: the server only passes on what the matcher says, found or not.
+            assert (
+                await send({"acquisition_id": "near", "box": [[0, 0], [1e-8, 1e-8]]}, route="searches") == 404
+            )
+
             passed_on = []
             hubs[0].on_decision = passed_on.append
             assert await send(remove("near")) == 200
-            assert len(passed_on) == 1 and hubs[0].solution().version == 4  # the pipeline solves instead
+            assert len(passed_on) == 1 and hubs[0].solution().version == 5  # the pipeline solves instead
+
+    asyncio.run(run())
+
+
+def test_a_box_search_is_saved_as_an_accepted_match_or_says_why_not(tmp_path):
+    from gloptem.core.models import Match
+    from gloptem.pipeline import resolve
+
+    stage = {"x": 0.0, "y": 0.0, "alpha": 0.0, "beta": 0.0}
+    common = dict(
+        modality="stem_image", scan_system="Velox", route="simulated", shape=(64, 64),
+        stage=stage, optics={}, state_match="embedded", time_start="2027-01-20T10:00:00Z",
+    )  # fmt: skip
+    images = [
+        Acquisition(id="wide", name="Wide", pixel_size=(4e-9, 4e-9), **common),
+        Acquisition(id="near", name="Near", pixel_size=(1e-9, 1e-9), **common),
+    ]
+    asked = []
+
+    def search(records, session, child_id, box):
+        asked.append((session, child_id, box))
+        if box[0][0] < 0:
+            return "Not found in the box: too little in common."
+        shift = ((0.25, 0.0, 30.0), (0.0, 0.25, 20.0))
+        return Match(
+            parent_id="wide",
+            child_id=child_id,
+            child_to_parent=shift,
+            covariance=((1, 0), (0, 1)),
+            method="correlation",
+        )
+
+    async def run():
+        hubs = []
+
+        async def source(hub):
+            for record in [*images, resolve(list(images))]:
+                hub.publish(record)
+            hubs.append(hub)
+
+        async with running(tmp_path, source, session=tmp_path, resolve=resolve, search=search) as address:
+            while not hubs:
+                await asyncio.sleep(0.01)
+
+            def post(body, origin="http://127.0.0.1"):
+                request = urllib.request.Request(
+                    f"http://{address}/api/searches",
+                    json.dumps({"author": "test", "acquisition_id": "near", **body}).encode(),
+                    {"Content-Type": "application/json", "Origin": origin},
+                )
+                try:
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        return response.status, None
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read())["detail"]
+
+            box = {"box": [[1e-8, 1e-8], [5e-8, 4e-8]]}
+            assert await asyncio.to_thread(post, box, "http://example.com") == (
+                403,
+                "Open GloPTEM in a local browser.",
+            )
+            assert not asked
+            assert await asyncio.to_thread(post, {"box": [[-1e-8, 0], [1e-8, 1e-8]]}) == (
+                422,
+                "Not found in the box: too little in common.",
+            )
+            assert await asyncio.to_thread(post, box) == (200, None)
+            assert asked[-1] == (tmp_path, "near", ((1e-8, 1e-8), (5e-8, 4e-8)))
+            found = [r for r in hubs[0].records() if r.type == "match"]
+            accepted = [r for r in hubs[0].records() if r.type == "match_decision" and r.accepted]
+            assert len(found) == 1 and [d.match_id for d in accepted] == [found[0].id]
+            near = next(p for p in hubs[0].solution().placements if p.acquisition_id == "near")
+            assert near.support == "matched"
 
     asyncio.run(run())

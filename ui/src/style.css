@@ -175,3 +175,8 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 .correlations li small { text-align: right; }
 .correlations .accepted { color: #61c2ae; }
 .correlations > small { white-space: normal; line-height: 16px; }
+
+.manual { display: grid; gap: 8px; }
+.manual-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.manual-buttons button[aria-pressed="true"] { border-color: var(--selected); }
+.manual [role="alert"] { color: var(--flag); }
