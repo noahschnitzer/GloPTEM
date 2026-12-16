@@ -1,11 +1,12 @@
+import { Corrections } from "./Corrections";
 import { Focus } from "./Focus";
-import { Registration } from "./Registration";
-import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from "react";
+import { type Correlation, Registration, useRegistration } from "./Registration";
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { FLAG_COLOUR, FLAG_TEXT, type Flag, placementFlags } from "./flags";
 import { descendants, type Layer, layers } from "./layers";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
-import { SpecimenMap } from "./Map";
+import { type Registering, SpecimenMap } from "./Map";
 import { detectorName, previewUrl, signalLabel, usePreviewList } from "./previews";
 import type { Acquisition, Match, Placement } from "./records";
 import { useSession } from "./session";
@@ -207,6 +208,8 @@ export function App({settings}: {settings?: ReactNode}) {
   const [links, setLinks] = useState(true);
   const [coverage, setCoverage] = useState(false);
   const { session, solution, timeline, matches } = state;
+  const registration = useRegistration();
+  const [tab, setTab] = useState<"general" | "registration">("general");
   const parts = sameScan(state.acquisitions);
   const inParts = new Set([...parts.values()].flat().map((a) => a.id));
   const acquisitions = state.acquisitions.filter((a) => !inParts.has(a.id));
@@ -216,6 +219,40 @@ export function App({settings}: {settings?: ReactNode}) {
   const placements = new Map(solution?.placements.map((p) => [p.acquisition_id, p]));
   const current = acquisitions.find((a) => a.id === selected);
   const flags = placementFlags(acquisitions, placements, timeline);
+
+  // The image being registered, and the one it is compared with. A finished result stays up for a few seconds.
+  // shortcut: the status names images instead of giving ids, so names must be unique; ask area 4 for ids.
+  const shownId = useMemo(() => {
+    const ids = new Map(state.acquisitions.map((a) => [a.name, a.id]));
+    for (const [id, ps] of parts) for (const part of ps) ids.set(part.name, id); // an EDS map is shown as its image
+    return ids;
+  }, [state.acquisitions]);
+  const pairOf = (c: Correlation) => {
+    const [child, parent] = c.pair.split(" ↔ ").map((name) => shownId.get(name));
+    return child && parent ? { child, parent } : undefined;
+  };
+  const latest = registration?.recent?.[0];
+  const latestKey = latest && `${latest.pair} ${latest.seconds}`;
+  const [result, setResult] = useState<{ key: string; outcome: string; child: string; parent: string }>();
+  const seen = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (seen.current === undefined) {
+      seen.current = latestKey ?? ""; // a result from before the page opened is old news
+      return;
+    }
+    if (!latest || latestKey === seen.current) return;
+    seen.current = latestKey;
+    const pair = pairOf(latest);
+    if (!pair) return;
+    setResult({ key: latestKey!, outcome: latest.outcome, ...pair });
+    const timer = setTimeout(() => setResult((r) => (r?.key === latestKey ? undefined : r)), 4000);
+    return () => clearTimeout(timer);
+  }, [latestKey]);
+  const running = registration?.correlation;
+  const runningPair = running && pairOf(running);
+  const registering: Registering | undefined = runningPair
+    ? { ...runningPair, phase: running.phase, done: running.done, total: running.total }
+    : result && { child: result.child, parent: result.parent, outcome: result.outcome };
 
   // The list nests each image under the smallest one that holds all of it. Hiding a branch hides what is inside.
   const tree = useMemo(() => layers(acquisitions, placements), [state.acquisitions, solution]);
@@ -285,10 +322,23 @@ export function App({settings}: {settings?: ReactNode}) {
           {connected ? "Connected" : "Connection lost, retrying"}
         </span>
       </header>
-      <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage }} onSelect={setSelected} />
+      <SpecimenMap
+        {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage }}
+        registering={registering}
+        onSelect={setSelected}
+      />
       <Resizer width={side} onWidth={setSide} />
       <aside>
-        {connected && <Registration />}
+        <div className="tabs" role="tablist" aria-label="Side panel">
+          <button type="button" role="tab" id="tab-general" aria-controls="panel-general" aria-selected={tab === "general"} onClick={() => setTab("general")}>
+            General
+          </button>
+          <button type="button" role="tab" id="tab-registration" aria-controls="panel-registration" aria-selected={tab === "registration"} onClick={() => setTab("registration")}>
+            Registration
+            {registering && !registering.outcome && <span className="busy" aria-label="running" />}
+          </button>
+        </div>
+        <div role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden={tab !== "general"}>
         {connected && session && <Focus key={session.id} session={session.id} onSelect={setSelected} />}
         <section>
           <div className="section-head">
@@ -400,6 +450,17 @@ export function App({settings}: {settings?: ReactNode}) {
             ))}
           </ul>
         </section>
+        </div>
+        <div role="tabpanel" id="panel-registration" aria-labelledby="tab-registration" hidden={tab !== "registration"}>
+          {connected && registration ? (
+            <Registration status={registration} />
+          ) : (
+            <section>
+              <small className="hint">Nothing is being registered: this map was opened from a saved session.</small>
+            </section>
+          )}
+          <Corrections {...{ acquisitions, placements, colourOf, selected }} onSelect={setSelected} />
+        </div>
       </aside>
     </div>
   );

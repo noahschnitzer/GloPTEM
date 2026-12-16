@@ -18,6 +18,7 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/Packs.tsx` | The circles, and the ring of thumbnails a circle opens into |
 | `src/Thumbnail.tsx` | A preview turned the way the map draws it |
 | `src/Focus.tsx` | The Focus panel. Plots stage coordinates, not the map's |
+| `src/Corrections.tsx` | How far matching moved each image from the stage reading, over time |
 | `e2e/` | Browser tests, on `examples/u2/records.jsonl` and `examples/focus/records.jsonl` |
 
 ## Keep

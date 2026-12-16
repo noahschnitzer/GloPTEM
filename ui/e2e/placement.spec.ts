@@ -136,3 +136,15 @@ test("show all, hide all and invert set what the map shows", async ({ page }) =>
   await showAll.click();
   await expect(child).toBeChecked();
 });
+
+test("the side panel has a general tab and a registration tab with corrections", async ({ page }) => {
+  const list = page.getByRole("heading", { name: "Acquisitions" });
+  await expect(list).toBeVisible();
+  await page.getByRole("tab", { name: /Registration/ }).click();
+  await expect(list).toBeHidden();
+  const corrections = page.getByRole("region", { name: "Corrections" });
+  await expect(corrections).toContainText("matched");
+  await expect(corrections).toContainText("Matched to the overview");
+  await page.getByRole("tab", { name: "General" }).click();
+  await expect(list).toBeVisible();
+});
