@@ -1,7 +1,9 @@
+import { Registration } from "./Registration";
 import { type CSSProperties, type ReactNode, useMemo, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { FLAG_COLOUR, FLAG_TEXT, type Flag, placementFlags } from "./flags";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
+import { ModalityIcon } from "./ModalityIcon";
 import { SpecimenMap } from "./Map";
 import { detectorName, signalLabel, usePreviewList } from "./previews";
 import type { Acquisition, Placement } from "./records";
@@ -13,6 +15,10 @@ const SUPPORT: { [S in Placement["support"]]: string } = {
   matched: "Matched",
   manual: "By hand",
 };
+
+function supportLabel(p: Placement) {
+  return p.series_anchor_id && p.support === "predicted" ? "Series estimate" : SUPPORT[p.support];
+}
 
 /** The flag ring, as the map draws it around a flagged image. */
 function Ring() {
@@ -68,9 +74,14 @@ function Resizer({ width, onWidth }: { width: number; onWidth: (width: number) =
   );
 }
 
+function typeLabel(a: Acquisition, parts: Acquisition[] = []) {
+  return [a, ...parts].map((x) => MODALITY_NAMES[x.modality]).join(" with ");
+}
+
 interface DetailsProps {
   acquisition: Acquisition;
   placement?: Placement;
+  anchor?: Acquisition;
   signals: string[];
   signal?: string;
   onSignal: (signal: string) => void;
@@ -78,7 +89,7 @@ interface DetailsProps {
   parts: Acquisition[];
 }
 
-function Details({ acquisition: a, placement: p, signals, signal, onSignal, flags, parts }: DetailsProps) {
+function Details({ acquisition: a, placement: p, anchor, signals, signal, onSignal, flags, parts }: DetailsProps) {
   const moved = p?.stage_position && Math.hypot(p.position[0] - p.stage_position[0], p.position[1] - p.stage_position[1]);
   const alpha = a.stage.alpha;
   return (
@@ -101,13 +112,19 @@ function Details({ acquisition: a, placement: p, signals, signal, onSignal, flag
         </fieldset>
       )}
       <dl>
-        <dt>Type</dt><dd>{[a, ...parts].map((x) => MODALITY_NAMES[x.modality]).join(" with ")}</dd>
+        <dt>Type</dt><dd>{typeLabel(a, parts)}</dd>
         <dt>Taken</dt><dd>{formatTime(a.time_start)}</dd>
         <dt>Pixel size</dt><dd>{a.pixel_size ? formatLength(a.pixel_size[0]) : "none"}</dd>
         <dt>Alpha tilt</dt><dd>{alpha === null ? "unknown" : `${((alpha * 180) / Math.PI).toFixed(1)}°`}</dd>
         {p && (
           <>
-            <dt>Placement</dt><dd>{SUPPORT[p.support]}</dd>
+            <dt>Placement</dt><dd>{supportLabel(p)}</dd>
+            {anchor && (
+              <>
+                <dt>Low mag</dt><dd>{anchor.name}</dd>
+                <dt>Estimate</dt><dd>Same centre assumed from stage readings. Image matches can shift it.</dd>
+              </>
+            )}
             <dt>Position</dt><dd>{formatPoint(p.position)}</dd>
             <dt>Stage said</dt><dd>{formatPoint(p.stage_position)}</dd>
             <dt>Correction</dt><dd>{moved == null ? "unknown" : formatLength(moved)}</dd>
@@ -136,7 +153,8 @@ export function App({settings}: {settings?: ReactNode}) {
   const inParts = new Set([...parts.values()].flat().map((a) => a.id));
   const acquisitions = state.acquisitions.filter((a) => !inParts.has(a.id));
   // An image recorded with a spectrum takes the spectrum's colour, so EDS scans stand apart from plain images.
-  const colourOf = (a: Acquisition) => COLOURS[parts.get(a.id)?.[0]?.modality ?? a.modality];
+  const modalityOf = (a: Acquisition) => parts.get(a.id)?.[0]?.modality ?? a.modality;
+  const colourOf = (a: Acquisition) => COLOURS[modalityOf(a)];
   const placements = new Map(solution?.placements.map((p) => [p.acquisition_id, p]));
   const current = acquisitions.find((a) => a.id === selected);
   const flags = placementFlags(acquisitions, placements, timeline);
@@ -195,6 +213,7 @@ export function App({settings}: {settings?: ReactNode}) {
       <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf }} onSelect={setSelected} />
       <Resizer width={side} onWidth={setSide} />
       <aside>
+        {connected && <Registration />}
         <section>
           <div className="section-head">
             <h2>Acquisitions</h2>
@@ -223,15 +242,15 @@ export function App({settings}: {settings?: ReactNode}) {
                     }
                   />
                   <button type="button" aria-pressed={a.id === selected} onClick={() => setSelected(a.id)}>
-                    <i style={{ background: `rgb(${colourOf(a)})` }} />
                     <span className="name" title={a.name}>{a.name}</span>
+                    <ModalityIcon modality={modalityOf(a)} label={typeLabel(a, parts.get(a.id))} />
                     {flags.has(a.id) && (
                       <span className="flag" title={flags.get(a.id)!.map((f) => FLAG_TEXT[f]).join("; ")}>
                         <Ring />
                         <span className="visually-hidden">{flags.get(a.id)!.map((f) => FLAG_TEXT[f]).join("; ")}</span>
                       </span>
                     )}
-                    <small>{p ? SUPPORT[p.support] : "Not placed"}</small>
+                    <small>{p ? supportLabel(p) : "Not placed"}</small>
                   </button>
                 </li>
               );
@@ -242,6 +261,7 @@ export function App({settings}: {settings?: ReactNode}) {
           <Details
             acquisition={current}
             placement={placements.get(current.id)}
+            anchor={acquisitions.find((a) => a.id === placements.get(current.id)?.series_anchor_id)}
             signals={previewList.get(current.id) ?? []}
             signal={signals.get(current.id)}
             onSignal={(s) => setPicked((m) => new Map(m).set(current.id, s))}

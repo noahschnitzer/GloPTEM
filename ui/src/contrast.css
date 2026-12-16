@@ -1,0 +1,26 @@
+.contrast { position: relative; }
+.contrast summary {
+  cursor: pointer;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  padding: 3px 10px;
+  border-radius: 6px;
+}
+.contrast > div {
+  position: absolute;
+  right: 0;
+  top: 36px;
+  display: grid;
+  gap: 12px;
+  width: 278px;
+  max-height: calc(100vh - 160px);
+  overflow: auto;
+  padding: 14px;
+  background: var(--page);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 4px 20px #0006;
+}
+.contrast label { justify-content: space-between; flex-wrap: wrap; }
+.contrast input { width: 100%; margin: 0; }
+.contrast label span { color: var(--text-2); font-variant-numeric: tabular-nums; }

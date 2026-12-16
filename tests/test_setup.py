@@ -65,6 +65,10 @@ def test_setup_live_to_saved_map_and_back(tmp_path):
                 assert json.loads(await socket.recv())["record"]["id"] == "velox-test"
                 assert json.loads(await socket.recv())["record"]["type"] == "solution"
                 assert "velox-test" in await api("previews")
+                while (status := await api("registration"))["phase"] != "Up to date":
+                    await asyncio.sleep(0.05)
+                assert status["done"] == status["total"] == 1
+                assert not status["compare"] and not status["failed"]
             stop = "setup/stop?session_key=" + live["key"]
             assert not (await api(stop, {}))["active"]
             saved = (await api("setup/sessions"))["sessions"][0]
@@ -78,6 +82,7 @@ def test_setup_live_to_saved_map_and_back(tmp_path):
                 await api(stop, {})
             assert stale.value.code == 409
             assert "velox-test" in await api("previews")
+            assert await api("registration") is None
             await api("setup/stop?session_key=" + viewed["key"], {})
             resumed = await api("setup/start", saved)
             assert resumed["active"]["name"] == "Trial"
@@ -110,3 +115,39 @@ def test_verify_paths_before_creating_sessions(tmp_path):
             validate(root, Settings(name="Test", watch=list(map(str, watch))))
     assert validate(root, Settings(name="Test", host="scope.invalid")) == root / "Test"
     assert not root.exists()
+
+
+def test_registration_monitor_reports_complete_comparisons(tmp_path, monkeypatch):
+    from gloptem.capture.readers import Recording
+    from gloptem.core.models import Acquisition
+    from gloptem.simulate.lamella import Shot, simulate
+
+    rng = np.random.default_rng(123)
+    shots = [Shot("wide", 0, 8e-6, (0, 0), 256), Shot("close", 1, 1e-6, (0, 0), 64)]
+    sample = simulate(shots, rng)
+    wide = rng.normal(size=(256, 256))
+    close = wide[112:144, 112:144].repeat(2, axis=0).repeat(2, axis=1)
+    images = {"wide": wide, "close": close}
+    scans = [
+        Recording(a, {"HAADF": lambda a=a: images[a.id]})
+        for a in sample.records
+        if isinstance(a, Acquisition)
+    ]
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "both.emd").touch()
+    monkeypatch.setattr("gloptem.capture.watcher.read", lambda path: scans)
+
+    async def run():
+        async with launcher(tmp_path / "sessions") as (_, api), asyncio.timeout(15):
+            live = await api("setup/start", dict(name="Monitor", watch=[str(raw)], include_existing=True))
+            while not (status := await api("registration"))["compared"]:
+                assert status["phase"] != "Stopped" and not status["failed"]
+                await asyncio.sleep(0.1)
+            assert status["accepted"] == 1
+            (result,) = status["recent"]
+            assert result["outcome"] == "Accepted"
+            assert result["score"] > 0 and result["seconds"] > 0
+            await api("setup/stop?session_key=" + live["key"], {})
+
+    asyncio.run(run())

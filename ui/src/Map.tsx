@@ -1,10 +1,11 @@
 import { type OrthographicViewState, OrthographicView } from "@deck.gl/core";
 import { PathStyleExtension, type PathStyleExtensionProps } from "@deck.gl/extensions";
-import { BitmapLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
+import { PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
 import DeckGL from "@deck.gl/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FLAG_COLOUR, type Flag } from "./flags";
 import { formatLength } from "./format";
+import { ContrastLayer, useContrast } from "./Contrast";
 import { usePreviewImages } from "./previews";
 import type { Acquisition, Placement, Solution } from "./records";
 
@@ -170,7 +171,9 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     const signal = signals.get(i.acquisition.id);
     return signal && `${i.acquisition.id}/${signal}`;
   };
-  const images = usePreviewImages(items.flatMap((i) => (i.outline && path(i)) || []));
+  const paths = items.flatMap((i) => (i.outline && path(i)) || []);
+  const images = usePreviewImages(paths);
+  const { controls, transform } = useContrast(paths, images, selected && `${selected}/${signals.get(selected)}`);
   const image = (i: Item) => images.get(path(i) ?? "");
   const pixelSize = (i: Item) => i.acquisition.pixel_size?.[0] ?? 0;
 
@@ -193,9 +196,10 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       .toSorted((a, b) => pixelSize(b) - pixelSize(a))
       .map((i) => {
         const [topLeft, topRight, bottomRight, bottomLeft] = i.outline as Quad;
-        return new BitmapLayer({
+        return new ContrastLayer({
           id: `preview-${i.acquisition.id}`,
-          image: image(i),
+          image: image(i)!.bitmap,
+          ...transform(path(i)!),
           bounds: [bottomLeft, topLeft, topRight, bottomRight],
         });
       }),
@@ -278,6 +282,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
           <div className="map-buttons">
             <button type="button" onClick={() => show(reference)}>Overview</button>
             <button type="button" onClick={() => show(selected)} disabled={!selected}>Zoom to selected</button>
+            {controls}
           </div>
         </>
       ) : (

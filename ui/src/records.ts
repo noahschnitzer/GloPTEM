@@ -274,6 +274,10 @@ export interface Placement {
    */
   alternatives: [number, number][];
   conflicting_match_ids: string[];
+  /**
+   * Low-magnification image in a possible common-centre series
+   */
+  series_anchor_id: string | null;
 }
 export interface RelativeUncertainty {
   to_id: string;

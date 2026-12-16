@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -12,11 +13,25 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from gloptem.core import previews
-from gloptem.core.models import AnyRecord, StoredRecord
+from gloptem.core.models import AnyRecord, Correlation, StoredRecord
 from gloptem.core.store import Store
 
 STATIC = Path(__file__).parent / "static"
 LOCAL = ["localhost", "127.0.0.1"]
+
+
+@dataclass(frozen=True)
+class Registration:
+    compare: bool
+    phase: str = "Scanning folders"
+    detail: str = ""
+    done: int = 0
+    total: int = 0
+    failed: int = 0
+    correlation: Correlation | None = None
+    recent: tuple[Correlation, ...] = ()
+    compared: int = 0
+    accepted: int = 0
 
 
 class Hub:
@@ -24,7 +39,11 @@ class Hub:
 
     def __init__(self, store: Store):
         self._store = store
+        self.registration: Registration | None = None
         self._listeners: set[asyncio.Queue[StoredRecord]] = set()
+
+    def update_registration(self, snapshot: Registration) -> None:
+        self.registration = snapshot
 
     def publish(self, record: AnyRecord) -> None:
         stored = self._store.add(record)
@@ -91,13 +110,18 @@ def create_app(store: Store, source: Source | None = None, session: Path | None 
     def setup_status() -> dict[str, bool]:
         return {"enabled": False}
 
+    @app.get("/api/registration")
+    async def registration() -> Registration | None:
+        """Transient worker status. Never replay an old job when viewing a saved session."""
+        return hub.registration
+
     @app.get("/api/previews")
     def all_previews() -> dict[str, list[str]]:
         """Acquisitions that have a picture, with the detectors each was taken with."""
         return previews.available(session) if session else {}
 
     @app.get("/api/acquisitions/{acquisition_id}/preview", response_class=FileResponse)
-    def preview(acquisition_id: str, detector: str | None = None) -> FileResponse:
+    def preview(acquisition_id: str, detector: str | None = None, levels: bool = False) -> FileResponse:
         try:
             found = previews.detectors(session, acquisition_id) if session else {}
         except ValueError:
@@ -105,6 +129,11 @@ def create_app(store: Store, source: Source | None = None, session: Path | None 
         path = found.get(detector) if detector else next(iter(found.values()), None)
         if path is None:
             raise HTTPException(404, "no preview")
+        if levels and path.with_suffix(".levels").is_file() and path.with_suffix(".json").is_file():
+            info = path.with_suffix(".json").read_text(encoding="ascii")
+            return FileResponse(
+                path.with_suffix(".levels"), media_type="image/png", headers={"X-Levels": info}
+            )
         return FileResponse(path, media_type="image/png")
 
     if STATIC.is_dir():

@@ -10,6 +10,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.sparse import csc_matrix
+from scipy.sparse.linalg import splu
 
 from gloptem.core.models import (
     Acquisition,
@@ -24,7 +26,7 @@ from gloptem.core.models import (
     Solution,
     Surface,
 )
-from gloptem.geometry.model import Array, View, motion_for, place, view
+from gloptem.geometry.model import Array, View, motion_for, place, rotation, view
 
 
 @dataclass(frozen=True)
@@ -87,7 +89,7 @@ def solve(
         if isinstance(r, Match) and decided.get(r.id, True) and {r.parent_id, r.child_id} <= imaged.keys()
     ]
     trusted = {i for i, accepted in decided.items() if accepted}
-    events = [r.time.timestamp() for r in records if isinstance(r, Event) and r.kind in _UPSETS]
+    events = [r for r in records if isinstance(r, Event)]
 
     problem = _Problem(
         views, reference_id, _links(acquisitions, views, events, assume or Assumptions()), assume
@@ -112,15 +114,20 @@ class _Link:
     after: str
     sigma: float
     tail: float
+    series_anchor_id: str | None = None
+    motion_delta: tuple[float, float] = (0.0, 0.0)
 
     def cost(self, r: Array) -> float:
         return float(self.tail * np.log1p(r @ r / self.tail))
 
 
-def _links(acquisitions, views: dict[str, View], events: list[float], assume: Assumptions) -> list[_Link]:
+def _links(acquisitions, views: dict[str, View], events: list[Event], assume: Assumptions) -> list[_Link]:
+    interruptions = [e.time.timestamp() for e in events]
+    upsets = [e.time.timestamp() for e in events if e.kind in _UPSETS]
     links: list[_Link] = []
     latest: View | None = None
     usable = False
+    anchor: View | None = None
     for after in sorted(views.values(), key=lambda v: v.time):
         a = acquisitions[after.id]
         survey = views.get(a.survey_id) if a.survey_id != after.id else None
@@ -131,6 +138,16 @@ def _links(acquisitions, views: dict[str, View], events: list[float], assume: As
         # moved, so later images must not follow it.
         if a.survey_id is None and (latest is None or good or not usable):
             latest, usable = after, good
+        # Associated scans do not interrupt or inherit the series.
+        if a.survey_id is None:
+            if not good or after.pixel is None:
+                anchor = None
+            elif (
+                anchor is None
+                or before is None
+                or not _continues_series(acquisitions, before, after, anchor, interruptions)
+            ):
+                anchor = after
         if before is None:
             continue
         gap = abs(after.time - before.time)
@@ -147,12 +164,47 @@ def _links(acquisitions, views: dict[str, View], events: list[float], assume: As
         if np.abs(after.tilt_angles - before.tilt_angles).max() > np.radians(0.05):
             variance += assume.tilt_move**2
         low, high = sorted((before.time, after.time))
-        variance += assume.event**2 * sum(low < t <= high for t in events)
+        variance += assume.event**2 * sum(low < t <= high for t in upsets)
         if survey is not None and not _same_scan(a, acquisitions[survey.id]) and survey.pixel is not None:
             variance += (_field(survey) / 2) ** 2  # anywhere in the survey, unless its region was recorded
         tail = TAIL_MOVED if variance > still else TAIL_STILL
-        links.append(_Link(before.id, after.id, float(np.sqrt(variance)), tail))
+        series_id, delta = None, (0.0, 0.0)
+        if a.survey_id is None and anchor is not None and anchor is not after:
+            # Treat sub-nm readout jitter as zero movement in the centre prior. Keep the original
+            # stage-only placement for comparison. Drift and robust tails still allow real motion.
+            assert before.stage is not None and after.stage is not None
+            delta = _pair(before.stage - after.stage)
+            series_id = anchor.id
+        links.append(_Link(before.id, after.id, float(np.sqrt(variance)), tail, series_id, delta))
     return links
+
+
+def _continues_series(
+    acquisitions: dict[str, Acquisition], before: View, after: View, anchor: View, events: list[float]
+) -> bool:
+    """Require a smaller physical field in both axes. More pixels alone do not mean higher magnification."""
+    prev, curr, first = (acquisitions[v.id] for v in (before, after, anchor))
+    if (
+        after.time <= before.time
+        or curr.scan_system != prev.scan_system
+        or curr.stage.z != prev.stage.z
+        or curr.stage.alpha != prev.stage.alpha
+        or curr.stage.beta != prev.stage.beta
+        or curr.optics.beam_shift != prev.optics.beam_shift
+        or any(before.time < t <= after.time for t in events)
+    ):
+        return False
+    for v in (before, anchor):
+        if v.stage is None or after.stage is None or np.linalg.norm(after.stage - v.stage) > 1e-9:
+            return False
+
+    def field(a: Acquisition) -> Array:
+        assert a.shape is not None and a.pixel_size is not None
+        return np.multiply(a.shape, a.pixel_size)
+
+    # Repeated frames at the same zoom can continue a series once the first zoom is established.
+    size = field(curr)
+    return bool(np.all(size <= field(prev) * 1.001) and np.all(size < field(first) * 0.99))
 
 
 def _same_scan(a: Acquisition, b: Acquisition) -> bool:
@@ -184,6 +236,29 @@ class _Problem:
             last = v.stage if v.stage is not None else last
             self.stage[v.id] = last
 
+        # In this fit the surface has height but no slope. Centre derivatives therefore
+        # depend only on the reported tilt and reference axes, even after a large slip.
+        ref = views[reference]
+        axes = rotation(ref.rotation) @ ref.flips
+        self.to_lab = {i: v.tilt[:2, :2] @ axes for i, v in views.items()}
+        self.from_lab = {i: np.linalg.inv(matrix) for i, matrix in self.to_lab.items()}
+        self.height_shift = {
+            i: -self.from_lab[i] @ (v.tilt[:2, 2] - ref.tilt[:2, 2]) * HEIGHT_UNIT for i, v in views.items()
+        }
+
+    def centre_derivative(self, i: str, relative_to: str | None = None) -> Array:
+        """Derivative of centre(i) - centre(relative_to), in the order returned by columns()."""
+        blocks = []
+        height = self.height_shift[i]
+        for key, sign in ((i, -1), (relative_to, 1)):
+            if key is not None and key != self.reference:
+                block = np.zeros((2, N))
+                block[:, :2] = sign * self.from_lab[key] * UNIT[:2]
+                blocks.append(block)
+        if relative_to is not None:
+            height = height - self.height_shift[relative_to]
+        return np.column_stack([*blocks, height])
+
     def unknowns(self, x: Array, i: str) -> Array:
         if i == self.reference:
             return np.zeros(N)
@@ -211,23 +286,53 @@ class _Problem:
 
     # Residuals, each divided by its standard deviation ------------------------------------------------------
 
-    def match_residual(self, x: Array, m: Match) -> Array:
-        _, parent = self.place(x, m.parent_id)
-        middle, child = self.place(x, m.child_id)
+    def match_terms(self, x: Array, m: Match) -> tuple[Array, Array]:
+        """Whitened residual and local Jacobian, without re-placing both images for every perturbation."""
+        p, c = m.parent_id, m.child_id
+        parent_pos, parent = self.place(x, p)
+        middle, child = self.place(x, c)
         assert parent is not None and child is not None
         told = np.array(m.child_to_parent)
-        centre = self.views[m.child_id].centre
-        off = np.linalg.solve(parent[:, :2], middle - parent[:, 2]) - told @ [*centre, 1]
+        centre = self.views[c].centre
+        back = np.linalg.inv(parent[:, :2])
+        delta = back @ (middle - parent_pos)
+        off = delta + self.views[p].centre - told @ [*centre, 1]
         covariance = np.array(m.covariance) + self.assume.match_floor**2 * np.eye(2)
-        whitened = np.linalg.solve(np.linalg.cholesky(covariance), off)
-        ratio = np.linalg.solve(parent[:, :2], child[:, :2]) @ np.linalg.inv(told[:, :2])
-        half = np.abs(told[:, :2] @ centre).max()  # of the child, in parent pixels
+        whiten = np.linalg.inv(np.linalg.cholesky(covariance))
+        inverse = np.linalg.inv(told[:, :2])
+        ratio = back @ child[:, :2] @ inverse
+        half = np.abs(told[:, :2] @ centre).max()
         spread = np.sqrt(np.trace(covariance) / 2) / half * (20 if m.method == "manual" else 1)
         turn, stretch = (ratio[1, 0] - ratio[0, 1]) / 2, (ratio[0, 0] + ratio[1, 1]) / 2 - 1
-        return np.array([*whitened, turn / spread, stretch / spread])
+        residual = np.array([*(whiten @ off), turn / spread, stretch / spread])
+
+        # Rotation and scale change the pixel basis about each centre. Only the parent's
+        # inverse basis acts on the centre displacement. d(A^-1) = -A^-1 dA A^-1.
+        pos = -back @ self.centre_derivative(p, c)
+        jac = np.zeros((4, pos.shape[1]))
+        column = 0
+        for key, basis in ((p, parent[:, :2]), (c, child[:, :2])):
+            if key == self.reference:
+                continue
+            lab = self.to_lab[key] @ basis
+            rotation_step = self.from_lab[key] @ np.stack([-lab[1], lab[0]]) * UNIT[2]
+            scale_step = basis * UNIT[3] / (1 + self.unknowns(x, key)[3])
+            for k, step in enumerate((rotation_step, scale_step), column + 2):
+                if key == p:
+                    pos[:, k] = -back @ step @ delta
+                    change = -back @ step @ ratio
+                else:
+                    change = back @ step @ inverse
+                jac[2, k] = (change[1, 0] - change[0, 1]) / (2 * spread)
+                jac[3, k] = (change[0, 0] + change[1, 1]) / (2 * spread)
+            column += N
+        jac[:2] = whiten @ pos
+        return residual, jac
 
     def link_residual(self, x: Array, link: _Link) -> Array:
-        return (self.unknowns(x, link.after)[:2] - self.unknowns(x, link.before)[:2]) / link.sigma
+        return (
+            self.unknowns(x, link.after)[:2] - self.unknowns(x, link.before)[:2] - link.motion_delta
+        ) / link.sigma
 
     # Fitting ------------------------------------------------------------------------------------------------
 
@@ -276,7 +381,7 @@ class _Problem:
         prior = np.zeros(self.size)
         np.divide(np.tile(UNIT, len(self.index)), limits, out=prior[:-1], where=limits > 0)
         prior[-1] = HEIGHT_UNIT / self.assume.height
-        information = np.eye(self.size)
+        information = np.empty((0, 0))
         for _ in range(30):
             information = np.diag(prior**2)
             gradient = prior**2 * x
@@ -297,10 +402,10 @@ class _Problem:
                     information[b, a] -= cross
             for m in matches:
                 where = self.columns(m.parent_id, m.child_id)
-                r, j = _slope(lambda y, m=m: self.match_residual(y, m), x, where)
+                r, j = self.match_terms(x, m)
                 gradient[where] += j.T @ r
                 information[np.ix_(where, where)] += j.T @ j
-            step = -np.linalg.solve(information, gradient)
+            step = -_linear_solve(information, gradient)
             x = x + step
             if np.abs(step).max() < 1e-3:
                 break
@@ -308,19 +413,26 @@ class _Problem:
         for link in self.links:
             r = self.link_residual(x, link)
             cost += link.cost(r)
-        strain = {m.id: float(r @ r) for m in matches for r in [self.match_residual(x, m)]}
+        strain = {m.id: float(r @ r) for m in matches for r, _ in [self.match_terms(x, m)]}
         return _Fit(x, information, cost + sum(strain.values()), strain)
 
 
-def _slope(f, x: Array, where: Array, h: float = 1e-2) -> tuple[Array, Array]:
-    """Value of f, and its derivative in the given columns only."""
-    columns = []
-    for k in where:
-        up, down = x.copy(), x.copy()
-        up[k] += h
-        down[k] -= h
-        columns.append((f(up) - f(down)) / (2 * h))
-    return f(x), np.column_stack(columns)
+def _linear_solve(information: Array, rhs: Array) -> Array:
+    """Large maps have a few neighbours per acquisition and one shared height column.
+
+    Factor this sparse system once. Small groups of columns keep the uncertainty calculation
+    from launching a large dense BLAS operation for every image.
+    """
+    if len(information) < 128:
+        return np.linalg.solve(information, rhs)
+    factor = splu(csc_matrix(information))
+    if rhs.ndim == 1:
+        return factor.solve(rhs)
+    result = np.empty_like(rhs)
+    for start in range(0, rhs.shape[1], 16):
+        block = slice(start, start + 16)
+        result[:, block] = factor.solve(rhs[:, block])
+    return result
 
 
 def _outward(links: list[_Link], start: str) -> list[tuple[str, str]]:
@@ -391,13 +503,16 @@ def _settle(problem: _Problem, matches: list[Match], trusted: set[str]):
     used, conflicts, doubts = list(matches), [], []
     fit = problem.fit(used)
 
-    def without(suspects: list[Match]) -> list[tuple[Match, _Fit]]:
-        return [(m, problem.fit([u for u in used if u is not m])) for m in suspects if m.id not in trusted]
+    def without(suspects: list[Match]) -> Iterable[tuple[Match, _Fit]]:
+        # For a possible jump we need only one alternate information matrix at a time.
+        for m in suspects:
+            if m.id not in trusted:
+                yield m, problem.fit([u for u in used if u is not m])
 
     while strained := [m for m in used if fit.strain[m.id] > CONFLICT]:
         worst = max(strained, key=lambda m: fit.strain[m.id])
         # Any match on the loop that the worst one closes could be the wrong one.
-        trials = without([worst, *_path(used, worst)])
+        trials = list(without([worst, *_path(used, worst)]))
         if not trials:
             break
         dropped, best = min(trials, key=lambda t: t[1].cost)
@@ -443,7 +558,7 @@ def _path(matches: list[Match], closing: Match) -> list[Match]:
 
 def _solution(problem: _Problem, acquisitions, used, conflicts, doubts, fit: _Fit, version: int) -> Solution:
     x, reference = fit.x, problem.reference
-    spread = np.linalg.inv(fit.information)
+    spread = _linear_solve(fit.information, np.eye(problem.size))
     neighbours, disputed = defaultdict(list), defaultdict(list)
     for group, into in ((used, neighbours), (conflicts, disputed)):
         for m in group:
@@ -451,12 +566,13 @@ def _solution(problem: _Problem, acquisitions, used, conflicts, doubts, fit: _Fi
             into[m.child_id].append((m, m.parent_id))
     joined = {new: m for m, _, new in _tree(used, reference)}
 
-    def covariance(where: Array, f) -> tuple:
-        _, j = _slope(f, x, where)
+    def covariance(*ids: str) -> tuple:
+        where, j = problem.columns(*ids), problem.centre_derivative(*ids)
         c = j @ spread[np.ix_(where, where)] @ j.T
         xy = float(c[0, 1] + c[1, 0]) / 2
         return ((float(c[0, 0]), xy), (xy, float(c[1, 1])))
 
+    series = {link.after: link.series_anchor_id for link in problem.links}
     placements = []
     for i in acquisitions:
         position, affine = problem.place(x, i)
@@ -472,11 +588,12 @@ def _solution(problem: _Problem, acquisitions, used, conflicts, doubts, fit: _Fi
             support = "predicted"
         absolute, alternatives = ((0.0, 0.0), (0.0, 0.0)), []
         if i != reference:
-            absolute = covariance(problem.columns(i), lambda y, i=i: problem.place(y, i)[0])
+            absolute = covariance(i)
             absolute, alternatives = _admit(problem, i, position, absolute, doubts)
         placements.append(
             Placement(
                 acquisition_id=i,
+                series_anchor_id=series.get(i),
                 position=_pair(position),
                 pixel_to_specimen=_affine(affine),
                 stage_position=None if alone is None else _pair(alone),
@@ -486,10 +603,7 @@ def _solution(problem: _Problem, acquisitions, used, conflicts, doubts, fit: _Fi
                 relative=tuple(
                     RelativeUncertainty(
                         to_id=other,
-                        covariance=covariance(
-                            problem.columns(i, other),
-                            lambda y, i=i, o=other: problem.place(y, i)[0] - problem.place(y, o)[0],
-                        ),
+                        covariance=covariance(i, other),
                     )
                     for other in dict.fromkeys(o for _, o in neighbours[i])
                 ),
