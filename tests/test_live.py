@@ -259,7 +259,9 @@ def test_an_overview_taken_late_places_what_came_before_without_moving_the_map(s
     assert all(p.support != "predicted" for p in records[-1].placements)
 
 
-def test_matching_only_checks_three_closest_wider_candidates_and_new_pairs(tmp_path, session, monkeypatch):
+def test_matching_only_checks_three_closest_wider_candidates_the_widest_and_new_pairs(
+    tmp_path, session, monkeypatch
+):
     _, calibration, (overview, close) = session
     pipeline = Pipeline(tmp_path, lambda record: None)
     pipeline.note(calibration)
@@ -277,11 +279,34 @@ def test_matching_only_checks_three_closest_wider_candidates_and_new_pairs(tmp_p
         return Recording(a, {"HAADF": lambda: np.ones((4, 4))})
 
     pipeline.add([recording(overview, str(n), n * 1e-6) for n in (10, 9, 8, 7)])
+    pipeline.add([recording(overview, "wide", 10.3e-6)])
     pipeline.add([recording(close, "detail", 2e-6)])
-    assert tried == [(n, "detail") for n in ("7", "8", "9")]
+    assert tried == [(n, "detail") for n in ("7", "8", "9", "wide")]
     tried.clear()
     pipeline.add([recording(overview, "late", 6.9e-6)])
     assert tried == [("late", "detail")]
+
+
+def test_images_of_other_places_do_not_keep_the_overview_from_being_tried(tmp_path, session, monkeypatch):
+    """As in a real session, where three closer views of other places were tried and the overview was not."""
+    _, calibration, (overview, close) = session
+    pipeline = Pipeline(tmp_path, lambda record: None)
+    pipeline.note(calibration)
+    tried = []
+    monkeypatch.setattr(pipeline, "_match", lambda parent, child: tried.append(parent.acquisition.id))
+
+    def recording(source, name, width, away=0.0):
+        a = source.acquisition
+        stage = a.stage.model_copy(update={"x": a.stage.x + away})
+        size = (width / a.shape[0],) * 2
+        a = a.model_copy(update={"id": name, "pixel_size": size, "stage": stage})
+        return Recording(a, {"HAADF": lambda: np.ones((4, 4))})
+
+    elsewhere = [recording(overview, f"elsewhere{n}", 4e-6, n * 5e-6) for n in (-2, -1, 1, 2)]
+    pipeline.add([recording(overview, "wide", 23e-6), *elsewhere])
+    tried.clear()
+    pipeline.add([recording(close, "detail", 2e-6)])
+    assert tried == ["wide"]
 
 
 def test_image_cache_evicts_old_frames(tmp_path, session, monkeypatch):

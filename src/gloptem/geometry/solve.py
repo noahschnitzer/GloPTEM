@@ -71,6 +71,17 @@ def solve(
     reference_id: the overview that defines the map. Keep passing the same one, or the whole map moves.
         By default, the widest image.
     """
+    solved = solve_with_uncertainty(records, reference_id, version, assume)
+    return solved[0] if solved else None
+
+
+def solve_with_uncertainty(
+    records: Iterable[AnyRecord],
+    reference_id: str | None = None,
+    version: int = 1,
+    assume: Assumptions | None = None,
+) -> tuple[Solution, "Uncertainty"] | None:
+    """As `solve`, with how well any two images are known relative to each other, for `predicted_match`."""
     records = list(records)
     gone = removed(records)
     acquisitions = {r.id: r for r in records if isinstance(r, Acquisition) and r.id not in gone}
@@ -97,7 +108,9 @@ def solve(
         views, reference_id, _links(acquisitions, views, events, assume or Assumptions()), assume
     )
     used, conflicts, doubts, fit = _settle(problem, matches, trusted)
-    return _solution(problem, acquisitions, used, conflicts, doubts, fit, version)
+    spread = _linear_solve(fit.information, np.eye(problem.size))
+    solution = _solution(problem, acquisitions, used, conflicts, doubts, fit, spread, version)
+    return solution, Uncertainty(problem, spread, tuple(doubts))
 
 
 _UPSETS = {"slip", "cooling", "refill", "bias"}
@@ -499,6 +512,42 @@ class _Doubt:
     weight: float
 
 
+@dataclass(frozen=True)
+class Uncertainty:
+    """How well images are placed relative to each other, rather than on the map.
+
+    Two images taken at one place may both be far from certain on the map, yet certain relative to each other,
+    because they share whatever moved the specimen before them.
+    """
+
+    problem: _Problem
+    spread: Array  # covariance of every unknown
+    doubts: tuple[_Doubt, ...]
+
+    def between(self, i: str, other: str) -> Array:
+        """Covariance of the distance between two image centres, in metres squared."""
+        covariance = np.array(_covariance(self.problem, self.spread, i, other))
+        total = covariance
+        for d in self.doubts:
+            step = _step(self.problem, i, d) - _step(self.problem, other, d)
+            if step @ np.linalg.solve(covariance, step) > CHI2_95:
+                total = total + min(d.weight, 1.0) * np.outer(step, step)
+        return total
+
+
+def _covariance(problem: _Problem, spread: Array, *ids: str) -> tuple:
+    """Of one image's position on the map, or of one relative to another."""
+    where, j = problem.columns(*ids), problem.centre_derivative(*ids)
+    c = j @ spread[np.ix_(where, where)] @ j.T
+    xy = float(c[0, 1] + c[1, 0]) / 2
+    return ((float(c[0, 0]), xy), (xy, float(c[1, 1])))
+
+
+def _step(problem: _Problem, i: str, d: _Doubt) -> Array:
+    """How far the other explanation would move an image."""
+    return problem.place(d.other, i)[0] - problem.place(d.chosen, i)[0]
+
+
 def _settle(problem: _Problem, matches: list[Match], trusted: set[str]):
     """Fit, setting aside matches that contradict others. A match that only implies a sudden jump is believed,
     because specimens do jump, but the doubt is kept until another match confirms it."""
@@ -558,21 +607,16 @@ def _path(matches: list[Match], closing: Match) -> list[Match]:
     return chain
 
 
-def _solution(problem: _Problem, acquisitions, used, conflicts, doubts, fit: _Fit, version: int) -> Solution:
+def _solution(
+    problem: _Problem, acquisitions, used, conflicts, doubts, fit: _Fit, spread: Array, version: int
+) -> Solution:
     x, reference = fit.x, problem.reference
-    spread = _linear_solve(fit.information, np.eye(problem.size))
     neighbours, disputed = defaultdict(list), defaultdict(list)
     for group, into in ((used, neighbours), (conflicts, disputed)):
         for m in group:
             into[m.parent_id].append((m, m.child_id))
             into[m.child_id].append((m, m.parent_id))
     joined = {new: m for m, _, new in _tree(used, reference)}
-
-    def covariance(*ids: str) -> tuple:
-        where, j = problem.columns(*ids), problem.centre_derivative(*ids)
-        c = j @ spread[np.ix_(where, where)] @ j.T
-        xy = float(c[0, 1] + c[1, 0]) / 2
-        return ((float(c[0, 0]), xy), (xy, float(c[1, 1])))
 
     series = {link.after: link.series_anchor_id for link in problem.links}
     placements = []
@@ -590,7 +634,7 @@ def _solution(problem: _Problem, acquisitions, used, conflicts, doubts, fit: _Fi
             support = "predicted"
         absolute, alternatives = ((0.0, 0.0), (0.0, 0.0)), []
         if i != reference:
-            absolute = covariance(i)
+            absolute = _covariance(problem, spread, i)
             absolute, alternatives = _admit(problem, i, position, absolute, doubts)
         placements.append(
             Placement(
@@ -605,7 +649,7 @@ def _solution(problem: _Problem, acquisitions, used, conflicts, doubts, fit: _Fi
                 relative=tuple(
                     RelativeUncertainty(
                         to_id=other,
-                        covariance=covariance(i, other),
+                        covariance=_covariance(problem, spread, i, other),
                     )
                     for other in dict.fromkeys(o for _, o in neighbours[i])
                 ),
@@ -630,7 +674,7 @@ def _admit(problem: _Problem, i: str, position: Array, covariance, doubts: list[
     """Widen the uncertainty to cover explanations not ruled out, and list where they put the image."""
     total, others = np.array(covariance), []
     for d in doubts:
-        step = problem.place(d.other, i)[0] - problem.place(d.chosen, i)[0]
+        step = _step(problem, i, d)
         if step @ np.linalg.solve(np.array(covariance), step) > CHI2_95:
             total = total + min(d.weight, 1.0) * np.outer(step, step)
             others.append(_pair(position + step))
@@ -649,10 +693,15 @@ def _affine(m: Array | None) -> Affine | None:
     return (a, b, tx), (c, d, ty)
 
 
-def predicted_match(solution: Solution, parent_id: str, child_id: str) -> tuple[Array, Array] | None:
+def predicted_match(
+    solution: Solution, parent_id: str, child_id: str, uncertainty: Uncertainty | None = None
+) -> tuple[Array, Array] | None:
     """Where the child should be in the parent: child-to-parent transform, and the covariance of its centre.
 
     In parent pixels, ready for matching. None if either has no real-space pixels.
+
+    uncertainty: from `solve_with_uncertainty`. Without it, the two positions are taken to be independent,
+        which overstates how far apart they may be when both are uncertain for the same reason.
     """
     placed = {p.acquisition_id: p for p in solution.placements}
     parent, child = placed[parent_id], placed[child_id]
@@ -661,4 +710,8 @@ def predicted_match(solution: Solution, parent_id: str, child_id: str) -> tuple[
     p, c = np.array(parent.pixel_to_specimen), np.array(child.pixel_to_specimen)
     back = np.linalg.inv(p[:, :2])
     told = np.column_stack([back @ c[:, :2], back @ (c[:, 2] - p[:, 2])])
-    return told, back @ (np.array(parent.absolute) + np.array(child.absolute)) @ back.T
+    if uncertainty is None:
+        covariance = np.array(parent.absolute) + np.array(child.absolute)
+    else:
+        covariance = uncertainty.between(child_id, parent_id)
+    return told, back @ covariance @ back.T

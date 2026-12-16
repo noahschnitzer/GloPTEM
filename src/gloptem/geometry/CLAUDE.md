@@ -13,6 +13,10 @@ Turns what the microscope reported, and the matches, into positions on the speci
 passing the same `reference_id`: a new overview would move the whole map. It took 0.1 s for 20 images and
 0.4 s for 120, so run it off the server's event loop.
 
+`solve_with_uncertainty` also returns an `Uncertainty`. Pass it to `predicted_match` when looking for one image in
+another. Adding up how uncertain each is on the map counts the motion they share twice, which once ruled out a pair
+that matched easily.
+
 ## Keep
 
 - **Signs.** `stage_to_lab` and `unreported_motion` say how the *specimen* moves in the lab, so the view moves the

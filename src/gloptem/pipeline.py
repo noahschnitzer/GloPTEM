@@ -17,13 +17,13 @@ from gloptem.capture.state import fill
 from gloptem.core import previews
 from gloptem.core.decisions import removed
 from gloptem.core.models import AnyRecord, Correlation, ImageDecision, Match, Solution, StateSample
-from gloptem.geometry.solve import predicted_match, solve
-from gloptem.matching.choose import search_area
+from gloptem.geometry.solve import Uncertainty, predicted_match, solve, solve_with_uncertainty
+from gloptem.matching.choose import chance_inside, search_area
 from gloptem.matching.match import match, to_record
 
 CLOSER = 1.5  # how much narrower an image must be to count as a closer view
 CACHE_BYTES = 96 * 1024**2  # retain recently decoded detector images, including previews
-PARENTS = 3  # how many wider images to try
+PARENTS = 3  # how many wider images to try, before the widest
 COMPLETE = 0.99  # fraction of the rows; a complete scan may still end in a blank line
 
 
@@ -65,6 +65,7 @@ class Pipeline:
         self._version = 0  # of the last solution published
         self.recordings: dict[str, Recording] = {}
         self.solution: Solution | None = None
+        self._uncertainty: Uncertainty | None = None  # of the solution. None until something is solved here
 
     def restore(self, records: list[AnyRecord], recordings: list[Recording]) -> None:
         """Carry on from a saved session. Nothing here is published again."""
@@ -184,7 +185,9 @@ class Pipeline:
         if self._progress:
             self._progress("Solving positions", "")
         reference = self.solution.reference_id if self.solution else None
-        self.solution = solve(self._records, reference, self._version + 1) or self.solution
+        solved = solve_with_uncertainty(self._records, reference, self._version + 1)
+        if solved:
+            self.solution, self._uncertainty = solved
 
     def _match_images(self, new: set[str]) -> bool:
         """Whether anything new was matched."""
@@ -195,8 +198,8 @@ class Pipeline:
             key=_field,
             reverse=True,
         )
-        # A previously considered pair cannot become one of the closest three by adding
-        # more images. Only new children and newly available wider parents need work.
+        # Pairs of older images had their turn when the later of the two arrived.
+        # Only new children and newly available wider parents need work.
         widths = [-_field(r) for r in images]
         widest_new = max((_field(r) for r in images if r.acquisition.id in new), default=0)
         for child in images:
@@ -210,8 +213,9 @@ class Pipeline:
             if child.acquisition.id in self._matched or (not fresh and widest_new <= threshold):
                 continue
             end = bisect_left(widths, -threshold)
-            for parent in reversed(images[max(0, end - PARENTS) : end]):
-                if parent.acquisition.id in gone or (not fresh and parent.acquisition.id not in new):
+            wider = [r for r in reversed(images[:end]) if r.acquisition.id not in gone]
+            for parent in self._parents(wider, child):
+                if not fresh and parent.acquisition.id not in new:
                     continue
                 found = self._match(parent, child)
                 if found is not None:
@@ -220,10 +224,28 @@ class Pipeline:
                     break
         return len(self._matched) > before
 
+    def _parents(self, wider: list[Recording], child: Recording) -> list[Recording]:
+        """The wider images worth trying, closest in size first. `wider` must be in that order.
+
+        Those most likely to contain the child are chosen, then the widest, which is the best chance of
+        finding it if the stage is wrong. Images of other places must not use up the few that can be tried.
+        """
+        a = child.acquisition
+        likely: list[tuple[float, int]] = []
+        for n, parent in enumerate(wider):
+            p = parent.acquisition
+            assert self.solution and p.shape and a.shape
+            expected = predicted_match(self.solution, p.id, a.id, self._uncertainty)
+            if expected and search_area(p.shape, a.shape, *expected) is not None:
+                # Rounded, so that of several that surely contain it, the closest in size are chosen.
+                likely.append((-round(chance_inside(p.shape, a.shape, *expected), 1), n))
+        chosen = {n for _, n in sorted(likely)[:PARENTS]} | {n for _, n in likely[-1:]}
+        return [wider[n] for n in sorted(chosen)]
+
     def _match(self, parent: Recording, child: Recording) -> Match | None:
         p, a = parent.acquisition, child.acquisition
         assert self.solution and p.shape and a.shape
-        expected = predicted_match(self.solution, p.id, a.id)
+        expected = predicted_match(self.solution, p.id, a.id, self._uncertainty)
         area = search_area(p.shape, a.shape, *expected) if expected else None
         if area is None:
             return None
