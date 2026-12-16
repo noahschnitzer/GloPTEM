@@ -3,9 +3,10 @@ import { COLOURS, MODALITY_NAMES } from "./colours";
 import { FLAG_COLOUR, FLAG_TEXT, type Flag, placementFlags } from "./flags";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
 import { SpecimenMap } from "./Map";
-import { detectorName, signalLabel, usePreviewList } from "./previews";
-import type { Acquisition, Placement } from "./records";
+import { detectorName, previewUrl, signalLabel, usePreviewList } from "./previews";
+import type { Acquisition, Match, Placement } from "./records";
 import { useSession } from "./session";
+import { Thumbnail } from "./Thumbnail";
 
 const SUPPORT: { [S in Placement["support"]]: string } = {
   reference: "Reference",
@@ -76,9 +77,22 @@ interface DetailsProps {
   onSignal: (signal: string) => void;
   flags: Flag[];
   parts: Acquisition[];
+  /** Matches to or from this image */
+  matches: Match[];
+  names: Map<string, string>;
+  onSelect: (id: string) => void;
 }
 
-function Details({ acquisition: a, placement: p, signals, signal, onSignal, flags, parts }: DetailsProps) {
+const METHOD: { [M in Match["method"]]: string } = {
+  features: "features",
+  correlation: "correlation",
+  lattice: "lattice",
+  manual: "by hand",
+};
+
+function Details(props: DetailsProps) {
+  const { acquisition: a, placement: p, signals, signal, onSignal, flags, parts, matches, names, onSelect } = props;
+  const conflicting = new Set(p?.conflicting_match_ids);
   const moved = p?.stage_position && Math.hypot(p.position[0] - p.stage_position[0], p.position[1] - p.stage_position[1]);
   const alpha = a.stage.alpha;
   return (
@@ -88,6 +102,14 @@ function Details({ acquisition: a, placement: p, signals, signal, onSignal, flag
         <ul className="flags">
           {flags.map((f) => <li key={f} className="flag"><Ring />{FLAG_TEXT[f]}</li>)}
         </ul>
+      )}
+      {signal && a.shape && (
+        <Thumbnail
+          url={previewUrl(a.id, signal)}
+          shape={a.shape}
+          affine={p?.pixel_to_specimen ?? p?.stage_pixel_to_specimen}
+          label={`${a.name}, ${signalLabel(signal)}, turned as on the map`}
+        />
       )}
       {signals.length > 1 && (
         <fieldset className="signals">
@@ -120,6 +142,26 @@ function Details({ acquisition: a, placement: p, signals, signal, onSignal, flag
           </>
         )}
       </dl>
+      {matches.length > 0 && (
+        <>
+          <h3>Matches</h3>
+          <ul className="list">
+            {matches.map((m) => {
+              const inside = m.child_id === a.id;
+              const other = inside ? m.parent_id : m.child_id;
+              return (
+                <li key={m.id}>
+                  <button type="button" onClick={() => onSelect(other)}>
+                    <span className="name">{inside ? "Inside" : "Contains"} {names.get(other) ?? other}</span>
+                    {conflicting.has(m.id) && <span className="flag" title="Disagrees with other matches"><Ring /></span>}
+                    <small>{METHOD[m.method]}</small>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
     </section>
   );
 }
@@ -131,7 +173,9 @@ export function App({settings}: {settings?: ReactNode}) {
   const [hidden, setHidden] = useState(new Set<string>());
   const [circles, setCircles] = useState(true);
   const [side, setSide] = useState(384);
-  const { session, solution, timeline } = state;
+  const [links, setLinks] = useState(true);
+  const [coverage, setCoverage] = useState(false);
+  const { session, solution, timeline, matches } = state;
   const parts = sameScan(state.acquisitions);
   const inParts = new Set([...parts.values()].flat().map((a) => a.id));
   const acquisitions = state.acquisitions.filter((a) => !inParts.has(a.id));
@@ -141,12 +185,10 @@ export function App({settings}: {settings?: ReactNode}) {
   const current = acquisitions.find((a) => a.id === selected);
   const flags = placementFlags(acquisitions, placements, timeline);
 
-  // Linked images (simultaneous detectors): one detector is chosen for the whole map, and any image can be
-  // switched on its own. Images without the chosen detector show their first signal.
+  // Linked images (simultaneous detectors) show HAADF, or their first signal, until switched in the details.
   const previewList = usePreviewList(acquisitions.map((a) => a.id));
   const detectors = [...new Set([...previewList.values()].flat().map(detectorName))];
-  const [chosen, setChosen] = useState<string>();
-  const detector = chosen ?? (detectors.includes("HAADF") ? "HAADF" : detectors[0]);
+  const detector = detectors.includes("HAADF") ? "HAADF" : detectors[0];
   const [picked, setPicked] = useState(new Map<string, string>());
   const signals = useMemo(
     () =>
@@ -173,26 +215,20 @@ export function App({settings}: {settings?: ReactNode}) {
           <input type="checkbox" checked={circles} onChange={(e) => setCircles(e.target.checked)} />
           Uncertainty
         </label>
-        {detectors.length > 1 && (
-          <label>
-            Signal
-            <select
-              value={detector}
-              onChange={(e) => {
-                setChosen(e.target.value);
-                setPicked(new Map()); // a map-wide choice overrides per-image ones
-              }}
-            >
-              {detectors.map((d) => <option key={d}>{d}</option>)}
-            </select>
-          </label>
-        )}
+        <label>
+          <input type="checkbox" checked={links} onChange={(e) => setLinks(e.target.checked)} />
+          Matches
+        </label>
+        <label>
+          <input type="checkbox" checked={coverage} onChange={(e) => setCoverage(e.target.checked)} />
+          Coverage
+        </label>
         {settings}
         <span className={connected ? "status" : "status lost"} role="status">
           {connected ? "Connected" : "Connection lost, retrying"}
         </span>
       </header>
-      <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf }} onSelect={setSelected} />
+      <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf, matches, links, coverage }} onSelect={setSelected} />
       <Resizer width={side} onWidth={setSide} />
       <aside>
         <section>
@@ -247,6 +283,9 @@ export function App({settings}: {settings?: ReactNode}) {
             onSignal={(s) => setPicked((m) => new Map(m).set(current.id, s))}
             flags={flags.get(current.id) ?? []}
             parts={parts.get(current.id) ?? []}
+            matches={matches.filter((m) => m.parent_id === current.id || m.child_id === current.id)}
+            names={new Map(acquisitions.map((a) => [a.id, a.name]))}
+            onSelect={setSelected}
           />
         )}
         <section>

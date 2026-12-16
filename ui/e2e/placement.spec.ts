@@ -58,3 +58,42 @@ test("the side panel is resized by dragging its edge, or with the arrow keys", a
   await page.getByRole("separator").press("ArrowRight");
   expect((await aside.boundingBox())!.width).toBeCloseTo(before + 84, -1);
 });
+
+test("close images pack into a circle that bursts into their thumbnails", async ({ page }) => {
+  const pack = page.getByRole("button", { name: /images packed here/ }).first();
+  const label = (await pack.getAttribute("aria-label"))!;
+  const names = label.replace(/^.*packed here: /, "").split(", ");
+  await pack.click();
+  await expect(pack).toHaveAttribute("aria-expanded", "true");
+  const nodes = page.locator(".packs .node");
+  await expect(nodes).toHaveCount(names.length);
+  await nodes.filter({ hasText: names[0]! }).or(page.getByRole("button", { name: names[0]!, exact: true })).first().click();
+  await expect(page.locator("aside section").nth(1).getByRole("heading", { level: 2 })).toHaveText(names[0]!);
+  await page.keyboard.press("Escape");
+  await expect(nodes).toHaveCount(0);
+});
+
+test("the selected image is never packed", async ({ page }) => {
+  const pack = page.getByRole("button", { name: /images packed here/ }).first();
+  const name = (await pack.getAttribute("aria-label"))!.replace(/^.*packed here: /, "").split(", ")[0]!;
+  await page.getByRole("button", { name: new RegExp(`^${name}`) }).first().click();
+  await expect(page.getByRole("button", { name: new RegExp(`packed here: .*\\b${name}\\b`) })).toHaveCount(0);
+});
+
+test("details list an image's matches, and a match selects the other image", async ({ page }) => {
+  await page.getByRole("button", { name: /^Matches disagree/ }).click();
+  const details = page.locator("aside section").nth(1);
+  await expect(details.getByRole("button", { name: /^Inside Overview/ })).toBeVisible();
+  await details.getByRole("button", { name: /^Inside Matched to the overview/ }).click();
+  await expect(page.locator("aside section").nth(1).getByRole("heading", { level: 2 })).toHaveText("Matched to the overview");
+});
+
+test("the coverage and match toggles leave no errors", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.getByLabel("Coverage", { exact: true }).check();
+  await page.getByLabel("Matches", { exact: true }).uncheck();
+  await page.waitForTimeout(300);
+  expect(errors).toEqual([]);
+});

@@ -17,6 +17,9 @@ export function usePreviewList(ids: string[]): Map<string, string[]> {
   return list;
 }
 
+export const previewUrl = (id: string, detector: string): string =>
+  `/api/acquisitions/${encodeURIComponent(id)}/preview?detector=${encodeURIComponent(detector)}`;
+
 /** Loaded images by "id/detector", each fetched once (server/CLAUDE.md, Previews). */
 export function usePreviewImages(wanted: string[]): Map<string, ImageBitmap> {
   const [images, setImages] = useState(new Map<string, ImageBitmap>());
@@ -27,7 +30,7 @@ export function usePreviewImages(wanted: string[]): Map<string, ImageBitmap> {
       if (requested.current.has(path)) continue;
       requested.current.add(path);
       const [id, detector] = path.split("/");
-      fetch(`/api/acquisitions/${encodeURIComponent(id!)}/preview?detector=${encodeURIComponent(detector!)}`)
+      fetch(previewUrl(id!, detector!))
         .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`${r.status}`))))
         .then((blob) => createImageBitmap(blob))
         .then((bitmap) => setImages((m) => new Map(m).set(path, bitmap)))
