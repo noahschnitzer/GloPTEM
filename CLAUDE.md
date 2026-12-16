@@ -9,7 +9,7 @@ change affects.
 
 ## Work areas: stay inside one
 
-The project is split into five areas so that people do not overlap. Each task belongs to one of them.
+The project is split into six areas so that people do not overlap. Each task belongs to one of them.
 
 | # | Area | Status | Owns |
 |---|---|---|---|
@@ -18,6 +18,7 @@ The project is split into five areas so that people do not overlap. Each task be
 | 3 | Files and recording | Taken (FinHardy) | `src/gloptem/capture/` except `trigger.py`; session folders, previews, replay |
 | 4 | Matching and linking images | Taken (FinHardy) | `src/gloptem/matching/`, `src/gloptem/capture/trigger.py` |
 | 5 | Live microscope | Taken (FinHardy) | `src/gloptem/microscope/`, `docs/autoscript.md`, `examples/autoscript_read_state.py` |
+| 6 | Predictive focus | Taken (RahilHaria) | `src/gloptem/focus/` |
 
 **Shared, owned by nobody:** `core/`, `server/app.py`, `cli.py`, `pyproject.toml`, `examples/session/` and the
 `CLAUDE.md` files. Make only the small change your area needs, and tell the user, so they can tell the team.
@@ -141,6 +142,19 @@ Everything that depends on the instrument, and what we learn from it.
 **Not here:** calculating the calibration (2), reading `.emd` files (3), deciding when to capture (4), live display
 (1).
 
+### 6. Predictive focus
+
+Predicts the STEM defocus at a fresh place from places already focused on, so that focusing does not damage it.
+
+- [x] Focus points from saved STEM images, leaving out those where the focus was not set
+- [x] Prediction with uncertainty, warnings and refusals, and `gloptem focus`
+- [x] Error against copying the nearest point and leaving the focus alone, with `gloptem focus --check`
+- [ ] Constants measured on the microscope, and predictions tested at places not yet focused on
+- [ ] Focus points and predictions on the map (agree with 1 first)
+- [ ] Live suggestion while a session is recorded
+
+**Not here:** reading the microscope (5), reading files (3), positions and slips (2), drawing (1). Nothing sets the focus.
+
 ### Where areas meet
 
 | Job | Who does what |
@@ -174,6 +188,7 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 | The picture of an acquisition | `core/previews.py`, and `/api/acquisitions/{id}/preview` (see `server/CLAUDE.md`) |
 | Sending a record to the browser | `Hub.publish` in `server/app.py` |
 | Reading the microscope | `connect` and `read_state` in `microscope/autoscript.py` |
+| Focus points, and the focus expected at a place | `collect` in `focus/points.py`, `predict` in `focus/predict.py` |
 | Finding one image inside another | `find` (with or without a selected region), `match` and `to_record` in `matching/match.py` |
 | Following a live session | `StateLog` in `microscope/monitor.py`, `Watcher` in `capture/watcher.py` |
 | Taking new files through matching and solving | `Pipeline` in `pipeline.py` |

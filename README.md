@@ -50,6 +50,7 @@ To choose another location or port, run `gloptem setup --sessions ./sessions --p
 | `gloptem live <session> --host <scope-ip> --watch <folder>` | Follow a session as it happens. Read-only, but have the operator present |
 | `gloptem import <session> <files or folders>` | Make a session from `.emd`, `.dm4`, `.dm3`, `.mrc` and other files |
 | `gloptem simulate <session>` | Save a made-up session with a tilt and a slip, matched and solved. Takes about 30 seconds |
+| `gloptem focus <session>` | List where the focus was set. `--at X Y` predicts the defocus at a stage position in um; `--check` tests the predictions |
 | `gloptem check --host <scope-ip>` | Read the microscope state once. Read-only, but have the operator present |
 
 ## Preview changes with fake data

@@ -9,6 +9,7 @@ server        imports core
 matching      imports core
 geometry      imports core
 simulate      imports core
+focus         imports core
 capture       imports core
 pipeline      imports any but server and microscope, and connects reading, matching and solving
 cli           imports any of them, and connects them
