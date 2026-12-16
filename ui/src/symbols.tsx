@@ -22,9 +22,10 @@ export function icon(kind: Kind, filled: boolean) {
   return { id, url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg(kind, filled))}`, width: 48, height: 48, mask: true };
 }
 
-export function Shape({ kind, colour, size = 12 }: { kind: Kind; colour: [number, number, number]; size?: number }) {
+export function Shape({ kind, colour, size = 12, label }: { label?: string; kind: Kind; colour: [number, number, number]; size?: number }) {
   return (
-    <svg className="shape" width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
+    <svg className="shape" width={size} height={size} viewBox="0 0 16 16" role={label ? "img" : undefined} aria-label={label} aria-hidden={!label}>
+      {label && <title>{label}</title>}
       <path d={SHAPES[kind]} fill={`rgb(${colour})`} />
     </svg>
   );

@@ -17,12 +17,26 @@ export function usePreviewList(ids: string[]): Map<string, string[]> {
   return list;
 }
 
+export interface Levels {
+  low: number;
+  high: number;
+  minimum: number;
+  maximum: number;
+  gain?: number;
+  bias?: number;
+}
+
+export interface Preview {
+  bitmap: ImageBitmap;
+  levels?: Levels;
+}
+
 export const previewUrl = (id: string, detector: string): string =>
   `/api/acquisitions/${encodeURIComponent(id)}/preview?detector=${encodeURIComponent(detector)}`;
 
 /** Loaded images by "id/detector", each fetched once (server/CLAUDE.md, Previews). */
-export function usePreviewImages(wanted: string[]): Map<string, ImageBitmap> {
-  const [images, setImages] = useState(new Map<string, ImageBitmap>());
+export function usePreviewImages(wanted: string[]): Map<string, Preview> {
+  const [images, setImages] = useState(new Map<string, Preview>());
   const requested = useRef(new Set<string>());
   const key = wanted.join(" ");
   useEffect(() => {
@@ -30,10 +44,14 @@ export function usePreviewImages(wanted: string[]): Map<string, ImageBitmap> {
       if (requested.current.has(path)) continue;
       requested.current.add(path);
       const [id, detector] = path.split("/");
-      fetch(previewUrl(id!, detector!))
-        .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`${r.status}`))))
-        .then((blob) => createImageBitmap(blob))
-        .then((bitmap) => setImages((m) => new Map(m).set(path, bitmap)))
+      fetch(previewUrl(id!, detector!) + "&levels=true")
+        .then(async (r) => {
+          if (!r.ok) throw new Error(String(r.status));
+          const header = r.headers.get("X-Levels");
+          const levels: Levels | undefined = header ? JSON.parse(header) : undefined;
+          const bitmap = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none" });
+          setImages((m) => new Map(m).set(path, { bitmap, levels }));
+        })
         .catch(() => requested.current.delete(path)); // try again on the next change
     }
   }, [key]);

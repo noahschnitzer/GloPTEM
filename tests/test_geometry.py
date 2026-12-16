@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from tests.test_records import records  # noqa: F401  (fixture)
 
-from gloptem.core.models import Acquisition, Calibration, Match, MatchDecision, Solution, StagePosition
+from gloptem.core.models import Acquisition, Calibration, Event, Match, MatchDecision, Solution, StagePosition
 from gloptem.geometry.model import place, view
 from gloptem.geometry.solve import predicted_match, solve
 from gloptem.matching.match import match, to_record
@@ -220,3 +220,97 @@ def test_the_example_session_follows_the_geometry(records):  # noqa: F811
                 if solved is not None:
                     np.testing.assert_allclose(solved, p.pixel_to_specimen, atol=1e-15)
     assert any(isinstance(r, Match) for r in records)
+
+
+def test_magnification_series_uses_corrected_centre_with_drift_uncertainty():
+    rng = np.random.default_rng(2)
+    shots = [
+        OVERVIEW,
+        Shot("low", 1, 1e-6, HERE, slip=(2e-7, 0.0)),
+        Shot("mid", 2, 4e-7, HERE),
+        Shot("high", 3, 5e-8, (HERE[0] + 0.6e-9, HERE[1])),
+    ]
+    sim = simulate(shots, rng, QUIET)
+    p = placed(solve([*sim.records, true_match(sim, "overview", "low", rng)]))
+    assert p["low"].series_anchor_id is None
+    for i in ("mid", "high"):
+        assert p[i].series_anchor_id == "low"
+        assert p[i].support == "predicted"
+        np.testing.assert_allclose(p[i].position, p["low"].position, atol=1e-14, rtol=0)
+        assert error(sim, p[i], stage=True) > 100e-9
+        assert p[i].absolute[0][0] > p["low"].absolute[0][0]
+
+
+def test_magnification_series_yields_to_image_evidence():
+    rng = np.random.default_rng(42)
+    shots = [OVERVIEW, Shot("high", 1, 1e-6, OVERVIEW.aim, slip=(100e-9, 0.0))]
+    sim = simulate(shots, rng, QUIET)
+    high = placed(solve([*sim.records, true_match(sim, "overview", "high", rng)]))["high"]
+    assert high.series_anchor_id == "overview"
+    assert high.support == "matched"
+    assert error(sim, high) < 5e-9
+
+
+@pytest.mark.parametrize("change", ["move", "tilt", "unknown", "beam", "event", "resolution", "survey"])
+def test_no_series_across_changes(change):
+    rng = np.random.default_rng(2)
+    sim = simulate([OVERVIEW, Shot("high", 1, 1e-6, OVERVIEW.aim)], rng, QUIET)
+    high = next(a for a in sim.records if isinstance(a, Acquisition) and a.id == "high")
+    changes = {
+        "move": {"stage": high.stage.model_copy(update={"x": 1e-7})},
+        "tilt": {"stage": high.stage.model_copy(update={"alpha": 0.1})},
+        "unknown": {"state_match": "uncertain"},
+        "beam": {"optics": high.optics.model_copy(update={"beam_shift": (1e-8, 0.0)})},
+        "resolution": {"shape": (10240, 10240)},
+        "event": {},
+        "survey": {"survey_id": "overview"},
+    }
+    data = [a for a in sim.records if a is not high] + [high.model_copy(update=changes[change])]
+    if change == "event":
+        data.append(Event(time=high.time_start, kind="slip", source="operator"))
+    assert placed(solve(data))["high"].series_anchor_id is None
+
+
+@pytest.mark.parametrize(
+    "parent,child", [("overview", "tilted"), ("tilted", "before"), ("tilted", "overview")]
+)
+def test_solver_derivatives_match_finite_differences(parent, child):
+    from gloptem.geometry.solve import _Problem
+
+    rng = np.random.default_rng(33)
+    sample = simulate(TRIP, rng)
+    calibration = next(r for r in sample.records if isinstance(r, Calibration))
+    views = {a.id: view(a, calibration) for a in sample.records if isinstance(a, Acquisition)}
+    problem = _Problem(views, "overview", [], None)
+    m = true_match(sample, parent, child, rng)
+    x = rng.normal(size=problem.size)
+    _, jac = problem.match_terms(x, m)
+    columns = problem.columns(parent, child)
+
+    def derivative(f):
+        steps = np.eye(problem.size)[columns] * 0.01
+        return np.column_stack([(f(x + h) - f(x - h)) / 0.02 for h in steps])
+
+    numeric = derivative(lambda y: problem.match_terms(y, m)[0])
+    np.testing.assert_allclose(jac, numeric, atol=2e-8, rtol=1e-7)
+    centre = derivative(lambda y: problem.place(y, parent)[0] - problem.place(y, child)[0])
+    np.testing.assert_allclose(problem.centre_derivative(parent, child), centre, atol=1e-19)
+
+
+def test_sparse_map_positions_and_uncertainty_agree_with_dense_solve(monkeypatch):
+    from gloptem.geometry import solve as solver
+
+    rng = np.random.default_rng(19)
+    shots = [OVERVIEW] + [Shot(str(i), i + 1, 1e-6, HERE, alpha=i / 10) for i in range(36)]
+    sample = simulate(shots, rng, QUIET)
+    matches = [true_match(sample, "overview", str(i), rng) for i in range(36)]
+    data = [*sample.records, *matches]
+    sparse = solve(data)
+    monkeypatch.setattr(solver, "_linear_solve", np.linalg.solve)
+    dense = solve(data)
+    assert sparse.match_ids == dense.match_ids
+    for a, b in zip(sparse.placements, dense.placements, strict=True):
+        np.testing.assert_allclose(a.position, b.position, atol=1e-15)
+        np.testing.assert_allclose(a.absolute, b.absolute, atol=1e-28)
+        for x, y in zip(a.relative, b.relative, strict=True):
+            np.testing.assert_allclose(x.covariance, y.covariance, atol=1e-28)

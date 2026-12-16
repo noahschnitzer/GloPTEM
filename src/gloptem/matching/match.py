@@ -6,16 +6,22 @@ the prediction's uncertainty allows. Returns nothing unless one position is clea
 Pixel coordinates and affines follow core/models.py.
 """
 
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import numpy as np
-from scipy import ndimage, optimize
+from scipy import fft, ndimage, optimize
 from scipy.fft import next_fast_len
 
 from gloptem.core.models import Affine, Match
 
 Array = np.ndarray
+# SciPy annotates its dispatch interface rather than the arrays returned for NumPy inputs.
+rfft2 = cast(Callable[..., Array], fft.rfft2)
+irfft2 = cast(Callable[..., Array], fft.irfft2)
+Progress = Callable[[str, int, int, float | None], None]
 Contrast = Literal["same", "reversed", "either"]
 
 # Chosen on evaluate.py's tuning seeds, then checked on separate ones. Re-run it after changing any of these.
@@ -56,6 +62,7 @@ def match(
     rotation_sigma: float = np.radians(0.5),
     scale_sigma: float = 0.01,
     contrast: Contrast = "same",
+    progress: Progress | None = None,
 ) -> Attempt | None:
     """Compare two images. None if the child is too small in the parent to compare at all.
 
@@ -77,11 +84,18 @@ def match(
         compare = _match_large
     else:
         compare = _match
+
+    def report(stage, done, total, score):
+        if progress:
+            progress(f"{polarity}{stage}", done, total, score)
+
     attempts = []
+    polarity = "Same contrast · " if contrast == "either" else ""
     if contrast != "reversed":
-        attempts.append(compare(parent, child, predicted, covariance, rotation_sigma, scale_sigma))
+        attempts.append(compare(parent, child, predicted, covariance, rotation_sigma, scale_sigma, report))
     if contrast != "same":
-        negative = compare(parent, -child, predicted, covariance, rotation_sigma, scale_sigma)
+        polarity = "Reversed contrast · "
+        negative = compare(parent, -child, predicted, covariance, rotation_sigma, scale_sigma, report)
         attempts.append(replace(negative, reversed=True) if negative else None)
     found = sorted((a for a in attempts if a), key=lambda a: a.strength, reverse=True)
     if not found:
@@ -94,24 +108,34 @@ def match(
     return best
 
 
-def _match_large(parent, child, predicted, covariance, rotation_sigma, scale_sigma) -> Attempt | None:
+def _match_large(parent, child, predicted, covariance, rotation_sigma, scale_sigma, report) -> Attempt | None:
     """Decide where the child is at reduced size, then adjust the answer once at full size."""
     span = np.linalg.norm(predicted[:, :2], axis=0) * child.shape[::-1]
     k = min(int(np.ceil(span.max() / SEARCH_CHILD_PX)), int(span.min() / MIN_CHILD_PX))
-    small = _match(_shrink(parent, k), child, predicted / k, covariance / k**2, rotation_sigma, scale_sigma)
+    small = _match(
+        _shrink(parent, k), child, predicted / k, covariance / k**2, rotation_sigma, scale_sigma, report
+    )
     if small is None:
         return None
     small = replace(small, child_to_parent=small.child_to_parent * k, covariance=small.covariance * k**2)
     if small.reason:
         return small
-    full = _match(parent, child, small.child_to_parent, small.covariance, 0.0, 0.0)
+    full = _match(
+        parent,
+        child,
+        small.child_to_parent,
+        small.covariance,
+        0.0,
+        0.0,
+        lambda phase, *args: report("Full size · " + phase, *args),
+    )
     if full is None or full.reason:  # for example, too noisy at full size
         return small
     # Rivals were judged at reduced size, where the whole search area was seen.
     return replace(full, strength=small.strength, lead=small.lead)
 
 
-def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) -> Attempt | None:
+def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma, report) -> Attempt | None:
     rows, columns = child.shape
     centre = np.array([columns / 2, rows / 2])
     linear = predicted[:, :2]
@@ -138,15 +162,30 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
     def template(turn: float, stretch: float, shift: Array, every: int = 1) -> tuple[Array, Array]:
         m = (1 + stretch) * _rotation(turn) @ linear
         image, mask = _warp(reduced, step, m, centre, patch_centre + shift, patch_shape, every)
-        return np.where(mask, image, 0.0), mask
+        return image, mask
 
     # 1. Coarse: every position, at a few rotations and scales. Keep the best of these at each position.
     turns = _steps(rotation_sigma, 1.0 / half.max())
     stretches = _steps(scale_sigma, 1.0 / half.max())
     spectrum = _Spectrum(window, inside, patch_shape)
     options = [(turn, stretch) for turn in turns for stretch in stretches]
-    scores = np.stack([spectrum.correlate(*template(t, s, np.zeros(2))) for t, s in options])
-    surface, option = scores.max(axis=0), scores.argmax(axis=0)
+
+    def score(pair):
+        return spectrum.correlate(*template(pair[0], pair[1], np.zeros(2)))
+
+    # Keep only the best surface and its option indices. Limit live FFT buffers on broad searches.
+    workers = min(3, len(options), max(1, 1_500_000 // window.size))
+    surface = np.full(tuple(2 * reach[::-1] + 1), -np.inf)
+    option = np.zeros(surface.shape, dtype=int)
+    report("Rotation and scale", 0, len(options), None)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for start in range(0, len(options), workers):
+            group = options[start : start + workers]
+            results = pool.map(score, group) if workers > 1 else map(score, group)
+            for n, values in enumerate(results, start):
+                option[values > surface] = n
+                np.maximum(surface, values, out=surface)
+            report("Rotation and scale", start + len(group), len(options), float(surface.max()))
 
     # 2. Fine: adjust position, rotation and scale together to a fraction of a pixel.
     unit = np.array([1, 1, 1 / half.max(), 1 / half.max()])  # each step moves the edge about one pixel
@@ -173,6 +212,7 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
 
     peak = np.unravel_index(surface.argmax(), surface.shape)
     near = _main_peak(surface, peak)
+    report("Refining peak", 0, 1, float(surface[peak]))
     loss, fit = refine(peak, 0.01)
     dx, dy, dt, ds = fit.x * unit
     correlation = -float(fit.fun)
@@ -186,7 +226,9 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma) ->
     samples = max(4.0, mask.sum() / (4 * np.pi * NOISE_SIGMA**2))
     cov = _covariance(loss, fit.x, correlation, samples) + _spread(surface, near, peak, samples)
     rival = 0.0
-    for other in _rivals(surface, near):
+    rivals = _rivals(surface, near)
+    for index, other in enumerate(rivals):
+        report("Checking rival peaks", index, len(rivals), correlation)
         _, refit = refine(other, 0.05)  # only its score matters
         moved = np.array(other[::-1]) + refit.x[:2] - np.array(peak[::-1]) - fit.x[:2]
         if np.hypot(*moved) > 2:  # otherwise it climbed back to the same answer
@@ -327,11 +369,11 @@ def _warp(reduced: Array, step: int, m: Array, centre: Array, at: Array, shape: 
     flipped = back[::-1, ::-1]
     size = (int(np.ceil(shape[1] / every)), int(np.ceil(shape[0] / every)))
     shift: Any = offset[::-1]  # SciPy's type hints allow only a number here
-    image = ndimage.affine_transform(reduced, flipped, shift, size, order=1, mode="nearest")
-    y, x = np.indices(size)
-    u = back[0, 0] * x + back[0, 1] * y + offset[0]
-    v = back[1, 0] * x + back[1, 1] * y + offset[1]
-    mask = (u >= 0) & (v >= 0) & (u <= reduced.shape[1] - 1) & (v <= reduced.shape[0] - 1)
+    # SciPy already checks pixel bounds. A sentinel avoids rebuilding coordinate grids for
+    # every refinement step. The inputs were checked for non-finite pixels before searching.
+    image = ndimage.affine_transform(reduced, flipped, shift, size, order=1, mode="constant", cval=np.nan)
+    mask = ~np.isnan(image)
+    image[~mask] = 0
     return image, mask
 
 
@@ -369,9 +411,12 @@ def _band(image: Array, mask: Array, background: float, scale: float = 1.0) -> A
 def _ncc(a: Array, b: Array, mask: Array) -> float:
     if mask.sum() < 16:
         return 0.0
-    x, y = a[mask] - a[mask].mean(), b[mask] - b[mask].mean()
-    size = np.sqrt((x @ x) * (y @ y))
-    return float(x @ y / size) if size > 0 else 0.0
+    x, y = a[mask], b[mask]
+    x -= x.mean()
+    y -= y.mean()
+    # Avoid starting a BLAS thread team for every small inner product.
+    size = np.sqrt(np.einsum("i,i", x, x) * np.einsum("i,i", y, y))
+    return float(np.einsum("i,i", x, y) / size) if size > 0 else 0.0
 
 
 class _Spectrum:
@@ -381,21 +426,30 @@ class _Spectrum:
         self._shape: list[int] = [next_fast_len(n, real=True) or n for n in window.shape]
         self._valid = tuple(slice(0, w - p + 1) for w, p in zip(window.shape, patch[::-1], strict=True))
         self._power = float((window**2).sum())
-        self._window, self._square, self._inside = (
-            np.fft.rfft2(x, self._shape) for x in (window, window**2, inside.astype(float))
-        )
+        self._window = rfft2(window, self._shape)
+        self._square = rfft2(window**2, self._shape)
+        self._inside = None if inside.all() else rfft2(inside.astype(float), self._shape)
 
     def correlate(self, image: Array, mask: Array) -> Array:
-        t, t2, m = (np.conj(np.fft.rfft2(x, self._shape)) for x in (image, image**2, mask.astype(float)))
+        t = np.conj(rfft2(image, self._shape))
+        m = np.conj(rfft2(mask.astype(float), self._shape))
 
         def back(x) -> Array:
-            return np.fft.irfft2(x, self._shape)[self._valid]
+            return irfft2(x, self._shape)[self._valid]
 
-        n = np.maximum(back(self._inside * m), 1e-6)
-        sw, st = back(self._window * m), back(self._inside * t)
+        sw = back(self._window * m)
+        if self._inside is None:
+            # With no padding the entire template overlaps at every valid translation.
+            n = max(float(mask.sum()), 1e-6)
+            st = image.sum()
+            vt = (image**2).sum() - st**2 / n
+        else:
+            n = np.maximum(back(self._inside * m), 1e-6)
+            st = back(self._inside * t)
+            t2 = np.conj(rfft2(image**2, self._shape))
+            vt = back(self._inside * t2) - st**2 / n
         top = back(self._window * t) - sw * st / n
         vw = back(self._square * m) - sw**2 / n
-        vt = back(self._inside * t2) - st**2 / n
         size = np.sqrt(np.maximum(vw, 0) * np.maximum(vt, 0))
         usable = (n >= MIN_OVERLAP * mask.sum()) & (size > 1e-9 * max(self._power, 1e-300))
         return np.where(usable, top / np.where(usable, size, 1), -1.0)

@@ -23,11 +23,13 @@ class Watcher:
         problem: Callable[[str], None] = print,
         settle: float = 3.0,
         patience: float = 600.0,
+        progress: Callable[[str, int, str], None] | None = None,
     ):
         # The file server's clock may be a little behind.
         self._folders, self._since, self._problem = folders, since.timestamp() - 60, problem
         self._settle = settle  # seconds a file must stay the same size
         self._patience = patience  # seconds to keep trying a file that cannot be read
+        self._progress = progress
         self._seen: dict[Path, tuple[tuple, float]] = {}  # what it looked like, and since when
         self._done: dict[Path, tuple] = {}
         self._missing: set[Path] = set()
@@ -40,7 +42,9 @@ class Watcher:
     def look(self) -> Iterator[list[Recording]]:
         """Read whatever has become ready since the last look, oldest first."""
         now = time.monotonic()
-        for path, state in sorted(self._changed().items(), key=lambda item: item[1][1]):
+        changed = self._changed()
+        pending = len(changed)
+        for path, state in sorted(changed.items(), key=lambda item: item[1][1]):
             known, since = self._seen.get(path, (None, now))
             if known != state:
                 self._seen[path] = (state, now)
@@ -48,6 +52,8 @@ class Watcher:
             waited = now - since
             if waited < self._settle:
                 continue
+            if self._progress:
+                self._progress("Reading", pending, path.name)
             try:
                 if path.suffix.lower() == ".mrc" and path.stem.startswith("Velox-") and len(state) < 4:
                     raise ReadError(f"{path.name}: its .xml file has not been saved yet")
@@ -56,10 +62,23 @@ class Watcher:
                 # A large scan can keep its full size while it is still being filled in, so keep trying.
                 if waited > self._patience:
                     self._finish(path, state)
+                    pending -= 1
+                    if self._progress:
+                        self._progress("Skipped", pending, path.name)
                     self._problem(f"Gave up on {e}")
                 continue
             self._finish(path, state)
             yield recordings
+            pending -= 1
+        if self._progress:
+            if self._missing:
+                self._progress(
+                    "Folder unavailable · retrying", pending, ", ".join(p.name for p in sorted(self._missing))
+                )
+            elif pending:
+                self._progress("Waiting for files to finish writing", pending, "")
+            else:
+                self._progress("Up to date", 0, "")
 
     def _finish(self, path: Path, state: tuple) -> None:
         self._done[path] = state

@@ -13,6 +13,7 @@ Conventions
 The TypeScript types in ui/src/records.ts are generated from this file. See the README.
 """
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import uuid4
@@ -27,6 +28,19 @@ Matrix2 = tuple[Vec2, Vec2]
 Affine = tuple[tuple[float, float, float], tuple[float, float, float]]
 
 Modality = Literal["stem_image", "eds", "eels", "4dstem", "diffraction"]
+
+
+@dataclass(frozen=True)
+class Correlation:
+    """Transient status for a single image comparison, never saved as a match."""
+
+    pair: str
+    phase: str
+    done: int
+    total: int
+    score: float | None
+    seconds: float
+    outcome: str = ""
 
 
 def _now() -> datetime:
@@ -240,6 +254,9 @@ class Placement(Model):
     unreported_motion: Vec2 | None = Field(default=None, description="Slip and drift, lab frame, in metres")
     alternatives: tuple[Vec2, ...] = Field(default=(), description="Other positions that fit about as well")
     conflicting_match_ids: tuple[str, ...] = ()
+    series_anchor_id: str | None = Field(
+        default=None, description="Low-magnification image in a possible common-centre series"
+    )
 
 
 class Solution(Record):
