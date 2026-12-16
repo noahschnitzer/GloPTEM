@@ -13,12 +13,13 @@ from gloptem.core.store import Store
 def serve(store: Store, port: int, source=None, session: Path | None = None) -> None:
     import uvicorn
 
+    from gloptem.focus.view import view
     from gloptem.server.app import STATIC, create_app
 
     if not STATIC.is_dir():
         print("The interface is not built. Run `npm install && npm run build` in ui/.", file=sys.stderr)
     print(f"GloPTEM: http://127.0.0.1:{port}")
-    uvicorn.run(create_app(store, source, session), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(create_app(store, source, session, view), host="127.0.0.1", port=port, log_level="warning")
 
 
 def demo(args: argparse.Namespace) -> None:
@@ -326,9 +327,87 @@ def check(args: argparse.Namespace) -> None:
         print(read_state(microscope).model_dump_json(indent=2))
 
 
+def focus(args: argparse.Namespace) -> None:
+    """List focus points, predict the focus at a place, or test the predictions. Writes nothing."""
+    import sqlite3
+    from contextlib import closing
+
+    from gloptem.focus.check import hide_each_site, replay, summary
+    from gloptem.focus.points import collect, groups
+    from gloptem.focus.predict import SURFACES
+    from gloptem.focus.view import view
+
+    original = args.session / "session.sqlite"
+    if not original.exists():
+        sys.exit(f"No session at {args.session}")
+    with tempfile.TemporaryDirectory() as folder:  # a copy, so a session being recorded is not disturbed
+        with (
+            closing(sqlite3.connect(f"{original.resolve().as_uri()}?mode=ro", uri=True)) as source,
+            closing(sqlite3.connect(Path(folder) / "session.sqlite")) as copy,
+        ):
+            source.backup(copy)
+        store = Store(Path(folder))
+        try:
+            records = [s.record for s in store.all()]
+        finally:
+            store.close()
+
+    names = {n for r in records if r.type == "acquisition" for n in (r.id, r.name)}
+    for name in (*args.leave_out, *args.confirm):
+        if name not in names:
+            sys.exit(f"No image called {name!r} in this session")
+    points, skipped = collect(records, args.leave_out, args.confirm)
+    surface = SURFACES[args.specimen]
+    if not points:
+        sys.exit("No usable STEM images: " + "; ".join(f"{n}: {why}" for n, why in skipped.items()))
+
+    if args.at:
+        x, y = (v * 1e-6 for v in args.at)
+        found = view(records, args.leave_out, args.confirm, args.specimen, at=(x, y))
+        p = found.prediction
+        assert p is not None
+        for why in p.refused:
+            print(f"No prediction. {why}")
+        if p.defocus is not None and p.sigma is not None:
+            print(
+                f"Defocus {p.defocus * 1e9:+.1f} +- {p.sigma * 1e9:.1f} nm at {args.at[0]}, {args.at[1]} um"
+            )
+            if p.change is not None:
+                print(f"Change by {p.change * 1e9:+.1f} nm from the latest known defocus")
+            if p.depth_of_focus:
+                print(f"Depth of focus is about {p.depth_of_focus * 1e9:.1f} nm")
+            print(f"From {len(p.used)} focus points, placed by {found.positions}: {', '.join(p.used)}")
+        for warning in p.warnings:
+            print(f"Warning: {warning}")
+        if p.defocus is not None:
+            print("The uncertainty is untested on the microscope and may be too small. Confirm nearby first.")
+    elif args.check:
+        for title, trials in (
+            ("Each site hidden, and predicted from the others", hide_each_site(points, surface)),
+            ("In time order, from earlier points only", replay(points, surface)),
+        ):
+            print(title)
+            for line in summary(trials):
+                print(f"  {line}")
+    else:
+        print("group  time (UTC)  stage x, y (um)         defocus (nm)  mrad  in focus?      last image")
+        for n, group in enumerate(groups(points), 1):
+            for p in group:
+                angle = p.optics.convergence_angle
+                print(
+                    f"{n:5}  {p.time:%H:%M:%S}  {p.x * 1e6:10.3f} {p.y * 1e6:10.3f}  "
+                    f"{p.defocus * 1e9:12.1f}  "
+                    f"{f'{angle * 1e3:.1f}' if angle else '?':>4}  "
+                    f"{'yes' if p.confirmed else 'left out' if p.left_out else 'not confirmed':13}  {p.name}"
+                )
+        for name, why in skipped.items():
+            print(f"Not used: {name}: {why}")
+
+
 def setup(args: argparse.Namespace) -> None:
     import uvicorn
 
+    from gloptem.focus.view import view
     from gloptem.server.app import STATIC
     from gloptem.server.setup import create_setup_app
 
@@ -336,7 +415,10 @@ def setup(args: argparse.Namespace) -> None:
         print("Build the interface with npm ci && npm run build in ui/.", file=sys.stderr)
     print(f"GloPTEM setup at http://127.0.0.1:{args.port}")
     uvicorn.run(
-        create_setup_app(args.sessions, prepare_live), host="127.0.0.1", port=args.port, log_level="warning"
+        create_setup_app(args.sessions, prepare_live, view),
+        host="127.0.0.1",
+        port=args.port,
+        log_level="warning",
     )
 
 
@@ -401,6 +483,16 @@ def main() -> None:
     p.add_argument("session", type=Path)
     p.add_argument("--seed", type=int, default=1)
     p.set_defaults(run=simulate)
+
+    p = commands.add_parser("focus", help="predict the STEM focus at a new place; changes nothing")
+    p.add_argument("session", type=Path)
+    what = p.add_mutually_exclusive_group()
+    what.add_argument("--at", type=float, nargs=2, metavar=("X", "Y"), help="stage position in um")
+    what.add_argument("--check", action="store_true", help="test the predictions on this session")
+    p.add_argument("--specimen", choices=("lamella", "membrane"), default="lamella")
+    p.add_argument("--leave-out", action="append", default=[], metavar="IMAGE", help="was not in focus")
+    p.add_argument("--confirm", action="append", default=[], metavar="IMAGE", help="was in focus")
+    p.set_defaults(run=focus)
 
     p = commands.add_parser("check", help="read the microscope state once; read-only")
     p.add_argument("--host", required=True)

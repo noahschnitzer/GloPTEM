@@ -5,9 +5,10 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi import FastAPI, HTTPException, Query, WebSocket
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -41,14 +42,23 @@ class Hub:
         self._store = store
         self.registration: Registration | None = None
         self._listeners: set[asyncio.Queue[StoredRecord]] = set()
+        self._records: list[AnyRecord] | None = None
 
     def update_registration(self, snapshot: Registration) -> None:
         self.registration = snapshot
 
     def publish(self, record: AnyRecord) -> None:
         stored = self._store.add(record)
+        if self._records is not None:
+            self._records.append(record)
         for queue in self._listeners:
             queue.put_nowait(stored)
+
+    def records(self) -> list[AnyRecord]:
+        """A copy, safe to use in another thread. Read from disk only the first time."""
+        if self._records is None:
+            self._records = [s.record for s in self._store.all()]
+        return list(self._records)
 
     @asynccontextmanager
     async def listen(self) -> AsyncIterator[tuple[list[StoredRecord], asyncio.Queue[StoredRecord]]]:
@@ -63,9 +73,13 @@ class Hub:
 
 
 Source = Callable[[Hub], Coroutine[None, None, None]]
+Focus = Callable[..., Any]  # `view` in focus/view.py, passed in because the areas do not import each other
+Finite = Annotated[float | None, Query(allow_inf_nan=False)]
 
 
-def create_app(store: Store, source: Source | None = None, session: Path | None = None) -> FastAPI:
+def create_app(
+    store: Store, source: Source | None = None, session: Path | None = None, focus: Focus | None = None
+) -> FastAPI:
     """session: the folder to serve previews from. Without it there are none."""
     hub = Hub(store)
 
@@ -114,6 +128,25 @@ def create_app(store: Store, source: Source | None = None, session: Path | None 
     async def registration() -> Registration | None:
         """Transient worker status. Never replay an old job when viewing a saved session."""
         return hub.registration
+
+    @app.get("/api/focus")
+    async def focus_view(
+        leave_out: Annotated[list[str], Query()] = [],  # noqa: B006
+        confirm: Annotated[list[str], Query()] = [],  # noqa: B006
+        specimen: Literal["lamella", "membrane"] = "lamella",
+        group: int | None = None,
+        x: Finite = None,
+        y: Finite = None,
+        left: Finite = None,
+        bottom: Finite = None,
+        width: Annotated[float | None, Query(gt=0, allow_inf_nan=False)] = None,
+    ) -> Any:
+        """Focus points, what they cover, and the focus expected at stage x, y in metres. Saves nothing."""
+        if focus is None:
+            raise HTTPException(404, "focus prediction is not available")
+        at = None if x is None or y is None else (x, y)
+        box = None if left is None or bottom is None or width is None else (left, bottom, width)
+        return await asyncio.to_thread(focus, hub.records(), leave_out, confirm, specimen, group, at, box)
 
     @app.get("/api/previews")
     def all_previews() -> dict[str, list[str]]:

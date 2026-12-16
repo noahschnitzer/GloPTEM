@@ -1,3 +1,4 @@
+import { Focus } from "./Focus";
 import { Registration } from "./Registration";
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
@@ -288,6 +289,7 @@ export function App({settings}: {settings?: ReactNode}) {
       <Resizer width={side} onWidth={setSide} />
       <aside>
         {connected && <Registration />}
+        {connected && session && <Focus key={session.id} session={session.id} onSelect={setSelected} />}
         <section>
           <div className="section-head">
             <h2>Acquisitions</h2>

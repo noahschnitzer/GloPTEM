@@ -16,6 +16,7 @@ import uvicorn
 from gloptem.core import previews
 from gloptem.core.models import Acquisition
 from gloptem.core.store import Store
+from gloptem.focus.view import view
 from gloptem.geometry.solve import solve
 from gloptem.server.app import STATIC, create_app
 from gloptem.simulate import lamella
@@ -96,7 +97,7 @@ def run(port: int) -> None:
         folder = Path(directory)
         with closing(Store(folder, create=True)) as store:
             populate(folder, store)
-            app = create_app(store, session=folder)
+            app = create_app(store, session=folder, focus=view)
             print(f"GloPTEM · simulated data · http://{HOST}:{port}", flush=True)
             if node and reload_ui:
                 server = uvicorn.Server(uvicorn.Config(app, host=HOST, log_level="warning"))
