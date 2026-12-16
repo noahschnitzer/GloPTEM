@@ -24,8 +24,9 @@ A `Recording` holds the `Acquisition` record, functions that load its images, th
   scan artefacts. On one real scan a landmark was within 1.5 survey pixels of where the region put it.
 - **It is void if the stage moved after the survey image.** This happens in real data.
 - **Anything missing or assumed goes in `warnings`.** Never fill in a stage position or pixel size.
-- **Velox `.emd` is read with h5py.** RosettaSciIO rounds its stage positions to 1 um, and needs another package to open
-  any file with EDS in it.
+- **Velox `.emd` is read with h5py.** RosettaSciIO drops metadata stored per frame, such as DCFI measured shifts and
+  objective lens strength, which matter for Lorentz sweeps. Its standard metadata also rounds stage positions to 1 um,
+  and it needs another package to open any file with EDS in it. Agreed with the team in December 2026.
 - **EDS element maps are images of their scan,** listed after what the detectors recorded, so matching uses the
   recorded image. Velox names each map only in `Displays/ImageDisplay`. Other calculated images are kept only when
   nothing was recorded.
