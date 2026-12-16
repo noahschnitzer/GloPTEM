@@ -1,7 +1,8 @@
 import { Registration } from "./Registration";
-import { type CSSProperties, type ReactNode, useMemo, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { FLAG_COLOUR, FLAG_TEXT, type Flag, placementFlags } from "./flags";
+import { descendants, type Layer, layers } from "./layers";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
 import { SpecimenMap } from "./Map";
 import { detectorName, previewUrl, signalLabel, usePreviewList } from "./previews";
@@ -183,6 +184,18 @@ function Details(props: DetailsProps) {
   );
 }
 
+const EYE = ["M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z", "M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6Z"];
+const EYE_OFF = ["M9.9 5.2A9.6 9.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.2 3.1", "M6.6 6.6C3.7 8.5 2 12 2 12s3.6 7 10 7a9.4 9.4 0 0 0 5.4-1.6", "M9.9 9.9a3 3 0 0 0 4.2 4.2", "M2 2l20 20"];
+const INVERT = ["M7 4 3 8l4 4", "M3 8h14", "M17 12l4 4-4 4", "M21 16H7"];
+
+function Icon({ paths }: { paths: string[] }) {
+  return (
+    <svg className="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+      {paths.map((d) => <path key={d} d={d} />)}
+    </svg>
+  );
+}
+
 export function App({settings}: {settings?: ReactNode}) {
   const { state, connected } = useSession();
   const [stageOnly, setStageOnly] = useState(false);
@@ -202,6 +215,31 @@ export function App({settings}: {settings?: ReactNode}) {
   const placements = new Map(solution?.placements.map((p) => [p.acquisition_id, p]));
   const current = acquisitions.find((a) => a.id === selected);
   const flags = placementFlags(acquisitions, placements, timeline);
+
+  // The list nests each image under the smallest one that holds all of it. Hiding a branch hides what is inside.
+  const tree = useMemo(() => layers(acquisitions, placements), [state.acquisitions, solution]);
+  const [collapsed, setCollapsed] = useState(new Set<string>());
+  useEffect(() => {
+    // Open the branches above an image selected on the map, so it can be seen in the list.
+    const path = (ls: Layer[]): string[] | undefined => {
+      for (const l of ls) {
+        if (l.acquisition.id === selected) return [];
+        const below = path(l.children);
+        if (below) return [l.acquisition.id, ...below];
+      }
+    };
+    const above = path(tree) ?? [];
+    if (above.some((id) => collapsed.has(id))) setCollapsed((c) => new Set([...c].filter((id) => !above.includes(id))));
+  }, [selected, tree]);
+  const toggleShown = (ids: string[], show: boolean) =>
+    setHidden((h) => {
+      const next = new Set(h);
+      for (const id of ids) {
+        if (show) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
 
   // Linked images (simultaneous detectors) show HAADF, or their first signal, until switched in the details.
   const previewList = usePreviewList(acquisitions.map((a) => a.id));
@@ -253,29 +291,67 @@ export function App({settings}: {settings?: ReactNode}) {
         <section>
           <div className="section-head">
             <h2>Acquisitions</h2>
-            <button
-              type="button"
-              onClick={() => setHidden(hidden.size ? new Set() : new Set(acquisitions.map((a) => a.id)))}
-            >
-              {hidden.size ? "Show all" : "Hide all"}
-            </button>
+            <div className="icon-buttons">
+              <button type="button" aria-label="Show all" title="Show all" disabled={!hidden.size} onClick={() => setHidden(new Set())}>
+                <Icon paths={EYE} />
+              </button>
+              <button
+                type="button"
+                aria-label="Hide all"
+                title="Hide all"
+                disabled={acquisitions.every((a) => hidden.has(a.id))}
+                onClick={() => setHidden(new Set(acquisitions.map((a) => a.id)))}
+              >
+                <Icon paths={EYE_OFF} />
+              </button>
+              <button
+                type="button"
+                aria-label="Invert: show what is hidden and hide what is shown"
+                title="Invert"
+                onClick={() => setHidden((h) => new Set(acquisitions.filter((a) => !h.has(a.id)).map((a) => a.id)))}
+              >
+                <Icon paths={INVERT} />
+              </button>
+            </div>
           </div>
           <ul className="list">
-            {acquisitions.map((a) => {
+            {(function rows(ls: Layer[], depth: number): ReactNode[] {
+              return ls.flatMap((layer) => {
+              const { acquisition: a, children } = layer;
               const p = placements.get(a.id);
-              return (
-                <li key={a.id} className={hidden.has(a.id) ? "hidden" : undefined}>
+              const inner = descendants(layer);
+              const branch = [a.id, ...inner];
+              const shownCount = branch.filter((id) => !hidden.has(id)).length;
+              const open = !collapsed.has(a.id);
+              return [
+                <li key={a.id} className={hidden.has(a.id) ? "hidden" : undefined} style={{ "--depth": depth } as CSSProperties}>
+                  {children.length ? (
+                    <button
+                      type="button"
+                      className="twisty"
+                      aria-expanded={open}
+                      aria-label={`${open ? "Collapse" : "Expand"} the ${inner.length} images inside ${a.name}`}
+                      onClick={() =>
+                        setCollapsed((c) => {
+                          const next = new Set(c);
+                          if (!next.delete(a.id)) next.add(a.id);
+                          return next;
+                        })
+                      }
+                    >
+                      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 6.5 5 3 8.5" /></svg>
+                    </button>
+                  ) : (
+                    <span className="twisty" />
+                  )}
                   <input
                     type="checkbox"
-                    aria-label={`Show ${a.name} on the map`}
-                    checked={!hidden.has(a.id)}
-                    onChange={() =>
-                      setHidden((h) => {
-                        const next = new Set(h);
-                        if (!next.delete(a.id)) next.add(a.id);
-                        return next;
-                      })
-                    }
+                    aria-label={inner.length ? `Show ${a.name} and the ${inner.length} images inside it on the map` : `Show ${a.name} on the map`}
+                    checked={shownCount === branch.length}
+                    ref={(box) => {
+                      if (box) box.indeterminate = shownCount > 0 && shownCount < branch.length;
+                    }}
+                    onChange={() => toggleShown(branch, shownCount < branch.length)}
                   />
                   <button type="button" aria-pressed={a.id === selected} onClick={() => setSelected(a.id)}>
                     <span className="name" title={a.name}>{a.name}</span>
@@ -287,10 +363,13 @@ export function App({settings}: {settings?: ReactNode}) {
                       </span>
                     )}
                     <small>{p ? supportLabel(p) : "Not placed"}</small>
+                    {!open && <small className="count">+{inner.length}</small>}
                   </button>
-                </li>
-              );
-            })}
+                </li>,
+                ...(open ? rows(children, depth + 1) : []),
+              ];
+              });
+            })(tree, 0)}
           </ul>
         </section>
         {current && (

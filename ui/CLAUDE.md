@@ -13,6 +13,7 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/symbols.tsx` | Shape of each modality, for the map, the list and the key |
 | `src/previews.ts` | Fetching previews from the server, and naming their detectors |
 | `src/flags.ts` | Placement warnings, read from the records |
+| `src/layers.ts` | Nesting images in the list by which image holds all of another |
 | `src/packing.ts` | Which nearby images of a similar size pack into one circle |
 | `src/Packs.tsx` | The circles, and the ring of thumbnails a circle opens into |
 | `src/Thumbnail.tsx` | A preview turned the way the map draws it |
