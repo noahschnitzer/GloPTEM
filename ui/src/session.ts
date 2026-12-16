@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useApi } from "./api";
-import type { Acquisition, Match, Note, Event as SessionEvent, Session, Solution, StoredRecord } from "./records";
+import type { Acquisition, GridPlan, Match, Note, Event as SessionEvent, Session, Solution, StoredRecord } from "./records";
 
 export interface SessionState {
   session?: Session;
@@ -13,9 +13,11 @@ export interface SessionState {
   groups: Map<string, string>;
   /** What a person said about a match, by match id */
   verdicts: Map<string, boolean>;
+  /** Grids planned over images, oldest first */
+  grids: GridPlan[];
 }
 
-const EMPTY: SessionState = { acquisitions: [], matches: [], timeline: [], removed: new Set(), groups: new Map(), verdicts: new Map() };
+const EMPTY: SessionState = { acquisitions: [], matches: [], timeline: [], removed: new Set(), groups: new Map(), verdicts: new Map(), grids: [] };
 
 function add(state: SessionState, { record }: StoredRecord): SessionState {
   switch (record.type) {
@@ -40,6 +42,8 @@ function add(state: SessionState, { record }: StoredRecord): SessionState {
       }
       return { ...state, removed, groups };
     }
+    case "grid_plan":
+      return { ...state, grids: [...state.grids, record] };
     case "note":
     case "event":
       return { ...state, timeline: [...state.timeline, record] };
@@ -120,6 +124,10 @@ export const searchInBox = (base: string, image: string, box: [[number, number],
 /** Save a comment, about an image or about the session. It comes back as a note. */
 export const comment = (base: string, text: string, image: string | undefined, author: string) =>
   post(`${base}/notes`, { text, acquisition_id: image, author: author || "Operator" });
+
+/** Plan a grid of cells over one image. Nothing is imaged. */
+export const planGrid = (base: string, grid: { parent_id: string; rows: number; columns: number; overlap: number; pixels: number; dwell_time: number }, author: string) =>
+  post(`${base}/grids`, { ...grid, author: author || "Operator" });
 
 async function post(url: string, body: object): Promise<string | undefined> {
   try {

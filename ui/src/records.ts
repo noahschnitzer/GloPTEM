@@ -21,6 +21,7 @@ export interface StoredRecord {
     | Match
     | MatchDecision
     | ImageDecision
+    | GridPlan
     | Solution;
 }
 export interface Session {
@@ -237,6 +238,56 @@ export interface ImageDecision {
   group: string | null;
   author: string;
   reason: string;
+}
+/**
+ * Cells to image over one image, each with more pixels, to join into a wider view than any one image.
+ *
+ * Neighbouring cells overlap, so that each can be matched with the next. Cells are taken row by row, each
+ * row in the same direction.
+ */
+export interface GridPlan {
+  id: string;
+  recorded_at: string;
+  type: "grid_plan";
+  parent_id: string;
+  rows: number;
+  columns: number;
+  /**
+   * Fraction of a cell shared with each neighbour
+   */
+  overlap: number;
+  /**
+   * Pixels across each cell
+   */
+  pixels: number;
+  dwell_time: number;
+  /**
+   * Width of each cell on the specimen, metres
+   */
+  field_of_view: number;
+  /**
+   * @minItems 1
+   */
+  cells: [GridCell, ...GridCell[]];
+  author: string;
+}
+/**
+ * One cell of a grid, as a square in its parent's pixels. Rows go down and columns across the parent.
+ */
+export interface GridCell {
+  row: number;
+  column: number;
+  /**
+   * In the parent's pixels
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  centre: [number, number];
+  /**
+   * Width and height, in the parent's pixels
+   */
+  size: number;
 }
 /**
  * Placements of everything so far. The highest version is current; older ones are kept.

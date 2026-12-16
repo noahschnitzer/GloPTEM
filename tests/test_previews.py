@@ -125,3 +125,24 @@ def test_levels_preserve_extremes_before_per_image_clipping(tmp_path):
     values = red.astype(float) * 256 + green
     restored = info["minimum"] + values * (info["maximum"] - info["minimum"]) / 65535
     assert np.all(alpha == 255) and np.allclose(restored, original, atol=0.1)
+
+
+def test_tiles_join_back_into_the_image_they_were_cut_from():
+    from scipy import ndimage
+
+    from gloptem.capture.stitch import stitch
+
+    rng = np.random.default_rng(4)
+    whole = ndimage.gaussian_filter(rng.normal(size=(300, 400)), 3)
+    pixel = 2e-9
+    tiles = []
+    for top, left in [(0, 0), (0, 180), (130, 0), (130, 180)]:  # 220 square, sharing 40 pixels each way
+        tile = whole[top : top + 170, left : left + 220]
+        affine = np.array([[pixel, 0, left * pixel], [0, -pixel, -top * pixel]])  # y up the specimen
+        tiles.append((tile, affine))
+    joined, to_specimen = stitch(tiles, pixel)
+    assert joined.shape == (300, 400)
+    assert to_specimen == pytest.approx(np.array([[pixel, 0, 0], [0, -pixel, 0]]))
+    np.testing.assert_allclose(joined, whole, atol=1e-9)
+    corners, _ = stitch([tiles[0], tiles[3]], pixel)
+    assert np.isnan(corners[200, 50]) and corners[50, 50] == pytest.approx(whole[50, 50])  # nothing covers it

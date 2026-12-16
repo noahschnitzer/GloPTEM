@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.11",
+    "tifffile>=2023.7",  # writes stitched grids; already needed by rosettasciio[tiff]
     "h5py>=3.10",
     "rosettasciio[hdf5,tiff]>=0.16",
     "pydantic>=2.7",

@@ -6,6 +6,7 @@ Turns what the microscope reported, and the matches, into positions on the speci
 |---|---|
 | `model.py` | `place` gives one image's position for a known motion. PLAN.md, "Forward model", has the formula |
 | `solve.py` | `solve` fits all images together into a `Solution`. `predicted_match` tells the matcher where to look |
+| `grid.py` | `plan_grid` lays square, overlapping cells over an image as a `GridPlan`. `taken` says which image was taken for which cell |
 
 ## Using it
 

@@ -487,3 +487,80 @@ def test_a_box_drawn_on_the_map_is_searched_and_only_there(session, tmp_path, mo
     assert np.hypot(*(np.array(placed["close"].position) - made.centres["close"])) < 5e-9
     assert match_in_box(records, tmp_path, "close", box(20e-6, 0)).startswith("No image wide enough")
     assert match_in_box(records, tmp_path, "overview", box(0, 0)).startswith("No image wide enough")
+
+
+def test_a_grid_taken_cell_by_cell_is_joined_without_seams(tmp_path):
+    """A 3 x 3 grid over a coarse, noisy overview, each cell landing tens of nanometres off its aim.
+
+    Matched only in the overview, neighbours are pixels apart where they meet. Joined through their overlaps,
+    they meet to a small fraction of a pixel.
+    """
+    from gloptem.capture.stitch import stitch
+    from gloptem.geometry.grid import plan_grid
+    from gloptem.simulate.lamella import Truth
+
+    overview = Shot("overview", 0, 4e-6, (0.0, 0.0), 256)  # 16 nm pixels; the cells' are 1.5 nm
+    truth = Truth(backlash=30e-9)
+    alone = simulate([overview], np.random.default_rng(3), truth)
+    wide = next(r for r in alone.records if isinstance(r, Acquisition))
+    plan = plan_grid(wide, 3, 3, 0.15, 512, 2e-6, "test", region=(0.2, 0.2, 0.6, 0.6))
+    aims = [alone.transforms["overview"] @ [*c.centre, 1] for c in plan.cells]  # the map is the specimen here
+    shots = [overview] + [
+        Shot(f"cell-{c.row}-{c.column}", 2 + k, plan.field_of_view, tuple(aim), 512)
+        for k, (c, aim) in enumerate(zip(plan.cells, aims, strict=True))
+    ]
+    made = simulate(shots, np.random.default_rng(3), truth)
+    np.testing.assert_allclose(made.transforms["overview"], alone.transforms["overview"])
+    cells = [s.name for s in shots[1:]]
+
+    def run(joined: bool):
+        def picture(a):
+            noise = 1.0 if a.id == "overview" else 0.15
+            return lambda: render(
+                made.transforms[a.id], a.shape[0], 1, np.random.default_rng(len(a.id)), noise
+            )
+
+        recordings = {
+            a.id: Recording(a, {"HAADF": picture(a)}) for a in made.records if isinstance(a, Acquisition)
+        }
+        records = []
+        pipeline = Pipeline(tmp_path / str(joined), records.append)
+        pipeline.note(next(r for r in made.records if r.type == "calibration"))
+        pipeline.add([recordings["overview"]])
+        if joined:
+            pipeline.note(plan)
+        for name in cells:
+            pipeline.add([recordings[name]])
+        assert pipeline.solution is not None
+        placed = {p.acquisition_id: np.array(p.pixel_to_specimen) for p in pipeline.solution.placements}
+        return records, recordings, placed
+
+    def seams(placed):
+        """How far a cell's pixels near a neighbour land from where they should, in the neighbour's pixels."""
+
+        def lands(a, b, point):
+            return (np.linalg.inv(np.vstack([a, [0, 0, 1]])) @ np.vstack([b, [0, 0, 1]]) @ [*point, 1])[:2]
+
+        pairs = [((r, c), (r, c + 1), (40, 256)) for r in range(3) for c in range(2)]
+        pairs += [((r, c), (r + 1, c), (256, 40)) for r in range(2) for c in range(3)]
+        found = []
+        for (r0, c0), (r1, c1), point in pairs:
+            a, b = f"cell-{r0}-{c0}", f"cell-{r1}-{c1}"
+            wrong = lands(placed[a], placed[b], point) - lands(made.transforms[a], made.transforms[b], point)
+            found.append(np.hypot(*wrong))
+        return np.array(found)
+
+    _, _, alone_placed = run(joined=False)
+    assert seams(alone_placed).max() > 1  # pixels: the overview alone is not enough
+
+    records, recordings, placed = run(joined=True)
+    joins = {(m.parent_id, m.child_id) for m in records if isinstance(m, Match) and m.parent_id != "overview"}
+    assert len(joins) == 12  # every pair of neighbours, across and down
+    assert seams(placed).max() < 0.1
+
+    tiles = [(recordings[n].images["HAADF"](), placed[n]) for n in cells]
+    joined, _ = stitch(tiles, plan.field_of_view / plan.pixels)
+    rows, columns = joined.shape
+    span = 512 * (3 - 2 * 0.15)  # three cells sharing two strips; the cells are turned a little on the map
+    assert rows == pytest.approx(span, abs=100) and columns == pytest.approx(span, abs=100)
+    assert not np.isnan(joined[rows // 4 : -rows // 4, columns // 4 : -columns // 4]).any()

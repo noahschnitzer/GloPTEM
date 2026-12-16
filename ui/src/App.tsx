@@ -4,7 +4,7 @@ import { Corrections } from "./Corrections";
 import { Check, Groups, Incomplete, Removed, Selection } from "./Curate";
 import { Export } from "./Export";
 import { Focus } from "./Focus";
-import { type Correlation, Manual, Registration, type Tool, useRegistration } from "./Registration";
+import { type Correlation, Grid, Manual, Registration, type Tool, useRegistration } from "./Registration";
 import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { FLAG_COLOUR, FLAG_TEXT, type Flag, isIncomplete, placementFlags, scannedPercent } from "./flags";
@@ -707,6 +707,7 @@ export function App({settings}: {settings?: ReactNode}) {
         tool={tool}
         onTool={setTool}
         onMenu={(id, x, y) => (id ? imageMenu(id, x, y) : mapMenu(x, y))}
+        grid={state.grids.at(-1)}
       />
       {!viewing && replay && (
         <Replay frames={frames} moments={timeline.map((t) => ({ id: t.id, time: t.time, label: t.type === "note" ? `Note: ${t.text}` : `${t.kind}: ${t.detail}` }))} span={span} onSpan={setSpan} playing={playing} onPlay={setPlaying} onHide={() => showReplay(false)} colourOf={colourOf} />
@@ -948,6 +949,9 @@ export function App({settings}: {settings?: ReactNode}) {
               {...{ tool, author }}
               onTool={setTool}
             />
+          )}
+          {connected && solution && (
+            <Grid image={acquisitions.find((a) => a.id === selected)} plan={state.grids.at(-1)} author={author} />
           )}
           <Corrections {...{ acquisitions, placements, colourOf, selected }} onSelect={tap} />
         </div>

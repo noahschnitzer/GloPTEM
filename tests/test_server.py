@@ -5,6 +5,7 @@ import json
 import urllib.error
 import urllib.request
 from contextlib import asynccontextmanager
+from functools import partial
 
 import pytest
 import uvicorn
@@ -311,5 +312,62 @@ def test_a_box_search_is_saved_as_an_accepted_match_or_says_why_not(tmp_path):
             assert len(found) == 1 and [d.match_id for d in accepted] == [found[0].id]
             near = next(p for p in hubs[0].solution().placements if p.acquisition_id == "near")
             assert near.support == "matched"
+
+    asyncio.run(run())
+
+
+def test_a_grid_is_planned_over_an_image_and_saved(tmp_path):
+    from gloptem.geometry.grid import plan_grid
+
+    stage = {"x": 0.0, "y": 0.0, "alpha": 0.0, "beta": 0.0}
+    wide = Acquisition(
+        id="wide", name="Wide", modality="stem_image", scan_system="Velox", route="simulated",
+        shape=(1000, 1000), pixel_size=(4e-9, 4e-9), stage=stage, optics={}, state_match="embedded",
+        time_start="2027-01-20T10:00:00Z",
+    )  # fmt: skip
+    blind = wide.model_copy(update={"id": "blind", "pixel_size": None})
+
+    async def run():
+        hubs = []
+
+        async def source(hub):
+            hub.publish(wide)
+            hub.publish(blind)
+            hubs.append(hub)
+
+        async with running(tmp_path, source, grid=plan_grid) as address:
+            while not hubs:
+                await asyncio.sleep(0.01)
+
+            def post(body, origin="http://127.0.0.1"):
+                grid = {"parent_id": "wide", "rows": 2, "columns": 3, "overlap": 0.15, "pixels": 2048}
+                request = urllib.request.Request(
+                    f"http://{address}/api/grids",
+                    json.dumps({"author": "test", **grid, "dwell_time": 2e-6, **body}).encode(),
+                    {"Content-Type": "application/json", "Origin": origin},
+                )
+                try:
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        return response.status, json.loads(response.read())
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read())["detail"]
+
+            send = partial(asyncio.to_thread, post)
+            assert (await send({}, "http://example.com"))[0] == 403
+            assert (await send({"parent_id": "other"}))[0] == 404
+            assert (await send({"rows": 50}))[0] == 422  # too many to be meant
+            assert await send({"parent_id": "blind"}) == (
+                422,
+                "a grid needs an image with a known pixel size",
+            )
+            assert not [r for r in hubs[0].records() if r.type == "grid_plan"]
+            status, plan = await send({})
+            assert (
+                status == 200
+                and len(plan["cells"]) == 6
+                and plan["field_of_view"]
+                == pytest.approx(4e-9 * 1000 / (2 - 0.15))  # two rows decide the size
+            )
+            assert [r.id for r in hubs[0].records() if r.type == "grid_plan"] == [plan["id"]]
 
     asyncio.run(run())

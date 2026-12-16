@@ -187,3 +187,24 @@ test("from the Registration tab, an image is moved by hand, registered near ther
   await expect(box).toBeHidden();
   await expect(manual.getByRole("button", { name: "Register in a box" })).toHaveAttribute("aria-pressed", "false");
 });
+
+test("a grid is planned over the selected image from the Registration tab", async ({ page }) => {
+  let sent: Record<string, unknown> | undefined;
+  await page.route("**/api/grids", async (r) => {
+    sent = r.request().postDataJSON();
+    await r.fulfill({ status: 422, json: { detail: "a grid needs an image with a known pixel size" } });
+  });
+  await page.getByRole("tab", { name: "Registration" }).click();
+  const grid = page.locator("section.grid-plan");
+  await expect(grid.getByRole("button", { name: "Plan grid" })).toBeDisabled();
+  await page.getByRole("tab", { name: "General" }).click();
+  await page.getByRole("button", { name: /^Matched to the overview/ }).click(); // any image can be divided
+  await page.getByRole("tab", { name: "Registration" }).click();
+  await grid.getByLabel("Rows").fill("4");
+  await grid.getByLabel("Overlap %").fill("20");
+  await expect(grid).toContainText("12 cells, at least 101 s of scanning"); // 4 x 3 cells of 2048² at 2 µs
+  await grid.getByRole("button", { name: "Plan grid" }).click();
+  await expect(grid.getByRole("alert")).toHaveText("a grid needs an image with a known pixel size");
+  expect(sent).toMatchObject({ parent_id: "matched", rows: 4, columns: 3, overlap: 0.2, pixels: 2048 });
+  expect(sent!.dwell_time as number).toBeCloseTo(2e-6, 12);
+});

@@ -21,6 +21,7 @@ from gloptem.core.models import (
     ClockOffset,
     Correlation,
     Event,
+    GridPlan,
     ImageDecision,
     Match,
     MatchDecision,
@@ -233,6 +234,10 @@ class Teller:
             return entry("decision", r.text, f"comment by {r.author}{on}", *about)
         if isinstance(r, Solution):
             return self._solution(r)
+        if isinstance(r, GridPlan):
+            text = f"{r.author} planned a {r.rows} × {r.columns} grid on {self._name(r.parent_id)}"
+            detail = f"{len(r.cells)} cells of {r.pixels} pixels, {r.overlap:.0%} shared with each neighbour"
+            return entry("decision", text, detail, r.parent_id)
         return self._reading(r)
 
     def _solution(self, r: Solution) -> list[Entry]:

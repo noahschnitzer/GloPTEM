@@ -53,6 +53,7 @@ To choose another location or port, run `gloptem setup --sessions ./sessions --p
 | `gloptem live <session> --host <scope-ip> --watch <folder>` | Follow a session as it happens. Read-only, but have the operator present |
 | `gloptem import <session> <files or folders>` | Make a session from `.emd`, `.dm4`, `.dm3`, `.mrc` and other files |
 | `gloptem simulate <session>` | Save a made-up session with a tilt and a slip, matched and solved. Takes about 30 seconds |
+| `gloptem stitch <session>` | Join the cells of the session's latest grid into one TIFF in the session folder. `--out` chooses the file |
 | `gloptem focus <session>` | List where the focus was set. `--at X Y` predicts the defocus at a stage position in um; `--check` tests the predictions |
 | `gloptem check --host <scope-ip>` | Read the microscope state once. Read-only, but have the operator present |
 
@@ -161,6 +162,10 @@ Nothing here deletes a file or a record, and everything can be undone.
   **Move**, then drag it on the map to where it belongs. **Register near here** then matches it again, only in an area
   twice its size around that place. **Register in a box** matches it only inside a box you drag on the map. Each
   replaces the image's earlier placement.
+- **Grid**, in the Registration tab, divides the selected image into rows and columns of overlapping cells, to image
+  each with more pixels. **Plan grid** draws the cells on the map; it images nothing. Take each cell as usual, and
+  GloPTEM matches it in the image it divides and with its neighbours, so they meet without seams.
+  `gloptem stitch <session>` then joins them into one TIFF, from the raw files, saving where each pixel lies.
 - **Incomplete scans:** a scan stopped early has an orange outline on the map, and the list shows how much of it was
   scanned. **Remove all** above the list removes every one. To have it done automatically, choose **Remove incomplete images** in the advanced settings, or add `--remove-incomplete` to
   `gloptem import` or `gloptem live`. A session imported before this was added has to be imported again to find them.

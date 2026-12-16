@@ -364,3 +364,37 @@ def test_an_image_placed_by_hand_goes_where_the_person_put_it():
     assert undone["before"].support == "predicted"
     assert undone["before"].position == pytest.approx(before.position, abs=1e-12)
     assert match_by_hand(given, "overview", "nothing", put, 5e-9) is None
+
+
+def test_a_grid_covers_its_image_with_cells_that_overlap_by_the_amount_asked():
+    from gloptem.core.models import Optics
+    from gloptem.geometry.grid import cell_to_parent, plan_grid
+
+    parent = Acquisition(
+        id="wide", name="Wide", time_start="2027-01-20T10:00:00Z", modality="stem_image", scan_system="Velox",
+        route="simulated", shape=(1000, 1000), pixel_size=(4e-9, 4e-9),
+        stage=StagePosition(x=0, y=0, alpha=0), optics=Optics(), state_match="embedded",
+    )  # fmt: skip
+    plan = plan_grid(parent, 3, 4, 0.2, 2048, 2e-6, "test")
+    size = 1000 / (3 - 2 * 0.2)  # three rows down 1000 pixels, each sharing a fifth with the next
+    assert [c.size for c in plan.cells] == pytest.approx([size] * 12)
+    assert plan.field_of_view == pytest.approx(size * 4e-9)
+    assert [(c.row, c.column) for c in plan.cells[:5]] == [
+        (0, 0),
+        (0, 1),
+        (0, 2),
+        (0, 3),
+        (1, 0),
+    ]  # row by row
+    tops = [plan.cells[k].centre[1] - size / 2 for k in (0, 4, 8)]
+    assert tops[0] == pytest.approx(0) and tops[-1] + size == pytest.approx(1000)
+    assert np.diff(tops) == pytest.approx([size * 0.8] * 2)
+    middles = [c.centre[0] for c in plan.cells[:4]]
+    assert np.mean(middles) == pytest.approx(
+        500
+    )  # four columns are wider than the image, so they hang over evenly
+    assert np.diff(middles) == pytest.approx([size * 0.8] * 3)
+    corners = cell_to_parent(plan.cells[0], 2048) @ [[0, 2048], [0, 2048], [1, 1]]
+    np.testing.assert_allclose(corners.T, [[500 - size * 1.7, 0], [500 - size * 0.7, size]], atol=1e-9)
+    with pytest.raises(ValueError):
+        plan_grid(parent.model_copy(update={"pixel_size": None}), 2, 2, 0.1, 512, 1e-6, "test")

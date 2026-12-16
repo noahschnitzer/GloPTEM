@@ -17,7 +17,7 @@ import type { Tool } from "./Registration";
 import { placeByHand, searchInBox } from "./session";
 import { type Member, Packs } from "./Packs";
 import { usePreviewImages } from "./previews";
-import type { Acquisition, Match, Placement, Solution } from "./records";
+import type { Acquisition, GridPlan, Match, Placement, Solution } from "./records";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { icon, type Kind, Shape } from "./symbols";
 import { inside } from "./layers";
@@ -31,6 +31,7 @@ interface Item {
   centre: Point;
   uncertainty: Point[];
   alternatives: Quad[]; // the outline moved to each other position that fits about as well
+  toMap: ((x: number, y: number) => Point) | null; // its pixels to the map
 }
 
 const UM = 1e6; // the map is drawn in micrometres
@@ -66,15 +67,16 @@ function toItem(acquisition: Acquisition, placement: Placement, blend: number): 
   const affine = mix(placement.pixel_to_specimen, placement.stage_pixel_to_specimen, blend);
   const centre: Point = [position[0] * UM, position[1] * UM];
   let outline: Quad | null = null;
+  let toMap: Item["toMap"] = null;
   if (affine && acquisition.shape) {
     const [[a, b, tx], [c, d, ty]] = affine;
     const [w, h] = acquisition.shape;
-    const toMap = (x: number, y: number): Point => [(a * x + b * y + tx) * UM, (c * x + d * y + ty) * UM];
+    toMap = (x: number, y: number): Point => [(a * x + b * y + tx) * UM, (c * x + d * y + ty) * UM];
     outline = [toMap(0, 0), toMap(w, 0), toMap(w, h), toMap(0, h)];
   }
   const shifted = (to: Point): Quad => outline!.map(([x, y]) => [x + to[0] * UM - centre[0], y + to[1] * UM - centre[1]]) as Quad;
   const alternatives = outline && blend === 0 ? placement.alternatives.map((a) => shifted(a as Point)) : [];
-  return { acquisition, placement, outline, centre, uncertainty: ellipse(centre, placement.absolute), alternatives };
+  return { acquisition, placement, outline, centre, uncertainty: ellipse(centre, placement.absolute), alternatives, toMap };
 }
 
 /** Whether a point lies inside a drawn outline, which is always convex. */
@@ -390,11 +392,13 @@ interface Props {
   parentOf?: Map<string, string>;
   /** Back, forward or up a level, each time a new object is given */
   nav?: { to: Nav };
+  /** The latest grid planned, drawn over the image it divides */
+  grid?: GridPlan;
 }
 
 export type Nav = "back" | "forward" | "up";
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, onTap, signals, hidden, backdrop, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author, tool, onTool, onMenu, parentOf, nav }: Props) {
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, onTap, signals, hidden, backdrop, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author, tool, onTool, onMenu, parentOf, nav, grid }: Props) {
   const base = useApi();
   const box = useRef<HTMLDivElement>(null);
   const pointer = useRef<Point | undefined>(undefined); // where the pointer is on the map, in micrometres
@@ -735,6 +739,14 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     onTap(marker ?? imageAt(at));
   };
 
+  // The grid's cells move with the image they divide.
+  const divided = grid && items.find((i) => i.acquisition.id === grid.parent_id)?.toMap;
+  const cells: Quad[] = divided
+    ? grid.cells.map(({ centre: [x, y], size }) => {
+        const h = size / 2;
+        return [divided(x - h, y - h), divided(x + h, y - h), divided(x + h, y + h), divided(x - h, y + h)];
+      })
+    : [];
   const layers = [
     ...(survey && !coverage && image(survey)
       ? [new ContrastLayer({
@@ -888,6 +900,17 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     ...(held && moved && image(held)
       ? [new ContrastLayer({ id: "held", image: image(held)!.bitmap, ...transform(path(held)!), bounds: [moved[3], moved[0], moved[1], moved[2]], opacity: 0.75 })]
       : []),
+    new PolygonLayer<Quad, PathStyleExtensionProps<Quad>>({
+      id: "grid-cells",
+      data: cells,
+      getPolygon: (q) => q,
+      filled: false,
+      getLineColor: [240, 200, 90, 220],
+      getLineWidth: 1.5,
+      lineWidthUnits: "pixels",
+      getDashArray: [4, 3],
+      extensions: [new PathStyleExtension({ dash: true })],
+    }),
     new PolygonLayer<Quad, PathStyleExtensionProps<Quad>>({
       id: "search-box",
       data: boxing?.from && boxing.to ? [[boxing.from, [boxing.to[0], boxing.from[1]], boxing.to, [boxing.from[0], boxing.to[1]]] as Quad] : [],

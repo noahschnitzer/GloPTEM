@@ -46,6 +46,10 @@ person's latest placement stands alone.
 with `match_in_box` in `pipeline.py` reading the raw files in a thread. A match found replaces the image's earlier ones in
 the same way; none found is a 422 that says why.
 
+`POST /api/grids` saves a `GridPlan` over one image, laid out by `plan_grid` from `geometry/grid.py`, passed in as
+`grid`. It only plans: nothing is imaged. A live session's pipeline then joins the cells it is given through their
+overlaps.
+
 ## Focus
 
 `GET /api/focus` runs the function passed to `create_app` in a thread, on `Hub.records()`. It saves nothing. The answer

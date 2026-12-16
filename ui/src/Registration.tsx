@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useApi } from "./api";
-import type { Acquisition } from "./records";
-import { searchInBox } from "./session";
+import { formatLength } from "./format";
+import type { Acquisition, GridPlan } from "./records";
+import { planGrid, searchInBox } from "./session";
 
 export type Correlation = {
   pair: string;
@@ -187,6 +188,43 @@ export function Manual({ image, reference, tool, author, onTool }: { image?: Acq
           title="Register it again, only in an area twice its size around where it is now">{busy ? "Registering…" : "Register near here"}</button>
         <button type="button" disabled={!usable || busy} aria-pressed={tool === "box"} onClick={() => onTool(tool === "box" ? undefined : "box")}
           title="Draw a box on the map, and register the image only inside it">Register in a box</button>
+      </div>
+      {problem && <small role="alert">{problem}</small>}
+    </section>
+  );
+}
+
+/** Divide the selected image into cells, to image each with more pixels and join them into one wider view. */
+export function Grid({ image, plan, author }: { image?: Acquisition; plan?: GridPlan; author: string }) {
+  const base = useApi();
+  const [grid, setGrid] = useState({ rows: 3, columns: 3, overlap: 15, pixels: 2048, dwell: 2 });
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const set = (key: keyof typeof grid) => (e: { target: { value: string } }) => setGrid({ ...grid, [key]: Number(e.target.value) });
+  const cells = grid.rows * grid.columns;
+  const seconds = cells * grid.pixels ** 2 * grid.dwell * 1e-6; // scan time alone; flyback adds more
+  const shown = plan && plan.parent_id === image?.id ? plan : undefined;
+  const save = async () => {
+    setBusy(true);
+    const { rows, columns, overlap, pixels, dwell } = grid;
+    setProblem((await planGrid(base, { parent_id: image!.id, rows, columns, overlap: overlap / 100, pixels, dwell_time: dwell * 1e-6 }, author)) ?? undefined);
+    setBusy(false);
+  };
+  return (
+    <section className="grid-plan">
+      <h2>Grid</h2>
+      <small className="hint">{image ? <>Divide <strong>{image.name}</strong> into cells, each imaged with more pixels.</> : "Select an image to divide into a grid."}</small>
+      <div className="grid-fields">
+        <label>Rows <input type="number" min={1} max={20} value={grid.rows} onChange={set("rows")} /></label>
+        <label>Columns <input type="number" min={1} max={20} value={grid.columns} onChange={set("columns")} /></label>
+        <label>Overlap % <input type="number" min={5} max={40} value={grid.overlap} onChange={set("overlap")} /></label>
+        <label>Pixels <input type="number" min={256} max={16384} step={256} value={grid.pixels} onChange={set("pixels")} /></label>
+        <label>Dwell µs <input type="number" min={0.1} max={1000} step={0.1} value={grid.dwell} onChange={set("dwell")} /></label>
+      </div>
+      <small>{cells} cells, at least {seconds < 120 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`} of scanning</small>
+      {shown && <small>Planned: cells {formatLength(shown.field_of_view)} across, pixels {formatLength(shown.field_of_view / shown.pixels)}</small>}
+      <div className="manual-buttons">
+        <button type="button" disabled={!image || busy} onClick={save}>{shown ? "Plan again" : "Plan grid"}</button>
       </div>
       {problem && <small role="alert">{problem}</small>}
     </section>

@@ -27,6 +27,7 @@ from gloptem.core.models import (
     Acquisition,
     AnyRecord,
     Correlation,
+    GridPlan,
     ImageDecision,
     Match,
     MatchDecision,
@@ -128,6 +129,7 @@ Focus = Callable[..., Any]  # `view` in focus/view.py, passed in because the are
 Resolve = Callable[[list[AnyRecord]], Solution | None]  # `resolve` in pipeline.py
 ByHand = Callable[..., Match | None]  # `match_by_hand` in geometry/solve.py
 Search = Callable[..., Match | str]  # `match_in_box` in pipeline.py: the match, or why there is none
+Grid = Callable[..., GridPlan]  # `plan_grid` in geometry/grid.py
 Raw = Callable[..., np.ndarray | None]  # `raw_image` in pipeline.py: None if the raw file is not here
 Decision = Annotated[ImageDecision | MatchDecision, Body(discriminator="type")]
 
@@ -160,6 +162,18 @@ class Comment(Model):
     author: str
 
 
+class GridRequest(Model):
+    """A person divides one image into cells, to image each with more pixels and join them."""
+
+    parent_id: str
+    rows: int = Field(ge=1, le=20)
+    columns: int = Field(ge=1, le=20)
+    overlap: float = Field(ge=0.05, le=0.4)
+    pixels: int = Field(ge=256, le=16384)
+    dwell_time: float = Field(gt=0, le=1e-3)
+    author: str
+
+
 class HandPlacement(Model):
     """A person put the middle of one image at a place on another."""
 
@@ -183,6 +197,7 @@ def create_app(
     watched: Sequence[Path] = (),
     search: Search | None = None,
     raw: Raw | None = None,
+    grid: Grid | None = None,
 ) -> FastAPI:
     """session: the folder to serve previews from. Without it there are none. watched: where raw files are."""
     hub = Hub(store, ActivityLog(session))
@@ -292,6 +307,24 @@ def create_app(
                 raise HTTPException(404, "That image cannot be placed there.")
             earlier = replaced(hub.records(), hand.acquisition_id, hand.author)
             await act_on(*earlier, match, MatchDecision(match_id=match.id, accepted=True, author=hand.author))
+
+    @app.post("/api/grids")
+    async def plan(request: Request, wanted: GridRequest) -> GridPlan:
+        """Save a grid of cells over one image. Nothing is imaged: this is only the plan."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        parent = next(
+            (r for r in hub.records() if isinstance(r, Acquisition) and r.id == wanted.parent_id), None
+        )
+        if not grid or parent is None:
+            raise HTTPException(404, "That image is not in this session.")
+        try:
+            made = grid(parent, **wanted.model_dump(exclude={"parent_id"}))
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+        async with deciding:
+            await act_on(made)
+        return made
 
     @app.post("/api/searches")
     async def search_box(request: Request, wanted: BoxSearch) -> None:
