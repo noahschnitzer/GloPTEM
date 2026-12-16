@@ -11,7 +11,17 @@
 export interface StoredRecord {
   seq: number;
   record:
-    Session | ClockOffset | Calibration | StateSample | Acquisition | Event | Note | Match | MatchDecision | Solution;
+    | Session
+    | ClockOffset
+    | Calibration
+    | StateSample
+    | Acquisition
+    | Event
+    | Note
+    | Match
+    | MatchDecision
+    | ImageDecision
+    | Solution;
 }
 export interface Session {
   id: string;
@@ -144,6 +154,10 @@ export interface Acquisition {
   stage: StagePosition;
   optics: Optics;
   /**
+   * Fraction of the rows that the scan reached. None if unknown
+   */
+  scanned: number | null;
+  /**
    * 'embedded' if read from the file itself, otherwise how well the state log fits
    */
   state_match: "embedded" | "exact" | "nearest" | "uncertain";
@@ -199,6 +213,30 @@ export interface MatchDecision {
   match_id: string;
   accepted: boolean;
   author: string;
+}
+/**
+ * Someone removes, restores or groups images. Files and earlier records are never touched.
+ *
+ * For each image, the latest decision that says something applies. None leaves that part as it was.
+ */
+export interface ImageDecision {
+  id: string;
+  recorded_at: string;
+  type: "image_decision";
+  /**
+   * @minItems 1
+   */
+  acquisition_ids: [string, ...string[]];
+  /**
+   * Removed images are not placed, matched or drawn
+   */
+  removed: boolean | null;
+  /**
+   * Name of a group. Empty for none
+   */
+  group: string | null;
+  author: string;
+  reason: string;
 }
 /**
  * Placements of everything so far. The highest version is current; older ones are kept.

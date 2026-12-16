@@ -39,6 +39,7 @@ JUMP = 100.0  # nm, allowed at a move where the points show that the height jump
 ENOUGH = 4  # points within FAR
 OLD = 30.0  # minutes
 FAR = 1.0  # um; points further away than this say little about a place
+STEP = 0.3e-6  # metres from the target to a suggested place
 SURPRISE = 3.0  # standard deviations that count as a jump
 
 
@@ -71,7 +72,7 @@ def predict(points: Sequence[Point], target: Target, surface: Surface = SURFACES
     surrounded = is_surrounded(usable, target.x, target.y)
     nearest = min(hypot(p.x - target.x, p.y - target.y) for p in usable) * 1e6
     if not surrounded and nearest > FAR:
-        why = f"The target is {nearest:.1f} um from the nearest focus point"
+        why = f"The target is {nearest:.1f} µm from the nearest focus point"
         return Prediction(None, None, None, depth, used, False, refused=(why,))
 
     jumps = find_jumps(usable, surface)
@@ -92,9 +93,9 @@ def _warnings(points: list[Point], target: Target, surrounded: bool, jumps: list
     found = []
     near = len(_nearby(points, target.x, target.y))
     if near < ENOUGH:
-        found.append(f"Only {near} focus points within {FAR:g} um. Use at least {ENOUGH}, around the target")
+        found.append(f"Only {near} focus points within {FAR:g} µm. Use at least {ENOUGH}, around the target")
     if not surrounded:
-        found.append(f"The target is not surrounded by focus points within {FAR:g} um")
+        found.append(f"The target is not surrounded by focus points within {FAR:g} µm")
     age = (target.time - points[-1].time).total_seconds() / 60
     if age > OLD:
         found.append(f"The last focus point is {age:.0f} minutes old")
@@ -145,9 +146,25 @@ def is_covered(points: Sequence[Point], x: float, y: float) -> bool:
     return len(_nearby(points, x, y)) >= ENOUGH and is_surrounded(points, x, y)
 
 
+def next_place(points: Sequence[Point], x: float, y: float) -> tuple[float, float] | None:
+    """Where focusing next would help most to predict at x, y. None once there are enough points around it."""
+    if is_covered(points, x, y):
+        return None
+    away = _nearby(points, x, y)
+    away = away[np.hypot(*away.T) > SAME_PLACE]
+    middle = 0.0
+    if len(away):
+        # The middle of the widest gap between the points, as seen from the target.
+        angles = np.sort(np.arctan2(away[:, 1], away[:, 0]))
+        gaps = np.diff(angles, append=angles[0] + 2 * np.pi)
+        widest = int(np.argmax(gaps))
+        middle = angles[widest] + gaps[widest] / 2
+    return x + STEP * np.cos(middle), y + STEP * np.sin(middle)
+
+
 def _nearby(points: Sequence[Point], x: float, y: float) -> np.ndarray:
     """Steps from a place to the points within FAR of it."""
-    away = np.array([(p.x - x, p.y - y) for p in points])
+    away = np.array([(p.x - x, p.y - y) for p in points]).reshape(-1, 2)
     return away[np.hypot(*away.T) <= FAR * 1e-6]
 
 

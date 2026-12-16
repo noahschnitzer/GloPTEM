@@ -93,14 +93,30 @@ Run `python examples/benchmark_registration.py --images 200` to time map growth 
 It uses a 256 × 256 overview and repeated 64 × 64 crops in a temporary folder. Larger images and broad
 searches can take considerably longer. No microscope connection or recorded dataset is needed.
 
+## Tidy a session
+
+Nothing here deletes a file or a record, and everything can be undone.
+
+- **Remove images:** click one in the list, Ctrl or Cmd click to add more, Shift click for a range, then **Remove**.
+  They leave the map, the matching and the focus points. **Removed** at the bottom of the list brings them back. The
+  reference image cannot be removed, because it defines the map.
+- **Group images:** select them, type a name and choose **Group**. A group can be hidden or selected in one click. It
+  does not move its images.
+- **Check placements**, above the list, goes through the matched images, the most doubtful first. Fade each one to
+  compare it with the image beneath, then choose **Right place** or **Wrong place**. It also selects the images placed by
+  the stage only, and scans stopped early.
+- **Incomplete scans:** choose **Remove incomplete images** in the advanced settings, or add `--remove-incomplete` to
+  `gloptem import` or `gloptem live`. A session imported before this was added has to be imported again to find them.
+
 ## Predict the focus at a new place
 
 Open **Focus** at the top of the side panel, in any live or saved session. It suggests a defocus; you set it yourself.
 
-1. Focus and save a STEM image at 5 or more places around the target, about 0.3 um apart, at one tilt and height.
-2. Grey rings were reached without changing the defocus. Click one and choose **In focus** if it was.
-   Choose **Not in focus** for any image that was not.
-3. Click the target, or enter its stage position. Shaded places have enough points around them.
+1. Focus and save a STEM image at 5 or more places around the target, about 0.3 µm apart, at one tilt and height.
+2. Click the target on the plot and set the defocus shown. If a dashed ring appears, focus there first.
+3. If you moved without changing the defocus, the panel asks whether that place was in focus. Click any other point to
+   mark it as not in focus.
+4. Save an image at the target. The panel then says how far off the prediction was.
 
 Try it with `gloptem demo examples/focus/records.jsonl`. The uncertainty has not been tested on the microscope yet, so
 confirm a prediction on a nearby place first.

@@ -8,13 +8,20 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket
+from fastapi import Body, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from gloptem.core import previews
-from gloptem.core.models import AnyRecord, Correlation, StoredRecord
+from gloptem.core.models import (
+    AnyRecord,
+    Correlation,
+    ImageDecision,
+    MatchDecision,
+    Solution,
+    StoredRecord,
+)
 from gloptem.core.store import Store
 
 STATIC = Path(__file__).parent / "static"
@@ -35,12 +42,20 @@ class Registration:
     accepted: int = 0
 
 
+def _current(saved: list[StoredRecord]) -> list[StoredRecord]:
+    """Leave out superseded solutions. Each holds every position, so they soon outweigh everything else."""
+    latest = max((s.record.version for s in saved if isinstance(s.record, Solution)), default=0)
+    return [s for s in saved if not isinstance(s.record, Solution) or s.record.version == latest]
+
+
 class Hub:
     """Saves records and passes them to connected browsers. Use only from the server's event loop."""
 
     def __init__(self, store: Store):
         self._store = store
         self.registration: Registration | None = None
+        # Set while a pipeline is running, which then does the solving. Called with each decision.
+        self.on_decision: Callable[[AnyRecord], None] | None = None
         self._listeners: set[asyncio.Queue[StoredRecord]] = set()
         self._records: list[AnyRecord] | None = None
 
@@ -60,12 +75,16 @@ class Hub:
             self._records = [s.record for s in self._store.all()]
         return list(self._records)
 
+    def solution(self) -> Solution | None:
+        solutions = (r for r in self.records() if isinstance(r, Solution))
+        return max(solutions, key=lambda s: s.version, default=None)
+
     @asynccontextmanager
     async def listen(self) -> AsyncIterator[tuple[list[StoredRecord], asyncio.Queue[StoredRecord]]]:
         queue: asyncio.Queue[StoredRecord] = asyncio.Queue()
         # No await between these two lines, so no record is missed or sent twice.
         self._listeners.add(queue)
-        saved = self._store.all()
+        saved = _current(self._store.all())
         try:
             yield saved, queue
         finally:
@@ -74,11 +93,17 @@ class Hub:
 
 Source = Callable[[Hub], Coroutine[None, None, None]]
 Focus = Callable[..., Any]  # `view` in focus/view.py, passed in because the areas do not import each other
+Resolve = Callable[[list[AnyRecord]], Solution | None]  # `resolve` in pipeline.py
+Decision = Annotated[ImageDecision | MatchDecision, Body(discriminator="type")]
 Finite = Annotated[float | None, Query(allow_inf_nan=False)]
 
 
 def create_app(
-    store: Store, source: Source | None = None, session: Path | None = None, focus: Focus | None = None
+    store: Store,
+    source: Source | None = None,
+    session: Path | None = None,
+    focus: Focus | None = None,
+    resolve: Resolve | None = None,
 ) -> FastAPI:
     """session: the folder to serve previews from. Without it there are none."""
     hub = Hub(store)
@@ -128,6 +153,32 @@ def create_app(
     async def registration() -> Registration | None:
         """Transient worker status. Never replay an old job when viewing a saved session."""
         return hub.registration
+
+    deciding = asyncio.Lock()  # so that two solutions never get the same version
+
+    @app.post("/api/decisions")
+    async def decide(request: Request, decision: Decision) -> None:
+        """Save what a person decided about images or a match, then place everything again."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        async with deciding:
+            records, latest = hub.records(), hub.solution()
+            known = {r.id for r in records}
+            wanted = (
+                {decision.match_id} if isinstance(decision, MatchDecision) else set(decision.acquisition_ids)
+            )
+            if not wanted <= known or decision.id in known:
+                raise HTTPException(404, "Not in this session.")
+            if isinstance(decision, ImageDecision) and decision.removed:
+                if latest and latest.reference_id in wanted:
+                    raise HTTPException(409, "The reference image defines the map, so it cannot be removed.")
+            hub.publish(decision)
+            if hub.on_decision:
+                hub.on_decision(decision)
+            elif resolve:
+                solution = await asyncio.to_thread(resolve, hub.records())
+                if solution:
+                    hub.publish(solution)
 
     @app.get("/api/focus")
     async def focus_view(

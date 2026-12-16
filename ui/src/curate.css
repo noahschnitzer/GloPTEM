@@ -1,0 +1,26 @@
+.selection, .judge { display: grid; gap: 8px; padding: 12px; background: var(--hover); border: 1px solid var(--line); border-radius: 6px; }
+.selection-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.selection form { display: flex; gap: 8px; }
+.selection input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
+.selection p, .check p, .removed p { margin: 0; color: var(--flag); }
+.list button.chosen { background: var(--raised); }
+.groups { display: grid; gap: 4px; }
+
+.removed summary { color: var(--text-2); cursor: pointer; }
+.removed[open] { display: grid; gap: 8px; }
+.removed ul { max-height: 240px; overflow-y: auto; }
+.removed li { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-size: 13px; color: var(--text-2); }
+.removed .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.check { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border-bottom: 1px solid var(--line); }
+.check .section-head button { padding: 0 6px; margin-left: -6px; background: none; border-color: transparent; font-weight: 500; }
+.check .section-head button span { margin-left: 4px; color: var(--text-2); }
+.check .list { max-height: 200px; overflow-y: auto; }
+.judge label { display: grid; gap: 4px; color: var(--text-2); }
+.finds { display: grid; gap: 4px; color: var(--text-2); }
+.finds li { display: flex; align-items: center; justify-content: space-between; }
+
+.verdict { display: flex; gap: 2px; }
+.list .verdict button { flex: none; width: 28px; justify-content: center; padding: 0; color: var(--muted); }
+.list .verdict button[aria-pressed="true"] { color: var(--text); }
+.list li.rejected .name { text-decoration: line-through; color: var(--muted); }

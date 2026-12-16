@@ -12,7 +12,15 @@ from gloptem.capture.readers import Recording
 from gloptem.capture.state import fill
 from gloptem.capture.watcher import Watcher
 from gloptem.core import previews
-from gloptem.core.models import Acquisition, Match, Optics, Solution, StagePosition, StateSample
+from gloptem.core.models import (
+    Acquisition,
+    ImageDecision,
+    Match,
+    Optics,
+    Solution,
+    StagePosition,
+    StateSample,
+)
 from gloptem.pipeline import Pipeline
 from gloptem.simulate.lamella import Shot, render, simulate
 
@@ -292,3 +300,51 @@ def test_image_cache_evicts_old_frames(tmp_path, session, monkeypatch):
     for recording in (a, a, b, a):
         worker._image(recording, "HAADF")
     assert len(loaded) == 3
+
+
+def test_a_removed_image_is_left_alone_and_matched_once_restored(session, tmp_path):
+    _, calibration, (overview, close) = session
+    inbox, records = [], []
+
+    def decisions():
+        new, inbox[:] = inbox[:], []
+        return new
+
+    def decide(removed):
+        inbox.append(ImageDecision(acquisition_ids=("close",), removed=removed, author="someone"))
+
+    pipeline = Pipeline(tmp_path, records.append, decisions=decisions)
+    pipeline.note(calibration)
+    pipeline.add([overview])
+    decide(True)
+    pipeline.catch_up()
+    pipeline.add([close])
+    assert not any(isinstance(r, Match) for r in records)
+    assert [p.acquisition_id for p in records[-1].placements] == ["overview"]
+    decide(False)
+    pipeline.catch_up()
+    assert any(isinstance(r, Match) for r in records)
+    assert {p.acquisition_id: p.support for p in records[-1].placements}["close"] == "matched"
+    count = len(records)
+    pipeline.catch_up()
+    assert len(records) == count  # nothing new was decided
+
+
+@pytest.mark.parametrize("remove", [True, False])
+def test_incomplete_scans_are_measured_and_removed_if_wanted(session, tmp_path, remove):
+    _, calibration, (overview, close) = session
+    image = close.images["HAADF"]()
+    image[len(image) // 4 :] = 0
+    spectrum = Recording(
+        close.acquisition.model_copy(update={"id": "eds", "modality": "eds", "survey_id": "close"})
+    )
+    short = Recording(close.acquisition, {"HAADF": lambda: image, "Off": lambda: np.zeros_like(image)})
+    records = []
+    pipeline = Pipeline(tmp_path, records.append, compare_images=False, remove_incomplete=remove)
+    pipeline.note(calibration)
+    pipeline.add([overview, short, spectrum])
+    scanned = {r.id: r.scanned for r in records if isinstance(r, Acquisition)}
+    assert scanned == {"overview": 1, "close": 0.25, "eds": None}
+    placed = {p.acquisition_id for p in records[-1].placements}
+    assert placed == ({"overview"} if remove else {"overview", "close", "eds"})
+    assert [r.acquisition_ids for r in records if isinstance(r, ImageDecision)] == [("close", "eds")] * remove

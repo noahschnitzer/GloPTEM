@@ -15,5 +15,11 @@ export default defineConfig({
       url: "http://127.0.0.1:8124/api/setup",
       reuseExistingServer: false,
     },
+    {
+      // Its tests change the session, so they have one of their own.
+      command: "../.venv/bin/gloptem demo ../examples/u2/records.jsonl --delay 0 --port 8125",
+      url: "http://127.0.0.1:8125/api/setup",
+      reuseExistingServer: false,
+    },
   ],
 });

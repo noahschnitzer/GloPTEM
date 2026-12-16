@@ -34,7 +34,7 @@ type Mode = "auto" | "detector" | "global";
 type Adjustment = { gain: number; brightness: number };
 const neutral = { gain: 1, brightness: 0 };
 
-export function useContrast(paths: string[], images: Map<string, Preview>, selected?: string) {
+export function useContrast(paths: string[], images: Map<string, Preview>, selected?: string, onShared?: (shared: boolean) => void) {
   const [mode, setMode] = useState<Mode>("auto");
   const [all, setAll] = useState(neutral);
   const [local, setLocal] = useState(new Map<string, Adjustment>());
@@ -81,7 +81,10 @@ export function useContrast(paths: string[], images: Map<string, Preview>, selec
       <summary>Contrast</summary>
       <div>
         <label>Scale
-          <select value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
+          <select value={mode} onChange={(e) => {
+            setMode(e.target.value as Mode);
+            onShared?.(e.target.value !== "auto");
+          }}>
             <option value="auto">Per image</option>
             <option value="detector">Detector + gain + bias</option>
             <option value="global">Global</option>

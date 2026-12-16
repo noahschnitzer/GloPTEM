@@ -7,9 +7,14 @@ export interface SessionState {
   matches: Match[];
   solution?: Solution;
   timeline: (Note | SessionEvent)[];
+  removed: Set<string>;
+  /** Group name by image id */
+  groups: Map<string, string>;
+  /** What a person said about a match, by match id */
+  verdicts: Map<string, boolean>;
 }
 
-const EMPTY: SessionState = { acquisitions: [], matches: [], timeline: [] };
+const EMPTY: SessionState = { acquisitions: [], matches: [], timeline: [], removed: new Set(), groups: new Map(), verdicts: new Map() };
 
 function add(state: SessionState, { record }: StoredRecord): SessionState {
   switch (record.type) {
@@ -21,6 +26,19 @@ function add(state: SessionState, { record }: StoredRecord): SessionState {
       return { ...state, matches: [...state.matches, record] };
     case "solution":
       return record.version > (state.solution?.version ?? 0) ? { ...state, solution: record } : state;
+    case "match_decision":
+      return { ...state, verdicts: new Map(state.verdicts).set(record.match_id, record.accepted) };
+    case "image_decision": {
+      const removed = new Set(state.removed);
+      const groups = new Map(state.groups);
+      for (const id of record.acquisition_ids) {
+        if (record.removed === true) removed.add(id);
+        if (record.removed === false) removed.delete(id);
+        if (record.group) groups.set(id, record.group);
+        if (record.group === "") groups.delete(id);
+      }
+      return { ...state, removed, groups };
+    }
     case "note":
     case "event":
       return { ...state, timeline: [...state.timeline, record] };
@@ -38,17 +56,29 @@ export function useSession(): { state: SessionState; connected: boolean } {
     let socket: WebSocket;
     let retry: number | undefined;
     let stopped = false;
+    // Records often arrive in bursts. Drawing once for each burst keeps the page responsive.
+    let waiting: StoredRecord[] = [];
+    let flush: number | undefined;
+    const show = () => {
+      flush = undefined;
+      const burst = waiting;
+      waiting = [];
+      setState((s) => burst.reduce(add, s));
+    };
 
     const connect = () => {
       const scheme = location.protocol === "https:" ? "wss" : "ws";
       socket = new WebSocket(`${scheme}://${location.host}/api/events`);
       socket.onopen = () => {
         if (stopped) return;
+        waiting = [];
         setState(EMPTY);
         setConnected(true);
       };
       socket.onmessage = (message) => {
-        if (!stopped) setState((s) => add(s, JSON.parse(message.data) as StoredRecord));
+        if (stopped) return;
+        waiting.push(JSON.parse(message.data) as StoredRecord);
+        flush ??= window.setTimeout(show, 50);
       };
       socket.onclose = () => {
         if (stopped) return;
@@ -60,9 +90,30 @@ export function useSession(): { state: SessionState; connected: boolean } {
     return () => {
       stopped = true;
       clearTimeout(retry);
+      clearTimeout(flush);
       socket.close();
     };
   }, []);
 
   return { state, connected };
+}
+
+type Decision =
+  | { type: "image_decision"; acquisition_ids: string[]; removed?: boolean; group?: string }
+  | { type: "match_decision"; match_id: string; accepted: boolean };
+
+/** Save a decision. It comes back as a record, so nothing here changes the state. Returns what went wrong. */
+export async function decide(decision: Decision, author: string): Promise<string | undefined> {
+  try {
+    const response = await fetch("/api/decisions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...decision, author: author || "Operator" }),
+    });
+    if (response.ok) return undefined;
+    const { detail } = await response.json();
+    return typeof detail === "string" ? detail : "Could not save that.";
+  } catch {
+    return "Could not reach GloPTEM. Nothing was changed.";
+  }
 }

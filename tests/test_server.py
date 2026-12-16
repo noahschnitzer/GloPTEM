@@ -11,7 +11,7 @@ import uvicorn
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
-from gloptem.core.models import Note
+from gloptem.core.models import Acquisition, Note
 from gloptem.core.store import Store
 from gloptem.server.app import create_app
 
@@ -21,9 +21,9 @@ def note(text):
 
 
 @asynccontextmanager
-async def running(folder, source=None, session=None, focus=None):
+async def running(folder, source=None, session=None, focus=None, resolve=None):
     store = Store(folder, create=True)
-    app = create_app(store, source, session, focus)
+    app = create_app(store, source, session, focus, resolve)
     server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
     task = asyncio.create_task(server.serve())
     while not server.started:
@@ -140,5 +140,73 @@ def test_focus_view(tmp_path):
             for bad in ("x=nan&y=0", "width=0&left=0&bottom=0", "specimen=other"):
                 with pytest.raises(urllib.error.HTTPError, match="422"):
                     await asyncio.to_thread(get, f"{url}?{bad}")
+
+    asyncio.run(run())
+
+
+def test_decisions_are_saved_solved_and_checked(tmp_path):
+    from gloptem.pipeline import resolve
+
+    stage = {"x": 0.0, "y": 0.0, "alpha": 0.0, "beta": 0.0}
+    common = dict(
+        modality="stem_image", scan_system="Velox", route="simulated", shape=(64, 64),
+        stage=stage, optics={}, state_match="embedded",
+    )  # fmt: skip
+    images = [
+        Acquisition(
+            id="wide", name="Wide", time_start="2027-01-20T10:00:00Z", pixel_size=(4e-9, 4e-9), **common
+        ),
+        Acquisition(
+            id="near", name="Near", time_start="2027-01-20T10:01:00Z", pixel_size=(1e-9, 1e-9), **common
+        ),
+    ]
+
+    def post(address, body, origin="http://127.0.0.1"):
+        request = urllib.request.Request(
+            f"http://{address}/api/decisions",
+            json.dumps({"author": "test", **body}).encode(),
+            {"Content-Type": "application/json", **({"Origin": origin} if origin else {})},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    def remove(*ids, removed=True):
+        return {"type": "image_decision", "acquisition_ids": ids, "removed": removed}
+
+    async def run():
+        hubs = []
+
+        async def source(hub):
+            for record in [*images, resolve(list(images))]:
+                hub.publish(record)
+            hubs.append(hub)
+
+        async with running(tmp_path, source, resolve=resolve) as address, asyncio.timeout(20):
+
+            async def send(body, **kw):
+                return await asyncio.to_thread(post, address, body, **kw)
+
+            assert await send(remove("near"), origin="http://example.com") == 403
+            assert await send(remove("near"), origin=None) == 403
+            assert await send(remove("other")) == 404
+            assert await send(remove("wide")) == 409  # it defines the map
+            assert await send({"type": "match_decision", "match_id": "none", "accepted": True}) == 404
+            assert await send(remove("near")) == 200
+            assert [p.acquisition_id for p in hubs[0].solution().placements] == ["wide"]
+            assert await send(remove("near", removed=False)) == 200
+            assert hubs[0].solution().version == 3 and len(hubs[0].solution().placements) == 2
+
+            # A new browser gets only the current solution, after everything else that was saved.
+            async with connect(f"ws://{address}/api/events") as ws:
+                kinds = [json.loads(await ws.recv())["record"]["type"] for _ in range(5)]
+            assert kinds == ["acquisition", "acquisition", "image_decision", "image_decision", "solution"]
+
+            passed_on = []
+            hubs[0].on_decision = passed_on.append
+            assert await send(remove("near")) == 200
+            assert len(passed_on) == 1 and hubs[0].solution().version == 3  # the pipeline solves instead
 
     asyncio.run(run())

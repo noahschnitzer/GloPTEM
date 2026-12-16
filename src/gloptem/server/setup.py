@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.types import Receive, Scope, Send
 
 from gloptem.core.store import Store
-from gloptem.server.app import LOCAL, STATIC, Focus, Source, create_app
+from gloptem.server.app import LOCAL, STATIC, Focus, Resolve, Source, create_app
 
 Prepare = Callable[[argparse.Namespace], tuple[Store, Source]]
 SETTINGS = "gloptem.local.json"
@@ -39,6 +39,7 @@ class Settings(BaseModel):
     gms_clock: float = 0
     include_existing: bool = False
     match: bool = True
+    remove_incomplete: bool = False
 
 
 def directory(value: str) -> Path:
@@ -104,7 +105,9 @@ def validate(root: Path, settings: Settings) -> Path:
     return folder
 
 
-def create_setup_app(root: Path, prepare: Prepare, focus: Focus | None = None) -> FastAPI:
+def create_setup_app(
+    root: Path, prepare: Prepare, focus: Focus | None = None, resolve: Resolve | None = None
+) -> FastAPI:
     root = root.expanduser().resolve()
     active: FastAPI | None = None
     config: Settings | None = None
@@ -175,7 +178,7 @@ def create_setup_app(root: Path, prepare: Prepare, focus: Focus | None = None) -
                         args.watch = list(map(Path, settings.watch))
                         store, source = prepare(args)
                     opening.callback(store.close)
-                    inner = create_app(store, source, folder, focus)
+                    inner = create_app(store, source, folder, focus, resolve)
                     if settings.mode != "view":
                         temporary = folder / f".{uuid4().hex}.tmp"
                         temporary.write_text(settings.model_dump_json(indent=2), encoding="utf-8")

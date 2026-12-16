@@ -7,12 +7,14 @@ import json
 import re
 import struct
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
 LARGEST = 1024  # pixels on the longer side
 CONTRAST = (0.5, 99.5)  # percentiles shown as black and white
+COMPRESSION = 1  # 6 took most of the time spent on each new image, and made files only a tenth smaller
 
 
 def save(
@@ -24,7 +26,8 @@ def save(
     """Write one preview for each detector. The first is the one shown unless another is asked for."""
     folder = _folder(session, acquisition_id)
     folder.mkdir(parents=True, exist_ok=True)
-    for n, (detector, image) in enumerate(images.items()):
+
+    def write(n: int, detector: str, image: np.ndarray) -> None:
         name = re.sub(r"[^A-Za-z0-9_-]+", "_", detector)
         path = folder / f"{n:02d}-{name}.png"
         small, opacity, low, high = _shade(np.asarray(image, float))
@@ -43,6 +46,20 @@ def save(
         path.with_suffix(".json").write_text(json.dumps(info), encoding="ascii")
         path.with_suffix(".levels").write_bytes(_png(rgba.reshape(len(small), -1), small.shape[1], 6))
         path.write_bytes(png(grey, opacity))
+
+    with ThreadPoolExecutor(4) as pool:  # NumPy and zlib let threads run side by side
+        for job in [pool.submit(write, n, d, image) for n, (d, image) in enumerate(images.items())]:
+            job.result()
+
+
+def scanned(image: np.ndarray) -> float | None:
+    """Fraction of the rows that the scan reached. None if the image is blank, so there is no telling."""
+    blank = _blank(image)
+    return None if blank.all() else 1 - int(np.argmin(blank[::-1])) / len(image)
+
+
+def _blank(image: np.ndarray) -> np.ndarray:
+    return np.ptp(image, axis=1) == 0
 
 
 def detectors(session: Path, acquisition_id: str) -> dict[str, Path]:
@@ -69,7 +86,7 @@ def _folder(session: Path, acquisition_id: str) -> Path:
 
 def _shade(image: np.ndarray) -> tuple[np.ndarray, np.ndarray | None, float, float]:
     """Shrink in detector units. Rows a stopped scan never reached become transparent."""
-    blank = np.ptp(image, axis=1) == 0
+    blank = _blank(image)
     last = len(image) - int(np.argmin(blank[::-1])) if blank.any() and not blank.all() else len(image)
     finite = np.isfinite(image)
     seen = image[:last][finite[:last]]
@@ -118,5 +135,5 @@ def _png(pixels: np.ndarray, columns: int, kind: int) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
     header = struct.pack(">IIBBBBB", columns, rows, 8, kind, 0, 0, 0)
-    body = chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(lines, 6)) + chunk(b"IEND", b"")
+    body = chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(lines, COMPRESSION)) + chunk(b"IEND", b"")
     return b"\x89PNG\r\n\x1a\n" + body

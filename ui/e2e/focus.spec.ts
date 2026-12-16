@@ -7,6 +7,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Focus", exact: true }).click();
   await expect(page.getByText("7 of 8 places in focus")).toBeVisible();
+  await page.getByText("Coordinates, conditions and list").click();
 });
 
 test("a typed place gets a defocus close to the truth, and agrees with a click there", async ({ page }) => {
@@ -24,6 +25,10 @@ test("a typed place gets a defocus close to the truth, and agrees with a click t
   const edge = (await plot.boundingBox())!;
   await plot.click({ position: { x: edge.width - 4, y: 60 } });
   await expect(answer.getByLabel("Warnings")).toContainText("not surrounded");
+  await expect(answer).toContainText("Focus next at the dashed ring");
+  expect((await plot.boundingBox())!.y).toBe(edge.y); // the plot stays still under the pointer
+  await answer.getByRole("button", { name: "Show" }).click();
+  await expect(answer.getByRole("button", { name: "Show" })).toHaveCount(0);
 });
 
 test("marking a place as not in focus leaves it out, also after a reload", async ({ page }) => {
@@ -56,7 +61,7 @@ test("conditions are kept apart, and dragging does not predict", async ({ page }
   await page.mouse.down();
   await page.mouse.move(edge.x + 90, edge.y + 160, { steps: 4 });
   await page.mouse.up();
-  await expect(focus.getByRole("status", { name: "Predicted focus" })).toHaveCount(0);
+  await expect(focus.getByRole("status", { name: "Predicted focus" })).toContainText("Click your target");
   await focus.getByLabel("Conditions").selectOption({ index: 1 });
   await expect(page.getByText("1 of 1 places in focus")).toBeVisible();
 });
@@ -71,4 +76,21 @@ test("an old answer is not shown when the server fails", async ({ page }) => {
   await page.route("**/api/focus**", (route) => route.abort());
   await expect(focus.getByRole("alert")).toBeVisible();
   await expect(answer.locator("strong")).toHaveCount(0);
+});
+
+test("a new image at the target shows how far off the prediction was", async ({ page }) => {
+  const focus = page.getByRole("region", { name: "Focus", exact: true });
+  await focus.getByLabel("Stage x").fill("0.1");
+  await focus.getByLabel("y", { exact: true }).fill("0.1");
+  await focus.getByRole("button", { name: "Predict" }).click();
+  const answer = focus.getByRole("status", { name: "Predicted focus" });
+  const told = Number((await answer.locator("strong").innerText()).split(" ")[0]!.replace("−", "-"));
+  await page.route("**/api/focus**", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    view.points.push({ ...view.points.at(-1), id: "new", name: "New", images: ["new"], x: 0.1e-6, y: 0.1e-6, defocus: (told + 4) * 1e-9, status: "in focus" });
+    if (view.prediction) view.prediction.defocus += 3e-9; // the new image would change the answer
+    await route.fulfill({ response, json: view });
+  });
+  await expect(answer).toContainText("The prediction was 4.0 nm off");
 });

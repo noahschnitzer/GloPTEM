@@ -9,7 +9,8 @@ It saves records and passes them to browsers. Geometry, matching and microscope 
 - **Use `Hub` and `Store` only from the event loop.** Run slow work in a thread or process, then hand each result
   back with `loop.call_soon_threadsafe(hub.publish, record)`.
 - **No `await` between the two marked lines in `Hub.listen`.** One would let a record be missed or sent twice.
-- **Each connection gets every saved record, then live ones.** The browser clears its state when it reconnects
+- **Each connection gets every saved record except superseded solutions, then live ones.** Those made a long session
+  slow to open: each one holds every position. The browser clears its state when it reconnects
   and relies on this.
 - **The server listens on `127.0.0.1`, and checks `Host` and `Origin`.** These stop other websites from reaching
   it, and later from triggering an exposure. Do not remove them or add permissive CORS to fix a connection.
@@ -27,6 +28,12 @@ not use its own size as a scale.** Parts that were never scanned are transparent
 none; show the image they were taken with.
 
 The files are written by `core/previews.py`, from `cli.py`.
+
+## Decisions
+
+`POST /api/decisions` saves an `ImageDecision` or `MatchDecision`, then has everything placed again. In a live session
+`Hub.on_decision` hands it to the pipeline's thread, which does the solving. Otherwise the `resolve` function passed to
+`create_app` runs in a thread. Only one of them may solve, or two solutions get the same version.
 
 ## Focus
 

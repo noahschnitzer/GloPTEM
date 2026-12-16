@@ -17,8 +17,9 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/packing.ts` | Which nearby images of a similar size pack into one circle |
 | `src/Packs.tsx` | The circles, and the ring of thumbnails a circle opens into |
 | `src/Thumbnail.tsx` | A preview turned the way the map draws it |
+| `src/Curate.tsx` | Removing, restoring and grouping images, and checking placements |
 | `src/Focus.tsx` | The Focus panel. Plots stage coordinates, not the map's |
-| `e2e/` | Browser tests, on `examples/u2/records.jsonl` and `examples/focus/records.jsonl` |
+| `e2e/` | Browser tests, on `examples/u2/records.jsonl` and `examples/focus/records.jsonl`. `curate.spec.ts` changes its session, so it has its own server |
 
 ## Keep
 
@@ -30,6 +31,8 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 - **Map y points up**, so `flipY: false` is correct.
 - **`session.ts` owns the only WebSocket.** Handle a new record type in its `add` function; do not open another
   connection. Unknown types are ignored on purpose.
+- **Records are applied in bursts**, every 50 ms, so that a busy session does not draw once for each.
+- **Only pictures that can be seen are fetched**, unless a shared contrast scale needs them all.
 - **State is cleared on reconnection**, because the server sends everything again. Removing this duplicates
   every record.
 - **After the first view of the overview, the view belongs to the user.** New records must not move it.

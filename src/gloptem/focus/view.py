@@ -7,7 +7,7 @@ from math import degrees
 
 from gloptem.core.models import AnyRecord
 from gloptem.focus.points import Point, Target, collect, comparable, groups, register, target_at
-from gloptem.focus.predict import SURFACES, Prediction, is_covered, predict
+from gloptem.focus.predict import SURFACES, Prediction, is_covered, next_place, predict
 
 CELLS = 40  # along each side of the coverage map
 
@@ -45,6 +45,7 @@ class View:
     points: tuple[Shown, ...]
     covered: tuple[tuple[bool, ...], ...]  # rows from the bottom of the box up
     prediction: Prediction | None
+    next_place: tuple[float, float] | None  # where to focus to predict better at the target
     skipped: int  # images that could not be used
 
 
@@ -64,7 +65,7 @@ def view(
     """
     points, skipped = collect(records, leave_out, confirm)
     if not points:
-        return View((), None, None, None, None, None, "stage readings", (), (), None, len(skipped))
+        return View((), None, None, None, None, None, "stage readings", (), (), None, at, len(skipped))
     found = groups(points)
     now = target_at(records, points, *_latest_place(records, points))
     latest = next((n for n, g in enumerate(found) if comparable(g[-1], now)), None)
@@ -100,6 +101,7 @@ def view(
         points=tuple(Shown(p.id, p.name, p.images, p.time, p.x, p.y, p.defocus, _status(p)) for p in placed),
         covered=covered,
         prediction=prediction,
+        next_place=next_place(used, *at) if at and current else None,
         skipped=len(skipped),
     )
 
