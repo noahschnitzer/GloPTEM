@@ -35,6 +35,9 @@ The files are written by `core/previews.py`, from `cli.py`.
 `Hub.on_decision` hands it to the pipeline's thread, which does the solving. Otherwise the `resolve` function passed to
 `create_app` runs in a thread. Only one of them may solve, or two solutions get the same version.
 
+`POST /api/placements` saves where a person put an image, as a manual `Match` made by `match_by_hand` in
+`geometry/solve.py` and a `MatchDecision` that accepts it. Rejecting the match undoes it.
+
 ## Focus
 
 `GET /api/focus` runs the function passed to `create_app` in a thread, on `Hub.records()`. It saves nothing. The answer

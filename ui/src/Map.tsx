@@ -8,6 +8,9 @@ import { formatLength } from "./format";
 import { ContrastLayer, useContrast } from "./Contrast";
 
 import { pack } from "./packing";
+import { type Deck, Decks, Fan } from "./Fan";
+import { type Stacked, stacks } from "./stacks";
+import { placeByHand } from "./session";
 import { type Member, Packs } from "./Packs";
 import { usePreviewImages } from "./previews";
 import type { Acquisition, Match, Placement, Solution } from "./records";
@@ -261,9 +264,12 @@ interface Props {
   /** Signal to draw for each acquisition that has a preview */
   signals: Map<string, string>;
   registering?: Registering;
+  /** Gather unmatched images into stacks */
+  stacking: boolean;
+  author: string;
 }
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering }: Props) {
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<OrthographicViewState>();
   const [size, setSize] = useState<Point>([0, 0]);
@@ -285,8 +291,22 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     });
   }, [acquisitions, solution, blend]);
 
+  // Unmatched images go into a stack on the wider image they lie in. One being compared stays out, and so do
+  // all of them where the stage positions themselves, or everything that was imaged, should be seen.
+  const [margin, setMargin] = useState(100e-9);
+  const comparing = registering?.child; // until its result has been shown
+  const stacked = useMemo(() => {
+    if (!stacking || stageOnly || coverage) return new Map<string, Stacked[]>();
+    const placements = new Map(solution?.placements.map((p) => [p.acquisition_id, p]));
+    return stacks(acquisitions.filter((a) => !hidden.has(a.id) && a.id !== comparing), placements, margin);
+  }, [acquisitions, solution, hidden, comparing, margin, stacking, stageOnly, coverage]);
+  const hostOf = new Map([...stacked].flatMap(([host, members]) => members.map((m) => [m.id, host] as const)));
+  const openHost = selected && hostOf.get(selected);
+  const [byHand, setByHand] = useState(false); // opened from the map, so it may take the keyboard
+  const [placing, setPlacing] = useState<{ id: string; host: string; at?: Point; problem?: string; busy?: boolean }>();
+
   const show = (id?: string) => {
-    const outline = items.find((i) => i.acquisition.id === id)?.outline;
+    const outline = items.find((i) => i.acquisition.id === ((id && hostOf.get(id)) ?? id))?.outline;
     if (outline && box.current) setView(fit(outline, box.current.clientWidth, box.current.clientHeight));
   };
 
@@ -309,7 +329,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   const pixelSize = (i: Item) => i.acquisition.pixel_size?.[0] ?? 0;
 
   const colour = (i: Item) => colourOf(i.acquisition);
-  const visible = items.filter((i) => !hidden.has(i.acquisition.id)); // hidden ones stay zoomable
+  const visible = items.filter((i) => !hidden.has(i.acquisition.id) && !hostOf.has(i.acquisition.id)); // hidden ones stay zoomable
 
   // Close images of a similar size pack into one circle; the selected image always stays out.
   const scale = 2 ** ((view?.zoom as number | undefined) ?? 0);
@@ -351,7 +371,15 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     return x1 > 0 && y1 > 0 && x0 < size[0] && y0 < size[1] && Math.max(x1 - x0, y1 - y0) >= SMALLEST;
   };
-  const wanted = shared ? paths : view ? footprints.filter((i) => i.acquisition.id === selected || inView(i)).flatMap((i) => path(i) ?? []) : [];
+  const front = openHost ? items.find((i) => i.acquisition.id === selected) : undefined;
+  // The image being placed, drawn where the pointer is.
+  const held = placing && items.find((i) => i.acquisition.id === placing.id);
+  const moved = held?.outline && placing?.at && (held.outline.map(([x, y]) => [x + placing.at![0] - held.centre[0], y + placing.at![1] - held.centre[1]]) as Quad);
+  const wanted = shared
+    ? paths
+    : view
+      ? [...footprints.filter((i) => i.acquisition.id === selected || inView(i)), ...(held ? [held] : [])].flatMap((i) => path(i) ?? [])
+      : [];
   const images = usePreviewImages(wanted);
   const { controls, transform } = useContrast(paths, images, selected && `${selected}/${signals.get(selected)}`, setShared);
   const image = (i: Item) => images.get(path(i) ?? "");
@@ -360,7 +388,55 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   const touches = (m: Match) => m.parent_id === selected || m.child_id === selected;
   const drawnLinks = links ? matches.filter((m) => centres.has(m.parent_id) && centres.has(m.child_id)) : [];
 
+  const decks: Deck[] = [];
+  if (view && !placing) {
+    for (const [host, members] of stacked) {
+      const outline = shown.find((i) => i.acquisition.id === host)?.outline?.map(project);
+      if (!outline) continue; // in a circle: see below
+      const [xs, ys] = [outline.map((c) => c[0]), outline.map((c) => c[1])];
+      const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+      if (x1 < 0 || y1 < 0 || x0 > size[0] || y0 > size[1]) continue;
+      const at: Point = [Math.min(Math.max(x1, 24), size[0] - 32), Math.min(Math.max(y0, 72), size[1] - 24)];
+      while (decks.some((d) => Math.abs(d.at[0] - at[0]) < 40 && Math.abs(d.at[1] - at[1]) < 40)) at[1] += 42;
+      decks.push({ host, members, at });
+    }
+    // Wide images packed into one circle share a deck beside it, which zooms in to the fullest of them.
+    for (const p of packs) {
+      const hosts = p.members.filter((m) => stacked.has(m.id)).sort((a, b) => stacked.get(b.id)!.length - stacked.get(a.id)!.length);
+      const [x, y] = project(p.centre);
+      if (!hosts.length || x < 0 || y < 0 || x > size[0] || y > size[1]) continue;
+      decks.push({ host: hosts[0]!.id, members: hosts.flatMap((h) => stacked.get(h.id)!), at: [x + 34, y - 10], packed: true });
+    }
+  }
+
+  const put = async (at: Point) => {
+    if (!placing || placing.busy) return;
+    const host = items.find((i) => i.acquisition.id === placing.host);
+    if (!host?.outline || !contains(host.outline, at)) {
+      setPlacing({ ...placing, at, problem: "That is outside the image." });
+      return;
+    }
+    setPlacing({ ...placing, at, busy: true, problem: undefined });
+    // Nobody points closer than a few pixels on the screen, or than one pixel of the image beneath.
+    const sigma = Math.max(4 / scale / UM, pixelSize(host));
+    const problem = await placeByHand(placing.id, placing.host, [at[0] / UM, at[1] / UM], sigma, author);
+    setPlacing(problem ? { ...placing, at, problem } : undefined);
+  };
+  useEffect(() => {
+    if (!placing) return;
+    const cancel = (e: KeyboardEvent) => e.key === "Escape" && setPlacing(undefined);
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, [!placing]);
+  useEffect(() => {
+    if (placing && selected !== placing.id) setPlacing(undefined); // moved on to something else
+  }, [selected]);
+
   const click = (at: Point | undefined, marker: string | undefined) => {
+    if (placing) {
+      if (at) void put(at);
+      return;
+    }
     const here = at
       ? footprints
           .filter((i) => contains(i.outline!, at))
@@ -487,7 +563,36 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       pickable: true,
       updateTriggers: { getSize: selected, getPosition: tick },
     }),
+    // Roughly where the front card of an open stack was taken: the image, and how far off the stage may be.
+    new PolygonLayer<Item, PathStyleExtensionProps<Item>>({
+      id: "probable-area",
+      data: front?.outline && !placing ? [front] : [],
+      getPolygon: (i) => {
+        const [x, y] = i.centre;
+        const radius = Math.hypot(i.outline![0][0] - x, i.outline![0][1] - y) + margin * UM;
+        return Array.from({ length: 64 }, (_, k) => [x + radius * Math.cos((k / 32) * Math.PI), y + radius * Math.sin((k / 32) * Math.PI)]);
+      },
+      filled: false,
+      getLineColor: [255, 255, 255, 170],
+      getLineWidth: 1.5,
+      lineWidthUnits: "pixels",
+      getDashArray: [5, 4],
+      extensions: [new PathStyleExtension({ dash: true })],
+    }),
+    ...(held && moved && image(held)
+      ? [new ContrastLayer({ id: "held", image: image(held)!.bitmap, ...transform(path(held)!), bounds: [moved[3], moved[0], moved[1], moved[2]], opacity: 0.75 })]
+      : []),
+    new PolygonLayer<Quad>({
+      id: "held-outline",
+      data: moved ? [moved] : [],
+      getPolygon: (q) => q,
+      filled: false,
+      getLineColor: [255, 255, 255],
+      getLineWidth: 2,
+      lineWidthUnits: "pixels",
+    }),
   ];
+  const names = new Map(acquisitions.map((a) => [a.id, a.name]));
 
   return (
     <div className="map" ref={box}>
@@ -506,12 +611,25 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
                 info.layer?.id === "markers" ? (info.object as Item).acquisition.id : undefined,
               )
             }
-            getCursor={({ isHovering }) => (isHovering ? "pointer" : "grab")}
+            onHover={(info) => {
+              if (placing && !placing.busy && info.coordinate) setPlacing({ ...placing, at: info.coordinate as Point });
+            }}
+            getCursor={({ isHovering }) => (placing ? "crosshair" : isHovering ? "pointer" : "grab")}
           />
           <Packs
             {...{ packs, project, open, spread, selected, onSelect, matches, signals, colourOf }}
             flagged={new Set(flags.keys())}
             onOpen={setOpen}
+          />
+          <Decks
+            decks={decks}
+            names={names}
+            openHost={openHost}
+            onOpen={(d) => {
+              if (d.packed) return show(d.host);
+              setByHand(true);
+              onSelect(d.host === openHost ? undefined : d.members[0]!.id);
+            }}
           />
           <RegisteringLabel registering={registering} items={shown} project={project} size={size} />
           <ScaleBar zoom={view.zoom as number} />
@@ -521,6 +639,36 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             <button type="button" onClick={() => show(selected)} disabled={!selected}>Zoom to selected</button>
             {controls}
           </div>
+          {front && openHost && !placing && (
+            <Fan
+              members={stacked.get(openHost)!}
+              front={selected!}
+              hostName={names.get(openHost)!}
+              images={new Map(items.map((i) => [i.acquisition.id, i]))}
+              signals={signals}
+              margin={margin}
+              onMargin={setMargin}
+              focus={byHand}
+              onFront={onSelect}
+              onPlace={() => {
+                show(openHost);
+                setPlacing({ id: selected!, host: openHost });
+              }}
+              onClose={() => {
+                setByHand(false);
+                onSelect(undefined);
+              }}
+            />
+          )}
+          {placing && (
+            <div className="placing" role="group" aria-label="Place by hand">
+              <span>
+                {placing.busy ? "Saving" : <>Click where <strong>{names.get(placing.id)}</strong> belongs on {names.get(placing.host)}. Scroll to zoom in.</>}
+                {placing.problem && <span role="alert"> {placing.problem}</span>}
+              </span>
+              <button type="button" onClick={() => setPlacing(undefined)}>Cancel</button>
+            </div>
+          )}
         </>
       ) : (
         <p className="empty">Waiting for an overview image</p>

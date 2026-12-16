@@ -55,6 +55,7 @@ positions.
 - [x] Acquisition list and details panel
 - [~] Timeline: events and notes are listed. Still needed: tracks for tilt, unreported motion and in situ events
 - [x] Images drawn on the map from previews, not just outlines, with a choice of detector for each image
+- [x] Stacks of unmatched images on the wider image they lie in, and placing one by hand
 - [ ] Dragging an image, and picking matching points in two images
 - [x] Accepting and rejecting matches, and showing which matches support a placement
 - [x] Removing, restoring and grouping images, and going through doubtful placements one at a time

@@ -111,6 +111,7 @@ class Pipeline:
         if new:
             before = removed(self._records)
             self._records += new
+            self._matched |= {r.child_id for r in new if isinstance(r, Match)}  # placed by hand
             self._restored |= before - removed(self._records)
             self._solve()
         return bool(new)

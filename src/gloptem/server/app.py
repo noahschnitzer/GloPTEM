@@ -12,15 +12,19 @@ from fastapi import Body, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import Field
 
 from gloptem.core import previews
 from gloptem.core.models import (
     AnyRecord,
     Correlation,
     ImageDecision,
+    Match,
     MatchDecision,
+    Model,
     Solution,
     StoredRecord,
+    Vec2,
 )
 from gloptem.core.store import Store
 
@@ -94,7 +98,20 @@ class Hub:
 Source = Callable[[Hub], Coroutine[None, None, None]]
 Focus = Callable[..., Any]  # `view` in focus/view.py, passed in because the areas do not import each other
 Resolve = Callable[[list[AnyRecord]], Solution | None]  # `resolve` in pipeline.py
+ByHand = Callable[..., Match | None]  # `match_by_hand` in geometry/solve.py
 Decision = Annotated[ImageDecision | MatchDecision, Body(discriminator="type")]
+
+
+class HandPlacement(Model):
+    """A person put the middle of one image at a place on another."""
+
+    acquisition_id: str
+    parent_id: str
+    position: Vec2 = Field(description="On the map, metres")
+    sigma: float = Field(gt=0, allow_inf_nan=False, description="How closely they could point, metres")
+    author: str
+
+
 Finite = Annotated[float | None, Query(allow_inf_nan=False)]
 
 
@@ -104,6 +121,7 @@ def create_app(
     session: Path | None = None,
     focus: Focus | None = None,
     resolve: Resolve | None = None,
+    by_hand: ByHand | None = None,
 ) -> FastAPI:
     """session: the folder to serve previews from. Without it there are none."""
     hub = Hub(store)
@@ -172,13 +190,33 @@ def create_app(
             if isinstance(decision, ImageDecision) and decision.removed:
                 if latest and latest.reference_id in wanted:
                     raise HTTPException(409, "The reference image defines the map, so it cannot be removed.")
-            hub.publish(decision)
-            if hub.on_decision:
-                hub.on_decision(decision)
-            elif resolve:
-                solution = await asyncio.to_thread(resolve, hub.records())
-                if solution:
-                    hub.publish(solution)
+            await act_on(decision)
+
+    async def act_on(*decided: AnyRecord) -> None:
+        for record in decided:
+            hub.publish(record)
+        if hub.on_decision:
+            for record in decided:
+                hub.on_decision(record)
+        elif resolve:
+            solution = await asyncio.to_thread(resolve, hub.records())
+            if solution:
+                hub.publish(solution)
+
+    @app.post("/api/placements")
+    async def place(request: Request, hand: HandPlacement) -> None:
+        """Save where a person put an image, as a match they accepted. Rejecting that match undoes it."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        async with deciding:
+            match = (
+                by_hand
+                and hand.parent_id != hand.acquisition_id
+                and by_hand(hub.records(), hand.parent_id, hand.acquisition_id, hand.position, hand.sigma)
+            )
+            if not match:
+                raise HTTPException(404, "That image cannot be placed there.")
+            await act_on(match, MatchDecision(match_id=match.id, accepted=True, author=hand.author))
 
     @app.get("/api/focus")
     async def focus_view(

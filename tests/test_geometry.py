@@ -4,7 +4,7 @@ from tests.test_records import records  # noqa: F401  (fixture)
 
 from gloptem.core.models import Acquisition, Calibration, Event, Match, MatchDecision, Solution, StagePosition
 from gloptem.geometry.model import place, stage_to_map, view
-from gloptem.geometry.solve import predicted_match, solve
+from gloptem.geometry.solve import match_by_hand, predicted_match, solve
 from gloptem.matching.match import match, to_record
 from gloptem.simulate.lamella import Shot, Truth, render, simulate, true_match
 
@@ -345,3 +345,22 @@ def test_stage_readings_are_drawn_where_the_solver_puts_them():
             assert chart[:, :2] @ (b.stage.x, b.stage.y) + chart[:, 2] == pytest.approx(expected, abs=1e-12)
     assert compared > 2
     assert stage_to_map(given, images[0].id) is None  # not solved yet
+
+
+def test_an_image_placed_by_hand_goes_where_the_person_put_it():
+    sim = simulate(TRIP, np.random.default_rng(5))
+    given = list(sim.records)
+    assert match_by_hand(given, "overview", "before", (0.0, 0.0), 5e-9) is None  # not solved yet
+    given.append(solve(given))
+    before = placed(given[-1])["before"]
+    put = (before.position[0] + 8e-8, before.position[1] - 5e-8)
+    match = match_by_hand(given, "overview", "before", put, 5e-9)
+    assert match is not None and match.method == "manual"
+    given += [match, MatchDecision(match_id=match.id, accepted=True, author="someone")]
+    after = placed(solve(given))["before"]
+    assert after.support == "manual"
+    assert np.hypot(*np.subtract(after.position, put)) < 5e-9
+    undone = placed(solve([*given, MatchDecision(match_id=match.id, accepted=False, author="someone")]))
+    assert undone["before"].support == "predicted"
+    assert undone["before"].position == pytest.approx(before.position, abs=1e-12)
+    assert match_by_hand(given, "overview", "nothing", put, 5e-9) is None

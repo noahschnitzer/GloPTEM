@@ -8,7 +8,7 @@ export interface Layer {
 }
 
 /** Corners of an image on the specimen, in metres, where the solution draws it. */
-function corners(a: Acquisition, p: Placement | undefined): Point[] | null {
+export function corners(a: Acquisition, p: Placement | undefined): Point[] | null {
   const affine = p?.pixel_to_specimen ?? p?.stage_pixel_to_specimen;
   if (!affine || !a.shape) return null;
   const [[xx, xy, tx], [yx, yy, ty]] = affine;
@@ -18,10 +18,10 @@ function corners(a: Acquisition, p: Placement | undefined): Point[] | null {
 }
 
 /** Signed area: positive when the corners run anticlockwise. */
-const signedArea = (q: Point[]) => q.reduce((s, [x, y], k) => s + x * q[(k + 1) % q.length]![1] - q[(k + 1) % q.length]![0] * y, 0) / 2;
+export const signedArea = (q: Point[]) => q.reduce((s, [x, y], k) => s + x * q[(k + 1) % q.length]![1] - q[(k + 1) % q.length]![0] * y, 0) / 2;
 
 /** Whether `point` lies inside the convex `outer`, allowing `slack` metres outside each edge. */
-function inside(outer: Point[], [x, y]: Point, slack: number): boolean {
+export function inside(outer: Point[], [x, y]: Point, slack: number): boolean {
   const turn = Math.sign(signedArea(outer));
   return outer.every(([ax, ay], k) => {
     const [bx, by] = outer[(k + 1) % outer.length]!;
