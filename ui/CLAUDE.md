@@ -6,7 +6,7 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 |---|---|
 | `src/records.ts` | **Generated** from `core/models.py` |
 | `src/api.ts` | Where the open session's API is: `/api`, or `/api/s/<key>` in a tab. Build every session URL from `useApi()` |
-| `src/Setup.tsx` | The launcher: setup page, tabs for the open sessions, and opening an exported file |
+| `src/Setup.tsx` | The launcher: a start page with two choices, Open and Live acquisition, and tabs for the open sessions. Keep it to two |
 | `src/session.ts` | Connection and session state |
 | `src/Map.tsx` | The map |
 | `src/App.tsx` | Page layout, list and details |

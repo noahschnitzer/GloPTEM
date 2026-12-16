@@ -476,7 +476,7 @@ never from its pixel size.
   every item on the map.
 
 **Export bundle.** The header's Export saves one `.gloptem.zip` with `records.jsonl` (all records), `placements.csv`
-(latest positions and uncertainty) and a manifest, with previews if wanted. Beside the raw files, it saves registering them again. `gloptem open <bundle>` and the launcher's Open file… rebuild a
+(latest positions and uncertainty) and a manifest, with previews if wanted. Beside the raw files, it saves registering them again. `gloptem open <bundle>` and the launcher's Open rebuild a
 normal session folder from it, so a finished analysis can be reloaded, shared or read by other programs without the raw data.
 Several sessions can be open at once in tabs, with a live one marked as such.
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { App } from "./App";
 import { ApiBase } from "./api";
 import "./setup.css";
@@ -81,7 +81,7 @@ function Picker({initial, files, choose, cancel}: {initial: string; files?: bool
   useEffect(() => { dialog.current?.showModal(); browse(initial); }, []);
   return <dialog className="directory" ref={dialog} onCancel={cancel} aria-label={files ? "Choose experiment" : "Choose watch folder"}>
     <h2>{files ? "Choose a file or folder" : "Choose a watch folder"}</h2>
-    <p>Folders on the computer running GloPTEM</p>
+    <p>On the computer running GloPTEM</p>
     <form className="row" onSubmit={e => { e.preventDefault(); browse(path); }}>
       <button type="button" onClick={() => browse("~")}>Home</button>
       <button type="button" aria-label="Parent folder" disabled={!listing || listing.parent === listing.path}
@@ -114,42 +114,25 @@ const inside = ({path, separator}: Listing, name: string) => path + (path.endsWi
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** Pick a file or folder from an earlier experiment, and say what is in it. An export found there is used. */
-function Past({path, found, registration, look, browse, use}: {
-  path: string; found?: Found; registration: string; look: (path: string) => void; browse: () => void; use: (registration: string) => void;
-}) {
-  const [typed, setTyped] = useState(path);
-  useEffect(() => setTyped(path), [path]);
-  const good = found?.exports.filter(e => !e.problem) ?? [];
+/** What a file or folder holds. A registration saved there is used unless the person says otherwise. */
+function Contents({found, registration, use}: {found: Found; registration: string; use: (registration: string) => void}) {
+  const good = found.exports.filter(e => !e.problem);
   const used = good.find(e => e.path === registration);
-  const left = found && used ? Math.max(found.files - used.covered, 0) : 0;
-  return <section>
-    <h2><Icon name="folder" />Files or folder</h2>
-    <p>Microscope files you saved earlier. GloPTEM looks inside for a registration exported before, and never changes your files.</p>
-    <div className="row path">
-      <input aria-label="File or folder" value={typed} placeholder="Enter a path or browse…" onChange={e => setTyped(e.target.value)}
-        onBlur={() => typed.trim() && typed !== path && look(typed)}
-        onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (typed.trim()) look(typed); } }} />
-      <button type="button" onClick={browse}>Browse</button>
-    </div>
-    {found && <div className="found" role="group" aria-label="What was found">
-      {found.watch && <p><b>{plural(found.files, "microscope file")}</b></p>}
-      {good.length > 0 ? <>
-        {good.map((e, i) => <label key={e.path} className="check">
-          <input type="radio" name="registration" checked={registration === e.path} onChange={() => use(e.path)} />
-          <span>Use the saved registration{i === 0 && good.length > 1 ? " (best fit)" : ""}
-            <small>{plural(e.images, "image")}, {e.matches} matched · saved {e.exported_at.slice(0, 10)} · {e.path.split(/[\\/]/).at(-1)}</small></span>
-        </label>)}
-        {found.watch && <label className="check">
-          <input type="radio" name="registration" checked={!registration} onChange={() => use("")} />
-          <span>Register again<small>Compares every image from the start, which takes longer</small></span>
-        </label>}
-        {used && <p>{!found.watch ? "Its microscope files are not beside it, so the map opens to view, without new images." :
-          left ? `${plural(left, "file")} not in it will be registered.` : "Nothing needs to be registered."}</p>}
-      </> : <p>No saved registration here, so the images will be registered now.</p>}
-      {found.exports.filter(e => e.problem).map(e => <p key={e.path}>Cannot be used: {e.problem}</p>)}
-    </div>}
-  </section>;
+  const left = used ? Math.max(found.files - used.covered, 0) : found.files;
+  return <div className="found" role="group" aria-label="What was found">
+    {used ? <>
+      <p><b>Already registered.</b> {plural(used.images, "image")}, {used.matches} matched, saved {used.exported_at.slice(0, 10)}.</p>
+      <p>{!found.watch ? "Its microscope files are not beside it, so the map opens to view, without pictures it does not hold." :
+        left ? `${plural(left, "new file")} will be registered.` : "Nothing needs to be registered."}</p>
+    </> : <p><b>{plural(found.files, "microscope file")}</b> will be registered.</p>}
+    {good.length > 1 && <label>Saved registration
+      <select value={registration} disabled={!used} onChange={e => use(e.target.value)}>
+        {good.map(e => <option key={e.path} value={e.path}>{e.path.split(/[\\/]/).at(-1)}</option>)}
+      </select></label>}
+    {good.length > 0 && found.watch && <label className="check"><input type="checkbox" checked={!used}
+      onChange={e => use(e.target.checked ? "" : good[0]!.path)} />Register everything again</label>}
+    {found.exports.filter(e => e.problem).map(e => <p key={e.path}>Cannot be used: {e.problem}</p>)}
+  </div>;
 }
 
 function fresh(choices: Choices): Settings {
@@ -160,191 +143,181 @@ function fresh(choices: Choices): Settings {
     microscope_port: 7521, interval: 1, velox_clock: 0, gms_clock: 0, include_existing: false, match: true, remove_incomplete: false };
 }
 
-function Configure({choices, resume, started, importer}: {
-  choices: Choices; resume?: string; started: (s: Status) => void; importer?: ReactNode;
-}) {
+/** A new live session, with the folders and clocks of the last one. */
+function next(choices: Choices): Settings {
+  const last = choices.sessions.find(s => !s.include_existing && s.watch.length);
+  return last ? {...last, name: fresh(choices).name, mode: "new", specimen: ""} : fresh(choices);
+}
+
+const RECENT = 5;
+
+function Setup({choices, resume, started}: {choices: Choices; resume?: string; started: (s: Status) => void}) {
   const saved = choices.sessions;
-  const [form, setForm] = useState(() => saved.find(s => s.name === resume) ?? fresh(choices));
-  const [logging, setLogging] = useState(!!form.host);
-  const [picker, setPicker] = useState<number>();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [past, setPast] = useState(false);  // opening an earlier experiment: a new session made from files saved before
+  const continued = saved.find(s => s.name === resume);
+  const [page, setPage] = useState<"start" | "open" | "live">(continued ? "live" : "start");
+  const [form, setForm] = useState(() => continued ?? fresh(choices));
+  const [logging, setLogging] = useState(!!continued?.host);
+  const [picker, setPicker] = useState<number | "open">(); // a watch folder by number, or what to open
   const [chosen, setChosen] = useState("");
   const [found, setFound] = useState<Found>();
-  const [picking, setPicking] = useState(false);
+  const [all, setAll] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const looking = useRef(0);
-  const view = !past && form.mode === "view";
   const folders = form.watch.map(s => s.trim()).filter(Boolean);
   const change = (patch: Partial<Settings>) => { setForm(f => ({...f, ...patch})); setError(""); };
+  const folder = (index: number, path: string) => change({watch: form.watch.map((w, i) => i === index ? path : w)});
+  const back = () => { looking.current++; setPage("start"); setError(""); };
+
   async function look(path: string) {
     const id = ++looking.current;
+    setPage("open");
     setChosen(path);
     setFound(undefined);
-    change({registration: ""});
+    setForm(fresh(choices));
+    setError("");
     try {
-      const next = await api<Found>("/inspect?path=" + encodeURIComponent(path), {});
+      const result = await api<Found>("/inspect?path=" + encodeURIComponent(path), {});
       if (id !== looking.current) return;
-      setChosen(next.path);
-      setFound(next);
-      change({name: next.name, registration: next.exports.find(e => !e.problem)?.path ?? ""});
+      setChosen(result.path);
+      setFound(result);
+      change({name: result.name, registration: result.exports.find(e => !e.problem)?.path ?? ""});
     } catch (e) { if (id === looking.current) setError((e as Error).message); }
   }
+  async function start(...attempts: Settings[]) {
+    setBusy(true);
+    setError("");
+    for (const [i, settings] of attempts.entries()) {
+      try { return started(await api<Status>("/start", settings)); }
+      catch (e) { if (i === attempts.length - 1) setError((e as Error).message); }
+    }
+    setBusy(false);
+  }
+  // One made from earlier files takes up any that were not finished, unless they are gone, as on a drive that is unplugged.
+  const reopen = (s: Settings) => {
+    const view: Settings = {...s, mode: "view"};
+    return start(...(s.include_existing && !s.host && s.watch.length ? [{...s, mode: "resume"} as Settings, view] : [view]));
+  };
   // An export covers the whole experiment, so registering again after picking one file means that file alone.
   const source = found && !form.registration && !chosen.endsWith(".gloptem.zip") ? chosen : found?.watch;
-  const load = (s: Settings) => { change(s); setLogging(!!s.host); };
-  const folder = (index: number, path: string) => {
-    const watch = [...form.watch];
-    watch[index] = path;
-    change({watch});
-  };
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (page === "open") void start({...form, include_existing: true, host: "", mode: source ? "new" : "view", watch: source ? [source] : []});
+    else void start({...form, watch: folders, host: logging ? form.host : "",
+      interval: logging ? form.interval : 1, microscope_port: logging ? form.microscope_port : 7521});
+  }
   function number(key: "interval" | "microscope_port" | "velox_clock" | "gms_clock", text: string, min?: number, max?: number) {
     return <label>{text}<input required type="number" step={key === "microscope_port" ? 1 : "any"}
       min={min} max={max} value={Number.isNaN(form[key]) ? "" : form[key]}
       onChange={e => change({[key]: e.target.valueAsNumber})} /></label>;
   }
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    try {
-      started(await api<Status>("/start", past ? {...fresh(choices), name: form.name, operator: form.operator,
-        specimen: form.specimen, velox_clock: form.velox_clock, gms_clock: form.gms_clock, match: form.match,
-        remove_incomplete: form.remove_incomplete, registration: form.registration ?? "", include_existing: true,
-        mode: source ? "new" : "view", watch: source ? [source] : []} : {...form, watch: folders, host: logging ? form.host : "",
-        interval: logging ? form.interval : 1, microscope_port: logging ? form.microscope_port : 7521}));
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
-  }
-  const hint = past && !found ? "Choose a file or folder." : past && !source && !form.registration ? "There is nothing here to open." :
-    view ? "" : !form.name.trim() ? "Enter a session name." :
-    past ? "" : logging && !form.host.trim() ? "Enter a host or turn off microscope logging." :
-    !logging && !folders.length ? "Choose a folder or turn on logging to start." : "";
+  const name = <label>Session name<input required maxLength={120} value={form.name}
+    onChange={e => change({name: e.target.value})} /></label>;
+  const people = <div className="pair">
+    <label>Operator <input placeholder="Your name (optional)" value={form.operator}
+      onChange={e => change({operator: e.target.value})} /></label>
+    <label>Specimen <input placeholder="Sample ID (optional)" value={form.specimen}
+      onChange={e => change({specimen: e.target.value})} /></label>
+  </div>;
+  const processing = <>
+    <label className="check"><input type="checkbox" checked={form.match}
+      onChange={e => change({match:e.target.checked})} />Match overlapping images automatically</label>
+    <label className="check"><input type="checkbox" checked={form.remove_incomplete}
+      onChange={e => change({remove_incomplete:e.target.checked})} />Remove incomplete images (scans stopped early)</label>
+    <p>Seconds to add to each acquisition clock to match this computer.</p>
+    <div className="pair">{number("velox_clock","Velox offset (s)")}{number("gms_clock","GMS offset (s)")}</div>
+  </>;
+  const hint = page === "open" ? (found && !source && !form.registration ? "There is nothing here to open." : "") :
+    !form.name.trim() ? "Enter a session name." :
+    logging && !form.host.trim() ? "Enter a microscope address or turn off logging." :
+    !logging && !folders.length ? "Choose the folder where your files are saved." : "";
+  const problem = error && <p role="alert">{error}</p>;
+  const primary = (text: string) => <button className="primary" disabled={!!hint || busy || (page === "open" && !found)}>
+    {busy ? "Opening…" : text}<Icon name="arrow" /></button>;
+
   return <main className="setup">
-    <nav><div className="wordmark"><Icon name="logo" />GloPTEM</div><span>Session setup</span>{importer}</nav>
+    <nav><div className="wordmark"><Icon name="logo" />GloPTEM</div></nav>
     <div className="setup-body">
-      <h1>Set up your session</h1>
-      <p>Choose where your data arrives and how GloPTEM should follow it.</p>
-      <form className="workspace" onSubmit={submit}>
-        <div className="sections">
+      {page === "start" ? <>
+        <h1>Start</h1>
+        <div className="choices">
+          <button onClick={() => setPicker("open")}><Icon name="folder" /><b>Open</b>
+            <span>Files or a folder you already have</span></button>
+          <button onClick={() => { setForm(next(choices)); setLogging(false); setError(""); setPage("live"); }}><Icon name="scope" /><b>Live acquisition</b>
+            <span>Follow files as the microscope saves them</span></button>
+        </div>
+        {problem}
+        {saved.length > 0 && <section className="recent">
+          <h2>Recent</h2>
+          {saved.slice(0, all ? undefined : RECENT).map(s => <button key={s.name} disabled={busy} onClick={() => void reopen(s)}>
+            {s.name}<small>{s.specimen}</small></button>)}
+          {!all && saved.length > RECENT && <button className="link" onClick={() => setAll(true)}>Show all {saved.length}</button>}
+        </section>}
+      </> : <form onSubmit={submit}>
+        <button type="button" className="link" onClick={back}>← Back</button>
+        <h1>{page === "open" ? "Open" : "Live acquisition"}</h1>
+        {page === "open" ? <>
+          <section>
+            <div className="row split"><b className="chosen">{chosen}</b>
+              <button type="button" onClick={() => setPicker("open")}>Change</button></div>
+            {found ? <Contents found={found} registration={form.registration ?? ""} use={registration => change({registration})} /> :
+              !error && <p>Looking inside…</p>}
+          </section>
+          <details><summary><Icon name="sliders" />Options</summary>{name}{people}{processing}</details>
+        </> : <>
+          <section>
+            {saved.length > 0 && <label>Session<select aria-label="Session" value={form.mode === "resume" ? form.name : ""} onChange={e => {
+              const earlier = saved.find(s => s.name === e.target.value);
+              change(earlier ?? next(choices));
+              setLogging(!!earlier?.host);
+            }}><option value="">New session</option>
+              {saved.map(s => <option key={s.name} value={s.name}>Continue {s.name}</option>)}</select></label>}
+            {form.mode === "new" && <>{name}{people}</>}
+          </section>
+          <section>
+            <h2><Icon name="folder" />Where files are saved</h2>
+            {form.watch.map((value, i) => <div key={i} className="row path">
+              <input aria-label={`Watch folder ${i+1}`} value={value} placeholder="Enter a path or browse…"
+                onChange={e => folder(i, e.target.value)} />
+              <button type="button" onClick={() => setPicker(i)}>Browse</button>
+              {(form.watch.length > 1 || value) && <button type="button" aria-label={`Remove folder ${i+1}`}
+                onClick={() => change({watch:form.watch.filter((_,j) => i !== j)})}><Icon name="close" /></button>}
+            </div>)}
+            <button type="button" className="link" onClick={() => change({watch:[...form.watch, ""]})}>
+              <Icon name="plus" />Add folder</button>
+          </section>
           <section>
             <div className="row split">
-              <h2>Session</h2>
-              <div className="modes">
-                {(saved.length ? ["new","resume","view"] as const : ["new"] as const).map((mode, i) =>
-                  <button type="button" key={mode} aria-pressed={!past && form.mode === mode}
-                    onClick={() => { setPast(false); load(mode === "new" ? fresh(choices) :
-                      {...(form.mode === "new" ? saved[0]! : form), mode}); }}>{["New", "Resume", "View"][i]}</button>)}
-                <button type="button" aria-pressed={past} onClick={() => {
-                  setPast(true); setFound(undefined); setChosen(""); load(fresh(choices)); }}>Open past experiment</button>
-              </div>
+              <h2><Icon name="scope" />Microscope logging</h2>
+              <button type="button" role="switch" aria-label="Microscope logging" aria-checked={logging}
+                onClick={() => { setLogging(!logging); setError(""); }}><i /></button>
             </div>
-            {form.mode === "new" ? <>
-              <label>Session name<input required maxLength={120} value={form.name}
-                onChange={e => change({name: e.target.value})} /></label>
-              <div className="pair">
-                <label>Operator <input placeholder="Your name (optional)" value={form.operator}
-                  onChange={e => change({operator: e.target.value})} /></label>
-                <label>Specimen <input placeholder="Sample ID (optional)" value={form.specimen}
-                  onChange={e => change({specimen: e.target.value})} /></label>
-              </div>
-              {saved.length > 0 && !past && <button type="button" className="link" onClick={() => {
-                load({...saved[0]!, mode: "new", name: form.name, specimen: form.specimen,
-                  operator: form.operator || saved[0]!.operator, include_existing: false});
-                setLogging(false);
-              }}>Reuse last setup</button>}
-            </> : <>
-              <label>Saved session<select value={form.name} onChange={e =>
-                load({...saved.find(s => s.name === e.target.value)!, mode: form.mode})}>
-                {saved.map(s => <option key={s.name}>{s.name}</option>)}</select></label>
-              <p>{view ? "Open the saved map without starting the watcher or microscope logger." :
-                "Keep the existing map and catch up on files saved since the session began."}</p>
+            <p>Optional and read-only. GloPTEM never moves the stage or takes images.</p>
+            {logging && <>
+              <label>Microscope host<input required placeholder="Hostname or IP address" value={form.host}
+                onChange={e => change({host:e.target.value})} /></label>
+              <div className="pair">{number("microscope_port","Port",1,65535)}{number("interval","Reading interval (s)",0.01)}</div>
+              <p>Start only with the microscope operator present.</p>
             </>}
           </section>
-          {past && <Past path={chosen} found={found} registration={form.registration ?? ""} look={look} browse={() => setPicking(true)}
-            use={registration => change({registration})} />}
-          {!view && <>
-            {!past && <><section>
-              <h2><Icon name="folder" />Watch folders</h2>
-              <p>Use the folders where your acquisition software saves files. Subfolders are included.</p>
-              {form.watch.map((value, i) => <div key={i} className="row path">
-                <input aria-label={`Watch folder ${i+1}`} value={value} placeholder="Enter a path or browse…"
-                  onChange={e => folder(i, e.target.value)} />
-                <button type="button" onClick={() => setPicker(i)}>Browse</button>
-                {(form.watch.length > 1 || value) && <button type="button" aria-label={`Remove folder ${i+1}`}
-                  onClick={() => change({watch:form.watch.filter((_,j) => i !== j)})}><Icon name="close" /></button>}
-              </div>)}
-              <button type="button" className="link" onClick={() => change({watch:[...form.watch, ""]})}>
-                <Icon name="plus" />Add folder</button>
-              <label className="check"><input type="checkbox" checked={form.include_existing}
-                onChange={e => change({include_existing:e.target.checked})} />Include files saved before this session</label>
-            </section>
-            <section>
-              <div className="row split">
-                <h2><Icon name="scope" />Microscope logging</h2>
-                <button type="button" role="switch" aria-label="Microscope logging" aria-checked={logging}
-                  onClick={() => { setLogging(!logging); setError(""); }}><i /></button>
-              </div>
-              <p>Optional read-only AutoScript connection. GloPTEM never moves the stage or takes images.</p>
-              {logging && <>
-                <label>Microscope host<input required placeholder="Hostname or IP address" value={form.host}
-                  onChange={e => change({host:e.target.value})} /></label>
-                <div className="pair">{number("microscope_port","Port",1,65535)}{number("interval","Reading interval (s)",0.01)}</div>
-                <p>Start only with the microscope operator present.</p>
-              </>}
-            </section></>}
-            <details><summary><Icon name="sliders" />Advanced settings</summary>
-              <label className="check"><input type="checkbox" checked={form.match}
-                onChange={e => change({match:e.target.checked})} />Match overlapping images automatically</label>
-              <label className="check"><input type="checkbox" checked={form.remove_incomplete}
-                onChange={e => change({remove_incomplete:e.target.checked})} />Remove incomplete images (scans stopped early)</label>
-              <p>Seconds to add to each acquisition clock to match this computer.</p>
-              <div className="pair">{number("velox_clock","Velox offset (s)")}{number("gms_clock","GMS offset (s)")}</div>
-            </details>
-          </>}
-        </div>
-        <section className="review">
-          <h2>{past ? "Past experiment" : view ? "Saved map" : "Session summary"}</h2>
-          <dl>
-            <dt>Session location</dt><dd>{choices.root}{choices.root.includes("\\") ? "\\" : "/"}{form.name.trim()}</dd>
-            {past && found && <>
-              <dt>Files</dt><dd>{source || "Not beside the export"}</dd>
-              <dt>Registration</dt><dd>{form.registration ? "Saved, so it is not repeated" : form.match ? "Automatic matching" : "Stage and region only"}</dd>
-            </>}
-            {!view && !past && <>
-              <dt>Data source</dt><dd>{folders.length ? folders.length + (folders.length === 1 ? " watch folder" : " watch folders") :
-                logging ? "Microscope only" : "No folders selected"}</dd>
-              <dt>Microscope</dt><dd>{logging ? form.host || "Host required" : "Disconnected"}</dd>
-              <dt>Placement</dt><dd>{form.match ? "Automatic matching" : "Stage and region only"}</dd>
-            </>}
-          </dl>
-          {error && <p role="alert">{error}</p>}
-          <button className="primary" disabled={!!hint || busy}>
-            {busy ? "Opening…" : past ? "Open experiment" : view ? "Open map" : form.mode === "resume" ? "Resume session" : "Start session"}
-            <Icon name="arrow" /></button>
-          {!view && <p>{hint || "Settings are saved with the session."}</p>}
-        </section>
-      </form>
+          <details><summary><Icon name="sliders" />Options</summary>
+            <label className="check"><input type="checkbox" checked={form.include_existing}
+              onChange={e => change({include_existing:e.target.checked})} />Include files already in the folders</label>
+            {processing}</details>
+        </>}
+        {problem}
+        {primary(page === "open" ? "Open" : form.mode === "resume" ? "Continue" : "Start")}
+        {hint && <p>{hint}</p>}
+      </form>}
     </div>
     {/* Outside the form, or its own form would submit this one */}
-    {picking && <Picker files initial={chosen && !found ? "~" : (found?.files === 1 ? "" : found?.watch) || "~"} cancel={() => setPicking(false)}
-      choose={path => { setPicking(false); void look(path); }} />}
-    {picker !== undefined && <Picker initial={form.watch[picker] || choices.cwd}
-      choose={path => {folder(picker, path); setPicker(undefined);}} cancel={() => setPicker(undefined)} />}
+    {picker !== undefined && <Picker files={picker === "open"} cancel={() => setPicker(undefined)}
+      initial={picker === "open" ? "~" : form.watch[picker] || "~"}
+      choose={path => { if (picker === "open") void look(path); else folder(picker, path); setPicker(undefined); }} />}
   </main>;
 }
 
 const KINDS = { live: "Live acquisition", watching: "Watching", saved: "" };
-
-/** Pick an exported .gloptem.zip. The server opens it as a saved session and it gets a tab. */
-function ImportButton({busy, onFile}: {busy: boolean; onFile: (file: File) => void}) {
-  return <label className="import" aria-disabled={busy}>
-    <input type="file" accept=".zip" hidden disabled={busy} aria-label="Open an exported file"
-      onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) onFile(file); }} />
-    {busy ? "Opening…" : "Open file…"}
-  </label>;
-}
 
 export function Launcher() {
   const [status, setStatus] = useState<Status>();
@@ -352,7 +325,6 @@ export function Launcher() {
   const [tab, setTab] = useState("");  // the key of a session, or "new" for the setup page
   const [resume, setResume] = useState<string>();
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const sessions = status?.sessions ?? [];
   // Without a choice, show the newest session; with none open, the setup page.
@@ -384,36 +356,19 @@ export function Launcher() {
 
   const adopt = (next: Status) => { setStatus(next); setTab(next.opened); setError(""); };
 
-  async function importFile(file: File) {
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch("/api/setup/import?filename=" + encodeURIComponent(file.name), {
-        method: "POST", headers: { "Content-Type": "application/zip" }, body: file, cache: "no-store",
-      });
-      if (!response.ok) {
-        const detail = (await response.json().catch(() => null))?.detail;
-        throw new Error(typeof detail === "string" ? detail : "That file could not be opened.");
-      }
-      adopt(await response.json());
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
-  }
-
   async function close(t: Tab, edit = false) {
     if (t.kind !== "saved" && !window.confirm(
       `Stop ${t.kind === "live" ? "the live acquisition" : "watching"} and close "${t.settings.name}"? ` +
       "The session and its map stay saved.")) return;
     try {
       setStatus(await api<Status>("/stop?session_key=" + t.key, {}));
-      if (edit) { setResume(t.settings.name); setTab("new"); } else if (tab === t.key) setTab("");
+      if (edit) { setResume(t.kind === "saved" ? undefined : t.settings.name); setTab("new"); } else if (tab === t.key) setTab("");
       setError("");
     } catch (e) { setError((e as Error).message); }
   }
 
   if (status && !status.enabled) return <App />;
   if (!status) return <p className="empty">{error || "Opening GloPTEM…"}</p>;
-  const importer = <ImportButton busy={busy} onFile={importFile} />;
   return <div className="shell">
     {sessions.length > 0 && <div className="tabs">
       <div role="tablist" aria-label="Open sessions">
@@ -425,10 +380,9 @@ export function Launcher() {
           <button className="close" aria-label={`Close ${t.settings.name}`} onClick={() => close(t)}>×</button>
         </div>)}
         <div className="tab" data-active={!current}>
-          <button role="tab" aria-selected={!current} onClick={() => setTab("new")}>+ New session</button>
+          <button role="tab" aria-selected={!current} onClick={() => { setResume(undefined); setTab("new"); }}>+ Open or start</button>
         </div>
       </div>
-      {importer}
       {error && <span role="alert" className="problem">{error}</span>}
     </div>}
     {current ? <>
@@ -452,8 +406,7 @@ export function Launcher() {
           <button className="primary" onClick={() => { dialog.current?.close(); void close(current, true); }}>
             {current.kind === "saved" ? "Close map" : "Stop & edit setup"}</button></footer>
       </dialog>
-    </> : choices ? <Configure choices={choices} resume={resume} started={adopt}
-      importer={sessions.length ? undefined : importer} />
+    </> : choices ? <Setup choices={choices} resume={resume} started={adopt} />
       : <p className="empty">{error || "Opening GloPTEM…"}</p>}
     {!sessions.length && error && choices && <p role="alert" className="shell-error">{error}</p>}
   </div>;
