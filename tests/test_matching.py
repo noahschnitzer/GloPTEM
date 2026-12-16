@@ -185,6 +185,24 @@ def test_a_region_does_not_make_a_lattice_certain():
     assert to_record(find(parent, child, (0.4, 1 / 3, 1 / 3, 320 / 1200)), "a", "b") is None
 
 
+@pytest.mark.parametrize("turn, searches", [(0.0, 1), (1.5, 2)])
+def test_other_rotations_are_searched_only_if_the_predicted_one_is_not_enough(specimen, turn, searches):
+    """The rotation in the metadata is nearly always right, and trying the others takes most of the time."""
+    parent, child = specimen, specimen[300:620, 400:720]
+    angle = np.radians(turn)
+    linear = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+    predicted = np.column_stack([linear, np.array([560, 460]) - linear @ [160, 160]])
+    tried = []
+
+    def progress(phase, done, total, score):
+        if phase.endswith("Rotation and scale") and "Full size" not in phase and done == 0:
+            tried.append(total)
+
+    a = match(parent, child, predicted, np.eye(2) * 25, np.radians(1), 0.03, progress=progress)
+    assert not a.reason and np.hypot(*(a.child_to_parent @ [160, 160, 1] - [560, 460])) < 0.5
+    assert tried[0] == 1 and len(tried) == searches
+
+
 def test_only_plausible_pairs_are_compared():
     def area(centre, sigma, scale=0.25, overview=False):
         predicted = np.array([[scale, 0, centre[0] - 64], [0, scale, centre[1] - 64]])

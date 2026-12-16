@@ -32,6 +32,10 @@ one real session, an overview named DF-S had bright-field contrast. It takes twi
 `linking_image(target_id, acquisitions, solution)` needs a `Solution`, so it depends on area 2. Call it after matching
 has been tried and before the stage moves. It only suggests; a person decides whether to expose the specimen.
 
+`match` first takes the predicted rotation and scale as right, which needs one comparison rather than about 35. On
+2026-12-16, 23 real matches were all within 0.06 degrees and 0.3% of the metadata. If the child is not found beyond
+doubt (`QUICK_LEAD`), everything the sigmas allow is searched, so a wrong rotation costs time and not the match.
+
 ## Keep
 
 - **A wrong match is worse than none.** Do not loosen a threshold to accept more without running `evaluate.py`.
