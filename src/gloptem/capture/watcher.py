@@ -6,7 +6,8 @@ works on network drives.
 
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -34,6 +35,14 @@ class Watcher:
         self._done: dict[Path, tuple] = {}
         self._missing: set[Path] = set()
         self.waiting: list[str] = []  # names of files still to be read, in order, without the one in hand
+
+    def skip(self, paths: Iterable[Path]) -> None:
+        """These have been read already. One that changes is read again."""
+        known = {p.resolve() for p in paths}
+        for path in find_files(self._folders) if known else []:
+            if path.resolve() in known:
+                with suppress(OSError):
+                    self._done[path] = _state(path)
 
     def run(
         self, stop: threading.Event, interval: float = 1.0, between: Callable[[], None] | None = None
@@ -100,7 +109,7 @@ class Watcher:
     def _changed(self) -> dict[Path, tuple]:
         found = {}
         for folder in self._folders:
-            if not folder.is_dir():
+            if not folder.exists():
                 if folder not in self._missing:
                     self._missing.add(folder)
                     self._problem(f"Cannot reach {folder}. Still trying.")
@@ -108,14 +117,19 @@ class Watcher:
             self._missing.discard(folder)
             for path in find_files([folder]):
                 try:
-                    info = path.stat()
-                    state = (info.st_size, info.st_mtime)
-                    beside = path.with_suffix(".xml")
-                    if beside.exists():
-                        more = beside.stat()
-                        state += (more.st_size, more.st_mtime)
+                    state = _state(path)
                 except OSError:
                     continue  # renamed or removed just now
-                if info.st_mtime >= self._since and self._done.get(path) != state:
+                if state[1] >= self._since and self._done.get(path) != state:
                     found[path] = state
         return found
+
+
+def _state(path: Path) -> tuple:
+    info = path.stat()
+    state = (info.st_size, info.st_mtime)
+    beside = path.with_suffix(".xml")
+    if beside.exists():
+        more = beside.stat()
+        state += (more.st_size, more.st_mtime)
+    return state

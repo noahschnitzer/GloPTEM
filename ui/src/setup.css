@@ -81,3 +81,6 @@ main.setup { min-height: 100vh; padding-bottom: 60px; }
   .setup .path { gap: 4px; }
   .setup button { padding-inline: 8px; }
 }
+.setup .found { margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--line); }
+.setup .found label.check { align-items: flex-start; }
+.setup .found small { display: block; color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }

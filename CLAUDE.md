@@ -205,6 +205,7 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 | A session with known true positions | `simulate` in `simulate/lamella.py` |
 | Deciding what to image next to place an image | `linking_image` in `matching/linking.py` |
 | Saving a whole session as one file, and opening it again | `write`, `unpack` in `core/bundle.py`; the Export menu and `gloptem open <file>` |
+| Opening files from an earlier experiment, and finding their export | `inspect`, `raw_files` in `capture/past.py` |
 | Test or demo data | `examples/session/records.jsonl` |
 | TypeScript record types | `ui/src/records.ts` (generated) |
 | Session state in the browser | `useSession` in `ui/src/session.ts` |

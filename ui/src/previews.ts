@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useApi } from "./api";
 
-/** Detectors with a preview, by acquisition id, e.g. overview -> ["HAADF", "DF-S", "DF-S_2"]. Rechecked as ids arrive. */
-export function usePreviewList(ids: string[]): Map<string, string[]> {
+/** Detectors with a preview, by acquisition id, e.g. overview -> ["HAADF", "DF-S", "DF-S_2"]. Rechecked as ids arrive, and as `making`,
+ *  the picture being remade, changes. */
+export function usePreviewList(ids: string[], making = ""): Map<string, string[]> {
   const base = useApi();
   const [list, setList] = useState(new Map<string, string[]>());
   const key = ids.join(" ");
@@ -15,7 +16,7 @@ export function usePreviewList(ids: string[]): Map<string, string[]> {
     return () => {
       stale = true;
     };
-  }, [key, base]);
+  }, [key, base, making]);
   return list;
 }
 

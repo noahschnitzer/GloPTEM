@@ -16,6 +16,8 @@ import csv
 import io
 import json
 import math
+import os
+import tempfile
 import zipfile
 from collections import Counter
 from collections.abc import Iterable
@@ -159,6 +161,44 @@ def write(
                 if file.is_file():
                     z.write(file, f"previews/{folder.name}/{file.name}")
     return manifest
+
+
+def data_folder(records: Iterable[AnyRecord], watched: Iterable[Path] = ()) -> Path | None:
+    """The folder that holds all the raw files, or the one folder being followed. None if there is none."""
+    paths = (Path(r.source_path) for r in records if isinstance(r, Acquisition) and r.source_path)
+    parents = {p.parent for p in paths if p.is_absolute() and p.is_file()}
+    if not parents:  # as when the records come from another computer
+        parents = {p if p.is_dir() else p.parent for p in watched}
+        if len(parents) != 1:
+            return None
+    try:
+        folder = Path(os.path.commonpath(parents))
+    except ValueError:  # on different drives
+        return None
+    return None if folder in (Path(folder.anchor), Path.home(), *Path.home().parents) else folder
+
+
+def save_beside(records: Iterable[AnyRecord], folder: Path) -> Path:
+    """Write the results, without pictures, into the folder of the raw files. Never replaces a file."""
+    records = list(records)
+    handle, name = tempfile.mkstemp(dir=folder, prefix=".gloptem-", suffix=".tmp")
+    os.close(handle)
+    part = Path(name)
+    try:
+        write(records, part, previews=False)
+        wanted = file_name(records)
+        target, n = folder / wanted, 2
+        while True:
+            try:
+                target.touch(exist_ok=False)  # takes the name, so that nothing can be replaced
+                break
+            except FileExistsError:
+                target, n = folder / f"{wanted.removesuffix(SUFFIX)}-{n}{SUFFIX}", n + 1
+        part.chmod(target.stat().st_mode)  # a temporary file is private, but colleagues may need this one
+        part.replace(target)
+    finally:
+        part.unlink(missing_ok=True)
+    return target
 
 
 def read(path: Path) -> tuple[dict, list[AnyRecord]]:

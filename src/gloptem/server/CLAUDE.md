@@ -46,8 +46,12 @@ is `View` in `focus/view.py`, in metres. `left`, `bottom` and `width` are in map
 
 ## Export
 
+`POST /api/export/beside` saves the same file, without pictures, in the folder of the raw files. It checks `Origin` and never
+replaces a file. `POST /api/setup/inspect?path=` says what a file or folder holds (`capture/past.py`, passed in as `past`), and
+`registration` in `/api/setup/start` is the export a new session starts from.
+
 `GET /api/export` builds one `.gloptem.zip` of the whole session with `core/bundle.py`, in a thread, and deletes its temporary
-file after sending. `?previews=false` leaves out the pictures and `?solutions=latest` the older solutions. It saves nothing.
+file after sending. `?previews=true` adds the pictures and `?solutions=latest` leaves out the older solutions. It saves nothing.
 
 ## Several sessions at once (`setup.py`)
 

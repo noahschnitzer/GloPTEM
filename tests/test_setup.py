@@ -16,13 +16,14 @@ from tests.test_readers import velox_image
 from tests.test_records import EXAMPLE, records  # noqa: F401  (fixture)
 from websockets.asyncio.client import connect
 
+from gloptem.capture import past
 from gloptem.cli import prepare_live
 from gloptem.server.setup import Settings, create_setup_app, validate
 
 
 @asynccontextmanager
 async def launcher(root):
-    app = create_setup_app(root, prepare_live)
+    app = create_setup_app(root, prepare_live, past=past)
     server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
     task = asyncio.create_task(server.serve())
     while not server.started:

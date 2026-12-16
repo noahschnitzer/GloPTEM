@@ -3,7 +3,7 @@
 import asyncio
 import os
 import tempfile
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -133,8 +133,9 @@ def create_app(
     focus: Focus | None = None,
     resolve: Resolve | None = None,
     by_hand: ByHand | None = None,
+    watched: Sequence[Path] = (),
 ) -> FastAPI:
-    """session: the folder to serve previews from. Without it there are none."""
+    """session: the folder to serve previews from. Without it there are none. watched: where raw files are."""
     hub = Hub(store)
 
     @asynccontextmanager
@@ -251,7 +252,7 @@ def create_app(
     @app.get("/api/export", response_class=FileResponse)
     async def export(
         solutions: bundle.Which = "all",
-        with_previews: Annotated[bool, Query(alias="previews")] = True,
+        with_previews: Annotated[bool, Query(alias="previews")] = False,
     ) -> FileResponse:
         """The whole session as one bundle to download (see core/bundle.py). Changes nothing."""
         records = hub.records()
@@ -269,6 +270,22 @@ def create_app(
             filename=bundle.file_name(records),
             background=BackgroundTask(path.unlink, missing_ok=True),
         )
+
+    @app.post("/api/export/beside")
+    async def export_beside(request: Request) -> dict[str, str]:
+        """Save the results in the folder of the raw files, where opening that folder finds them."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        records = hub.records()
+        folder = await asyncio.to_thread(bundle.data_folder, records, watched)
+        if folder is None:
+            raise HTTPException(
+                409, "The raw files are not together in one folder here. Use Download instead."
+            )
+        try:
+            return {"path": str(await asyncio.to_thread(bundle.save_beside, records, folder))}
+        except OSError as e:
+            raise HTTPException(409, f"Cannot write to {folder}. Use Download instead. ({e.strerror})") from e
 
     @app.get("/api/previews")
     def all_previews() -> dict[str, list[str]]:

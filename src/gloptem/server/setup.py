@@ -9,10 +9,10 @@ import sqlite3
 import tempfile
 from collections.abc import Callable
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -49,6 +49,27 @@ class Settings(BaseModel):
     include_existing: bool = False
     match: bool = True
     remove_incomplete: bool = False
+    registration: str = ""  # an export to start from, so that what it holds is not registered again
+
+
+class Past(Protocol):
+    """What the launcher needs from capture/past.py."""
+
+    @staticmethod
+    def readable(path: Path, /) -> bool: ...
+    @staticmethod
+    def inspect(path: Path, /) -> Any: ...
+
+
+def existing(value: str) -> Path:
+    """A folder, or one file."""
+    try:
+        path = Path(value).expanduser().resolve(strict=True)
+        if path.is_file() and os.access(path, os.R_OK):
+            return path
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return directory(value)
 
 
 def directory(value: str) -> Path:
@@ -92,7 +113,16 @@ def validate(root: Path, settings: Settings) -> Path:
         raise HTTPException(400, "Choose a session name without a leading or trailing dot.")
     if settings.mode == "new" and folder.exists():
         raise HTTPException(409, "That name is in use. Choose another name or resume the session.")
-    if settings.mode != "new" and not is_session(folder):
+    if settings.registration:
+        if settings.mode == "resume":
+            raise HTTPException(400, "A session that is resumed already has its registration.")
+        export = existing(settings.registration)
+        if not export.name.endswith(bundle.SUFFIX):
+            raise HTTPException(400, f"{export.name} is not a file exported from GloPTEM.")
+        settings.registration = str(export)
+        if folder.exists():
+            raise HTTPException(409, "That name is in use. Choose another name.")
+    elif settings.mode != "new" and not is_session(folder):
         raise HTTPException(404, "This session is no longer available.")
     if settings.mode == "view":
         return folder
@@ -104,7 +134,7 @@ def validate(root: Path, settings: Settings) -> Path:
     for value in settings.watch:
         if not value:
             raise HTTPException(400, "Choose a folder or remove the empty row.")
-        path = directory(value)
+        path = existing(value)
         if path.is_relative_to(folder) or folder.is_relative_to(path):
             raise HTTPException(400, "Keep the session output separate from the folders you watch.")
         if any(path.is_relative_to(other) or other.is_relative_to(path) for other in paths):
@@ -145,6 +175,7 @@ def create_setup_app(
     focus: Focus | None = None,
     resolve: Resolve | None = None,
     by_hand: ByHand | None = None,
+    past: Past | None = None,
 ) -> FastAPI:
     root = root.expanduser().resolve()
     opened: dict[str, Opened] = {}
@@ -181,25 +212,38 @@ def create_setup_app(
         }
 
     async def open_one(settings: Settings, folder: Path) -> Opened:
+        made = False
         try:
             async with AsyncExitStack() as opening:
+                if settings.registration:
+                    root.mkdir(parents=True, exist_ok=True)
+                    folder.mkdir()
+                    made = True
+                    await asyncio.to_thread(bundle.unpack, Path(settings.registration), folder)
+                    settings = settings.model_copy(update={"registration": ""})  # now in the session
                 if settings.mode == "view":
                     store, source = Store(folder), None
                 else:
-                    if settings.mode == "new":
+                    if settings.mode == "new" and not made:
                         folder.mkdir(parents=True, exist_ok=False)
                     args = argparse.Namespace(**settings.model_dump(), session=folder)
                     args.watch = list(map(Path, settings.watch))
                     store, source = prepare(args)
                 opening.callback(store.close)
-                inner = create_app(store, source, folder, focus, resolve, by_hand)
+                inner = create_app(
+                    store, source, folder, focus, resolve, by_hand, list(map(Path, settings.watch))
+                )
                 if settings.mode != "view":
                     temporary = folder / f".{uuid4().hex}.tmp"
                     temporary.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
                     temporary.replace(folder / SETTINGS)
                 await opening.enter_async_context(inner.router.lifespan_context(inner))
                 one = Opened(uuid4().hex, settings, folder, inner, opening.pop_all())
-        except (OSError, sqlite3.Error, ValueError) as e:
+        except BaseException as e:
+            if made:  # only what this request just made
+                shutil.rmtree(folder, ignore_errors=True)
+            if not isinstance(e, (OSError, sqlite3.Error, ValueError)):
+                raise
             raise HTTPException(400, f"Could not open the session. {e}") from e
         opened[one.key] = one
         return one
@@ -218,22 +262,37 @@ def create_setup_app(
         }
 
     @app.post("/api/setup/folders")
-    def browse(request: Request, path: str = ""):
+    def browse(request: Request, path: str = "", files: bool = False):
         local(request)
         here = directory(path or ".")
         try:
-            children = sorted(
-                (p for p in here.iterdir() if not p.name.startswith(".") and p.is_dir()),
-                key=lambda p: p.name.casefold(),
+            shown = sorted(
+                (p for p in here.iterdir() if not p.name.startswith(".")), key=lambda p: p.name.casefold()
             )
+            children = [p for p in shown if p.is_dir()]
+            inside = [p.name for p in shown if files and past and past.readable(p) and p.is_file()]
         except OSError as e:
             raise HTTPException(400, f"Cannot list {here}") from e
         return {
             "path": str(here),
             "parent": str(here.parent),
             "folders": [p.name for p in children],
+            "files": inside,
             "separator": os.sep,
         }
+
+    @app.post("/api/setup/inspect")
+    def inspect(request: Request, path: str):
+        """What an earlier experiment holds, and the exports found with it. Opens nothing."""
+        local(request)
+        target = existing(path)
+        if past is None or (target.is_file() and not past.readable(target)):
+            raise HTTPException(400, f"GloPTEM cannot read {target.name}.")
+        try:
+            found = past.inspect(target)
+        except OSError as e:
+            raise HTTPException(400, f"Cannot read {target}. ({e.strerror})") from e
+        return {**asdict(found), "path": str(target), "name": folder_name(found.name, root)}
 
     @app.post("/api/setup/start")
     async def start(request: Request, settings: Settings):

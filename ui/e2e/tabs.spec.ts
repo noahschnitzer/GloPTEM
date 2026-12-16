@@ -66,3 +66,49 @@ test("a session that logs the microscope is labelled as live acquisition", async
   await expect(page.getByRole("tab", { name: "Earlier" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Live acquisition Earlier" })).toHaveCount(0);
 });
+
+test("a past experiment opens from its folder, with the registration saved there", async ({ page }) => {
+  const name = `Past ${Date.now()}`;
+  await page.goto(LAUNCHER);
+  await page.getByRole("tab", { name: "+ New session" }).or(page.getByRole("heading", { name: "Set up your session" })).first().click();
+  await page.getByRole("button", { name: "Open past experiment" }).click();
+  const open = page.getByRole("button", { name: "Open experiment" });
+  await expect(open).toBeDisabled();
+  await page.getByRole("button", { name: "Browse" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose experiment" });
+  await picker.getByLabel("Directory path").fill("/tmp/gloptem-e2e");
+  await picker.getByRole("button", { name: "Go" }).click();
+  await picker.getByRole("button", { name: "u2.gloptem.zip" }).click();
+  const found = page.getByRole("group", { name: "What was found" });
+  await expect(found.getByRole("radio", { name: /Use the saved registration/ })).toBeChecked();
+  await expect(found).toContainText("not beside it");
+  await page.getByLabel("Session name").fill(name);
+  await open.click();
+  await expect(page.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { name: "Acquisitions" })).toBeVisible();
+  await page.getByText("Export", { exact: true }).click();
+  await page.getByRole("button", { name: "Save beside the data" }).click();
+  await expect(page.getByText("Use Download instead")).toBeVisible(); // its files are not on this computer
+  await page.getByRole("button", { name: `Close ${name}` }).click();
+});
+
+test("what is in a folder is shown before it is opened", async ({ page }) => {
+  let started: Record<string, unknown> = {};
+  const saved = { path: "/data/x/Lamella_2026-12-16.gloptem.zip", name: "Lamella", exported_at: "2026-12-16T10:00:00", images: 93, matches: 3, covered: 93, problem: "" };
+  await page.route("**/api/setup/inspect?*", route => route.fulfill({ json: { path: "/data/x", name: "Lamella", watch: "/data/x", files: 95, exports: [saved] } }));
+  await page.route("**/api/setup/start", route => { started = route.request().postDataJSON(); return route.fulfill({ status: 400, json: { detail: "Stopped by the test" } }); });
+  await page.goto(LAUNCHER);
+  await page.getByRole("tab", { name: "+ New session" }).or(page.getByRole("heading", { name: "Set up your session" })).first().click();
+  await page.getByRole("button", { name: "Open past experiment" }).click();
+  await page.getByLabel("File or folder").fill("/data/x");
+  await page.getByLabel("File or folder").press("Enter");
+  const found = page.getByRole("group", { name: "What was found" });
+  await expect(found).toContainText("95 microscope files");
+  await expect(found).toContainText("2 files not in it will be registered");
+  await page.getByRole("button", { name: "Open experiment" }).click();
+  await expect(page.getByRole("alert").first()).toContainText("Stopped by the test");
+  expect(started).toMatchObject({ mode: "new", watch: ["/data/x"], include_existing: true, registration: saved.path, host: "" });
+  await found.getByRole("radio", { name: /Register again/ }).check();
+  await page.getByRole("button", { name: "Open experiment" }).click();
+  await expect.poll(() => started.registration).toBe("");
+});

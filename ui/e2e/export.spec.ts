@@ -6,10 +6,10 @@ test("the session can be exported as one file, with or without images and older 
   await expect(page.getByRole("status")).toContainText("Connected");
   await page.getByText("Export", { exact: true }).click();
   const link = page.getByRole("link", { name: "Download" });
-  await expect(link).toHaveAttribute("href", "/api/export?previews=true&solutions=all");
-  await page.getByLabel("Include the images").uncheck();
+  await expect(link).toHaveAttribute("href", "/api/export?previews=false&solutions=all");
+  await page.getByLabel("Include the images").check();
   await page.getByLabel("Keep only the latest positions").check();
-  await expect(link).toHaveAttribute("href", "/api/export?previews=false&solutions=latest");
+  await expect(link).toHaveAttribute("href", "/api/export?previews=true&solutions=latest");
   const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
   expect(download.suggestedFilename()).toMatch(/\.gloptem\.zip$/);
   const bytes = await readFile(await download.path());

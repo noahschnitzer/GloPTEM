@@ -333,7 +333,7 @@ export function App({settings}: {settings?: ReactNode}) {
   };
 
   // Linked images (simultaneous detectors) show HAADF, or their first signal, until switched in the details.
-  const previewList = usePreviewList(acquisitions.map((a) => a.id));
+  const previewList = usePreviewList(acquisitions.map((a) => a.id), registration?.phase === "Remaking pictures" ? registration.detail : "");
   const detectors = [...new Set([...previewList.values()].flat().map(detectorName))];
   const detector = detectors.includes("HAADF") ? "HAADF" : detectors[0];
   const [picked, setPicked] = useState(new Map<string, string>());
