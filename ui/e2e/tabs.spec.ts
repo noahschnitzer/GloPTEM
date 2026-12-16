@@ -82,6 +82,36 @@ test("a live session starts from the folders of the last one, or continues it", 
   await expect.poll(() => started).toMatchObject({ name: "Monday", mode: "resume", host: "scope.example" });
 });
 
+test("files are chosen in the computer's own window when it has one", async ({ page }) => {
+  let dialog = "any";
+  const asked: string[] = [];
+  await page.route("**/api/setup/sessions", route => route.fulfill({ json: { root: "/s", cwd: "/", today: "2026-12-16", sessions: [], dialog } }));
+  await page.route("**/api/setup/choose?*", route => {
+    asked.push(new URL(route.request().url()).searchParams.get("what")!);
+    return route.fulfill({ json: { path: asked.length === 1 ? "" : "/data/x" } }); // cancelled the first time
+  });
+  await page.route("**/api/setup/inspect?*", route => route.fulfill({ json: { path: "/data/x", name: "x", watch: "/data/x", files: 3, exports: [] } }));
+  await page.goto(LAUNCHER);
+  const open = page.getByRole("button", { name: /^Open\b/ });
+  await open.click();
+  await expect.poll(() => asked).toEqual(["any"]);
+  await expect(open).toBeEnabled(); // cancelled, so still on the start page
+  await open.click();
+  await expect(page.getByRole("group", { name: "What was found" })).toContainText("3 microscope files");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "← Back" }).click();
+  await page.getByRole("button", { name: /^Live acquisition/ }).click();
+  await page.getByRole("button", { name: "Browse" }).click();
+  await expect(page.getByLabel("Watch folder 1")).toHaveValue("/data/x");
+
+  dialog = "separate"; // Windows has one window for folders and another for files
+  await page.goto(LAUNCHER);
+  await open.click();
+  await page.getByRole("button", { name: "Choose a folder" }).click();
+  await expect(page.getByRole("group", { name: "What was found" })).toBeVisible();
+  expect(asked).toEqual(["any", "any", "folder", "folder"]);
+});
+
 test("a session that logs the microscope is labelled as live acquisition", async ({ page }) => {
   const settings = (name: string, host: string, mode: string) => ({
     name, mode, operator: "", specimen: "", watch: [], host, microscope_port: 7521, interval: 1,

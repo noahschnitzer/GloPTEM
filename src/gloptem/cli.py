@@ -129,7 +129,8 @@ def import_files(args: argparse.Namespace) -> None:
     from gloptem.capture.past import inspect
     from gloptem.capture.readers import ReadError, find_files, read
     from gloptem.core import bundle
-    from gloptem.core.models import AnyRecord, Match, Session
+    from gloptem.core.activity import ActivityLog, comparison
+    from gloptem.core.models import AnyRecord, Correlation, Match, Session
     from gloptem.pipeline import Pipeline
 
     if (args.session / "session.sqlite").exists():
@@ -162,6 +163,13 @@ def import_files(args: argparse.Namespace) -> None:
         if not saved:
             publish(Session(name=args.session.name, operator=args.operator, specimen=args.specimen))
 
+        activity = ActivityLog(args.session)
+        ids = {r.acquisition.name: r.acquisition.id for r in recordings}
+
+        def correlation(update: Correlation) -> None:
+            if update.outcome:
+                activity.add(**comparison(update, [ids[n] for n in update.pair.split(" ↔ ") if n in ids]))
+
         def progress(phase: str, detail: str) -> None:
             print(f"{phase} {detail}".rstrip(), file=sys.stderr, flush=True)
 
@@ -170,6 +178,7 @@ def import_files(args: argparse.Namespace) -> None:
             publish,
             compare_images=args.match,
             progress=progress,
+            correlation=correlation,
             remove_incomplete=args.remove_incomplete,
         )
         if saved:
@@ -178,6 +187,9 @@ def import_files(args: argparse.Namespace) -> None:
                 progress("Remaking pictures", r.acquisition.name)
                 pipeline.save_previews(r)
         added = pipeline.add(recordings)
+        for r in added:
+            for warning in r.warnings:
+                activity.add("problem", f"{r.acquisition.name}: {warning}", about=(r.acquisition.id,))
     finally:
         store.close()
     for line in report(pipeline, added):
@@ -207,10 +219,12 @@ def prepare_live(args: argparse.Namespace):
     import queue
     import threading
     from datetime import UTC, datetime
+    from functools import partial
 
     from gloptem.capture.past import raw_files
     from gloptem.capture.readers import ReadError, read
     from gloptem.capture.watcher import Watcher
+    from gloptem.core.activity import comparison
     from gloptem.core.models import Acquisition, ClockOffset, Correlation, Event, Session
     from gloptem.microscope.autoscript import connect
     from gloptem.microscope.monitor import StateLog
@@ -245,6 +259,10 @@ def prepare_live(args: argparse.Namespace):
             if not stop.is_set():
                 loop.call_soon_threadsafe(hub.publish, record)
 
+        def note(**entry) -> None:
+            if not stop.is_set():
+                loop.call_soon_threadsafe(partial(hub.activity.add, **entry))
+
         def problem(text: str) -> None:
             print(text, file=sys.stderr)
             publish(Event(time=datetime.now(UTC), kind="error", source="detected", detail=text))
@@ -258,6 +276,12 @@ def prepare_live(args: argparse.Namespace):
         log.samples += [r for r in saved if r.type == "state"]
 
         compare = getattr(args, "match", True)
+        for folder in args.watch:
+            note(kind="program", text=f"Following {folder}")
+        if args.watch:
+            note(kind="program", text=f"Image matching {'on' if compare else 'off'}")
+        if args.host:
+            note(kind="program", text="Microscope logging on", detail="read-only")
         if args.watch:
             hub.update_registration(Registration(compare))
             hub.on_decision = inbox.put
@@ -300,6 +324,8 @@ def prepare_live(args: argparse.Namespace):
                     compared += int(update.phase != "Not compared")
                     accepted += int(update.outcome == "Accepted")
                     recent = (update, *recent[:9])
+                    ids = {r.acquisition.name: r.acquisition.id for r in pipeline.recordings.values()}
+                    note(**comparison(update, [ids[n] for n in update.pair.split(" ↔ ") if n in ids]))
                 progress("Matching images", update.pair, None if update.outcome else update)
 
             def matching(names: list[str]) -> None:
@@ -339,11 +365,16 @@ def prepare_live(args: argparse.Namespace):
                     inside = read(path)
                 except ReadError as e:
                     print(f"Could not reopen {e}", file=sys.stderr)
+                    note(kind="problem", text=f"Could not reopen {e}")
                     continue
                 again += inside
                 if all(r.acquisition.id in ids for r in inside):
                     known.append(path)
             pipeline.restore(saved, again)
+            lost = len(ids - {r.acquisition.id for r in again})
+            if ids:
+                text = f"{len(ids) - lost} of {len(ids)} saved images linked to their raw files"
+                note(kind="problem" if lost else "program", text=text)
             bare = pipeline.without_previews()
             pending = len(bare)
             for r in bare:
@@ -356,6 +387,8 @@ def prepare_live(args: argparse.Namespace):
                     problem(f"Could not remake the picture of {r.acquisition.name}: {type(e).__name__}: {e}")
                 pending -= 1
                 done += 1
+            if done:
+                note(kind="program", text=f"Pictures remade from {done} raw file{'s' * (done != 1)}")
             done = 0
 
             def catch_up() -> None:
@@ -371,8 +404,13 @@ def prepare_live(args: argparse.Namespace):
             for recordings in watcher.run(stop, between=catch_up):
                 progress("Preparing previews")
                 try:
-                    for line in report(pipeline, pipeline.add(recordings)):
+                    added = pipeline.add(recordings)
+                    for line in report(pipeline, added):
                         print(line)
+                    for r in added:
+                        for warning in r.warnings:
+                            a = r.acquisition
+                            note(kind="problem", text=f"{a.name}: {warning}", about=(a.id,))
                 except Exception as e:  # one bad file must not end the session
                     if stop.is_set():
                         return
@@ -519,7 +557,7 @@ def setup(args: argparse.Namespace) -> None:
         print("Build the interface with npm ci && npm run build in ui/.", file=sys.stderr)
     print(f"GloPTEM setup at http://127.0.0.1:{args.port}")
     uvicorn.run(
-        create_setup_app(args.sessions, prepare_live, focus_view, resolve, match_by_hand, past),
+        create_setup_app(args.sessions, prepare_live, focus_view, resolve, match_by_hand, past, args.windows),
         host="127.0.0.1",
         port=args.port,
         log_level="warning",
@@ -535,7 +573,7 @@ def dev(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="gloptem")
     commands = parser.add_subparsers()
-    parser.set_defaults(run=setup, sessions=Path("sessions"), port=8000)
+    parser.set_defaults(run=setup, sessions=Path("sessions"), port=8000, windows=True)
 
     p = commands.add_parser("dev", help="open a simulated map with UI hot reload (also --dev or -dev)")
     p.add_argument("--port", type=int, default=5173)
@@ -544,6 +582,9 @@ def main() -> None:
     p = commands.add_parser("setup", help="choose watch folders and start or resume a session in the browser")
     p.add_argument("--sessions", type=Path, default=Path("sessions"), help="where to save sessions")
     p.add_argument("--port", type=int, default=8000)
+    p.add_argument(
+        "--no-windows", dest="windows", action="store_false", help="choose files in the page, for remote use"
+    )
 
     p = commands.add_parser("demo", help="play example records into the map")
     p.add_argument("records", type=Path, nargs="?", default=Path("examples/session/records.jsonl"))

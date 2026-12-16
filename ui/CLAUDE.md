@@ -24,6 +24,7 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/stacks.ts` | Which unmatched images lie in which wider one |
 | `src/Fan.tsx` | Their decks on the map, and the fan a deck opens into |
 | `src/Focus.tsx` | The Focus panel, over the map's images. Asks and answers in stage coordinates, using `to_map` from the server |
+| `src/Log.tsx` | The Log tab: what is running, and the history from `/api/log`, asked for only while it is shown |
 | `src/Export.tsx` | The Export menu in the header. A download link to `/api/export`; the server builds the file |
 | `src/Corrections.tsx` | How far matching moved each image from the stage reading, over time |
 | `e2e/` | Browser tests, on `examples/u2/records.jsonl` and `examples/focus/records.jsonl`. `curate.spec.ts` changes its session, so it has its own server |

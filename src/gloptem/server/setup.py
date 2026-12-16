@@ -25,6 +25,8 @@ from starlette.types import Receive, Scope, Send
 from gloptem.core import bundle
 from gloptem.core.store import Store
 from gloptem.server.app import LOCAL, STATIC, ByHand, Focus, Resolve, Source, create_app
+from gloptem.server.dialog import Dialog, What
+from gloptem.server.dialog import kind as dialog_kind
 
 Prepare = Callable[[argparse.Namespace], tuple[Store, Source]]
 SETTINGS = "gloptem.local.json"
@@ -176,9 +178,12 @@ def create_setup_app(
     resolve: Resolve | None = None,
     by_hand: ByHand | None = None,
     past: Past | None = None,
+    windows: bool = False,
 ) -> FastAPI:
+    """windows: choose files in the computer's own window. Only right if this runs where the person is."""
     root = root.expanduser().resolve()
     opened: dict[str, Opened] = {}
+    dialog = Dialog()
     lock = asyncio.Lock()
 
     @asynccontextmanager
@@ -186,6 +191,7 @@ def create_setup_app(
         try:
             yield
         finally:
+            dialog.close()
             for one in list(opened.values()):
                 await one.close.aclose()
             opened.clear()
@@ -258,8 +264,25 @@ def create_setup_app(
             "root": str(root),
             "cwd": str(Path.cwd()),
             "today": str(date.today()),
+            "dialog": dialog_kind() if windows else "",
             "sessions": sessions(root),
         }
+
+    @app.post("/api/setup/choose")
+    async def choose(request: Request, what: What = "any", start: str = ""):
+        """Show the computer's own window and wait for the person. An empty path means they cancelled."""
+        local(request)
+        if not windows or not dialog_kind():
+            raise HTTPException(404, "No window can be shown here.")
+        try:
+            path = await asyncio.to_thread(dialog.choose, what, start)
+        except OSError as e:
+            raise HTTPException(500, f"Could not open a window. {e}") from e
+        if path is None:
+            raise HTTPException(
+                409, "A window for choosing files is already open. It may be behind this one."
+            )
+        return {"path": path}
 
     @app.post("/api/setup/folders")
     def browse(request: Request, path: str = "", files: bool = False):

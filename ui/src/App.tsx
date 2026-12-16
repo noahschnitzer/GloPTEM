@@ -1,4 +1,5 @@
 import { useApi } from "./api";
+import { Log } from "./Log";
 import { Corrections } from "./Corrections";
 import { Check, Groups, Incomplete, Removed, Selection, Verdict } from "./Curate";
 import { Export } from "./Export";
@@ -229,7 +230,7 @@ export function App({settings}: {settings?: ReactNode}) {
   const { session, solution, timeline, verdicts } = state;
   const author = session?.operator ?? "";
   const registration = useRegistration();
-  const [tab, setTab] = useState<"general" | "registration" | "focus">("general");
+  const [tab, setTab] = useState<"general" | "registration" | "focus" | "log">("general");
   const parts = sameScan(state.acquisitions);
   const inParts = new Set([...parts.values()].flat().map((a) => a.id));
   const whole = state.acquisitions.filter((a) => !inParts.has(a.id));
@@ -399,6 +400,9 @@ export function App({settings}: {settings?: ReactNode}) {
           <button type="button" role="tab" id="tab-focus" aria-controls="panel-focus" aria-selected={tab === "focus"} onClick={() => setTab("focus")}>
             Focus
           </button>
+          <button type="button" role="tab" id="tab-log" aria-controls="panel-log" aria-selected={tab === "log"} onClick={() => setTab("log")}>
+            Log
+          </button>
         </div>
         <div role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden={tab !== "general"}>
         {connected && solution && (
@@ -562,6 +566,9 @@ export function App({settings}: {settings?: ReactNode}) {
               <small className="hint">Focus appears once the session is connected.</small>
             </section>
           )}
+        </div>
+        <div role="tabpanel" id="panel-log" aria-labelledby="tab-log" hidden={tab !== "log"}>
+          <Log open={tab === "log"} registration={connected ? registration : null} known={present} onSelect={setSelected} />
         </div>
       </aside>
     </div>

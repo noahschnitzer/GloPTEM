@@ -22,8 +22,8 @@ from gloptem.server.setup import Settings, create_setup_app, validate
 
 
 @asynccontextmanager
-async def launcher(root):
-    app = create_setup_app(root, prepare_live, past=past)
+async def launcher(root, windows=False):
+    app = create_setup_app(root, prepare_live, past=past, windows=windows)
     server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
     task = asyncio.create_task(server.serve())
     while not server.started:

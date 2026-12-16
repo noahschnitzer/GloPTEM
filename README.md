@@ -25,9 +25,9 @@ python3 -m venv .venv
 .venv/bin/gloptem
 ```
 
-Open [GloPTEM setup](http://127.0.0.1:8000). Over VS Code Remote SSH, forward port
-8000 in the **Ports** panel and open the forwarded address. **Browse** shows folders
-on the computer running GloPTEM.
+Open [GloPTEM setup](http://127.0.0.1:8000). Files are chosen in Finder or Explorer. Over VS Code Remote
+SSH, forward port 8000 in the **Ports** panel and open the forwarded address. There, files are chosen from a list in the
+page, of the computer running GloPTEM. If a window still opens on the other computer, start with `gloptem setup --no-windows`.
 
 The start page offers two things:
 
@@ -65,6 +65,14 @@ again** to start afresh. The folder may have been moved or renamed. `gloptem imp
 
 To have it found next time, open **Export** in the header and choose **Save beside the data**. This adds one small file
 to the folder of the raw files, and never changes or replaces a file there.
+
+## Log
+
+The **Log** tab shows what is running now, then everything that has happened, newest first: files, comparisons and why they
+failed, images that moved on the map, people's decisions, stage and lens changes, problems, exports, and when the session was
+opened and closed. Filter it by kind or search it. Click an entry to select its image. Times are UTC. Sessions made before
+this was added have a log too, without failed comparisons. The log goes with an export. It does not hold the **In focus**
+marks, which stay in the browser.
 
 ## Export a session
 

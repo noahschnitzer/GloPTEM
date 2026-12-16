@@ -1,0 +1,13 @@
+.log-now { display: grid; gap: 4px; }
+.log-now small { overflow-wrap: anywhere; }
+.log-now progress { width: 100%; height: 4px; }
+.log-find { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; margin: 8px 0; }
+.log-find input { min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: inherit; font: inherit; }
+.log { margin: 0; padding: 0; list-style: none; font-size: 13px; line-height: 18px; }
+.log h3 { margin: 12px 0 4px; }
+.log li > div, .log li > button { display: grid; grid-template-columns: 56px minmax(0, 1fr); column-gap: 10px; width: 100%; height: auto; padding: 4px 6px; border: 0; background: none; text-align: left; font-size: inherit; line-height: inherit; }
+.log li > button:hover { background: var(--hover); }
+.log time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.log span { overflow-wrap: anywhere; }
+.log small { display: block; line-height: 16px; }
+.log .problem span { color: var(--flag); }

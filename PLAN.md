@@ -463,6 +463,7 @@ never from its pixel size.
   session.sqlite    acquisitions, matches, solutions, states, events, notes
   session.json      operator, specimen, holder, software versions, calibration, clock offsets
   raw/              captures at once; watched files copied in when the session is closed
+  activity.jsonl    for the log: what no record tells, such as failed comparisons
   previews/         images for the map
   checksums.txt     written when the session is closed
 ```

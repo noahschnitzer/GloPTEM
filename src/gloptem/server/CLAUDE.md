@@ -44,6 +44,18 @@ The files are written by `core/previews.py`, from `cli.py`.
 `GET /api/focus` runs the function passed to `create_app` in a thread, on `Hub.records()`. It saves nothing. The answer
 is `View` in `focus/view.py`, in metres. `left`, `bottom` and `width` are in map coordinates if it has `to_map`.
 
+## Choosing files
+
+`POST /api/setup/choose` shows the computer's own window (`dialog.py`) and answers once the person has chosen. `dialog` in
+`GET /api/setup/sessions` says which windows there are. Without any, the page lists folders from `/api/setup/folders`. Browser
+tests run with `--no-windows`, so that none opens.
+
+## Log
+
+`GET /api/log?key=&after=` gives `{key, total, entries}` from `core/activity.py`. Send back `key` and `total` to get only what is
+new. The records tell most of it. `hub.activity.add` keeps the rest in `activity.jsonl` in the session folder; call it on the
+event loop, and never give it a microscope address, as the log goes with exports.
+
 ## Export
 
 `POST /api/export/beside` saves the same file, without pictures, in the folder of the raw files. It checks `Origin` and never

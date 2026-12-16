@@ -15,7 +15,9 @@ type Found = { path: string; name: string; watch: string; files: number; exports
 /** A session that is open, with a tab. Live means logging the microscope through AutoScript. */
 type Tab = { key: string; kind: "live" | "watching" | "saved"; settings: Settings };
 type Status = { enabled: boolean; key: string; active: Settings | null; opened: string; sessions: Tab[] };
-type Choices = { root: string; cwd: string; today: string; sessions: Settings[] };
+type Choices = { root: string; cwd: string; today: string; sessions: Settings[];
+  /** The computer's own window: one for files and folders, one for each, or none to show (server/dialog.py) */
+  dialog?: "any" | "separate" | "" };
 type Listing = { path: string; parent: string; folders: string[]; files: string[]; separator: string };
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
@@ -158,6 +160,8 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
   const [form, setForm] = useState(() => continued ?? fresh(choices));
   const [logging, setLogging] = useState(!!continued?.host);
   const [picker, setPicker] = useState<number | "open">(); // a watch folder by number, or what to open
+  const [asking, setAsking] = useState(false); // a file or a folder? Windows has a window for each
+  const [waiting, setWaiting] = useState(false); // for a choice in the computer's own window
   const [chosen, setChosen] = useState("");
   const [found, setFound] = useState<Found>();
   const [all, setAll] = useState(false);
@@ -166,7 +170,10 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
   const looking = useRef(0);
   const folders = form.watch.map(s => s.trim()).filter(Boolean);
   const change = (patch: Partial<Settings>) => { setForm(f => ({...f, ...patch})); setError(""); };
-  const folder = (index: number, path: string) => change({watch: form.watch.map((w, i) => i === index ? path : w)});
+  const folder = (index: number, path: string) => { // from the latest form, as choosing a folder can take a while
+    setForm(f => ({...f, watch: f.watch.map((w, i) => i === index ? path : w)}));
+    setError("");
+  };
   const back = () => { looking.current++; setPage("start"); setError(""); };
 
   async function look(path: string) {
@@ -183,6 +190,23 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
       setFound(result);
       change({name: result.name, registration: result.exports.find(e => !e.problem)?.path ?? ""});
     } catch (e) { if (id === looking.current) setError((e as Error).message); }
+  }
+  /** Choose in Finder or Explorer. The page's own list is for when there is no screen to show those on. */
+  async function browse(target: number | "open", what: "any" | "file" | "folder" = target === "open" ? "any" : "folder") {
+    if (!choices.dialog) return setPicker(target);
+    if (what === "any" && choices.dialog === "separate") {
+      back();
+      return setAsking(true);
+    }
+    setWaiting(true);
+    setError("");
+    try {
+      const at = target === "open" ? "" : form.watch[target] ?? "";
+      const { path } = await api<{ path: string }>(`/choose?what=${what}&start=` + encodeURIComponent(at), {});
+      if (path && target === "open") void look(path);
+      else if (path) folder(target as number, path);
+    } catch (e) { setError((e as Error).message); }
+    setWaiting(false);
   }
   async function start(...attempts: Settings[]) {
     setBusy(true);
@@ -231,6 +255,7 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
     !form.name.trim() ? "Enter a session name." :
     logging && !form.host.trim() ? "Enter a microscope address or turn off logging." :
     !logging && !folders.length ? "Choose the folder where your files are saved." : "";
+  const hold = waiting && <p role="status">Choose in the window that has opened. It may be behind this one.</p>;
   const problem = error && <p role="alert">{error}</p>;
   const primary = (text: string) => <button className="primary" disabled={!!hint || busy || (page === "open" && !found)}>
     {busy ? "Opening…" : text}<Icon name="arrow" /></button>;
@@ -241,11 +266,16 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
       {page === "start" ? <>
         <h1>Start</h1>
         <div className="choices">
-          <button onClick={() => setPicker("open")}><Icon name="folder" /><b>Open</b>
+          <button disabled={waiting} onClick={() => void browse("open")}><Icon name="folder" /><b>Open</b>
             <span>Files or a folder you already have</span></button>
           <button onClick={() => { setForm(next(choices)); setLogging(false); setError(""); setPage("live"); }}><Icon name="scope" /><b>Live acquisition</b>
             <span>Follow files as the microscope saves them</span></button>
         </div>
+        {asking && <div className="row">
+          <button disabled={waiting} onClick={() => void browse("open", "folder")}><Icon name="folder" />Choose a folder</button>
+          <button disabled={waiting} onClick={() => void browse("open", "file")}><Icon name="file" />Choose a file</button>
+        </div>}
+        {hold}
         {problem}
         {saved.length > 0 && <section className="recent">
           <h2>Recent</h2>
@@ -259,7 +289,7 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
         {page === "open" ? <>
           <section>
             <div className="row split"><b className="chosen">{chosen}</b>
-              <button type="button" onClick={() => setPicker("open")}>Change</button></div>
+              <button type="button" disabled={waiting} onClick={() => void browse("open")}>Change</button></div>
             {found ? <Contents found={found} registration={form.registration ?? ""} use={registration => change({registration})} /> :
               !error && <p>Looking inside…</p>}
           </section>
@@ -279,7 +309,7 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
             {form.watch.map((value, i) => <div key={i} className="row path">
               <input aria-label={`Watch folder ${i+1}`} value={value} placeholder="Enter a path or browse…"
                 onChange={e => folder(i, e.target.value)} />
-              <button type="button" onClick={() => setPicker(i)}>Browse</button>
+              <button type="button" disabled={waiting} onClick={() => void browse(i)}>Browse</button>
               {(form.watch.length > 1 || value) && <button type="button" aria-label={`Remove folder ${i+1}`}
                 onClick={() => change({watch:form.watch.filter((_,j) => i !== j)})}><Icon name="close" /></button>}
             </div>)}
@@ -305,6 +335,7 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
               onChange={e => change({include_existing:e.target.checked})} />Include files already in the folders</label>
             {processing}</details>
         </>}
+        {hold}
         {problem}
         {primary(page === "open" ? "Open" : form.mode === "resume" ? "Continue" : "Start")}
         {hint && <p>{hint}</p>}
