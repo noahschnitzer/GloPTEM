@@ -104,8 +104,9 @@ Nothing here deletes a file or a record, and everything can be undone.
   does not move its images.
 - **Check placements**, above the list, goes through the matched images, the most doubtful first. Fade each one to
   compare it with the image beneath, then choose **Right place** or **Wrong place**. It also selects the images placed by
-  the stage only, and scans stopped early.
-- **Incomplete scans:** choose **Remove incomplete images** in the advanced settings, or add `--remove-incomplete` to
+  the stage only.
+- **Incomplete scans:** a scan stopped early has an orange outline on the map, and the list shows how much of it was
+  scanned. **Remove all** above the list removes every one. To have it done automatically, choose **Remove incomplete images** in the advanced settings, or add `--remove-incomplete` to
   `gloptem import` or `gloptem live`. A session imported before this was added has to be imported again to find them.
 
 ## Predict the focus at a new place

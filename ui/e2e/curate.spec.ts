@@ -63,3 +63,34 @@ test("a wrong match is rejected while checking, and can be accepted again", asyn
   await details.getByRole("button", { name: "Accept this match" }).click();
   await expect(details).toContainText("Matched");
 });
+
+test("incomplete scans stand out, and are all removed in one click", async ({ page }) => {
+  // The example has no incomplete scans, so say that some were stopped early. The reference is one of them.
+  const reached: Record<string, number> = { overview: 0.5, predicted: 0.25, repeat: 0.989 };
+  await page.routeWebSocket(/\/api\/events/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      const stored = JSON.parse(String(message));
+      if (stored.record.type === "acquisition") stored.record.scanned = reached[stored.record.id] ?? 1;
+      ws.send(JSON.stringify(stored));
+    });
+  });
+  await page.reload();
+  await expect(row(page, "Not matched yet")).toContainText("Incomplete, 25%");
+  await expect(row(page, "Same area again")).toContainText("Incomplete, 98%");
+  await expect(row(page, "Overview")).toContainText("Incomplete, 50%");
+  await expect(row(page, "Placed by hand")).not.toContainText("Incomplete");
+  await expect(page.getByRole("list", { name: "Map key" })).toContainText("Incomplete scan");
+
+  const notice = page.getByRole("group", { name: "Incomplete scans" });
+  await expect(notice).toContainText("2 incomplete scans"); // the reference has to stay
+  await page.screenshot({ path: "test-results/incomplete.png" });
+  await notice.getByRole("button", { name: "Remove all" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(row(page, "Not matched yet")).toHaveCount(0);
+  await expect(row(page, "Same area again")).toHaveCount(0);
+  await expect(row(page, "Overview")).toBeVisible();
+  await page.getByText("Removed (2)").click();
+  await page.getByRole("button", { name: "Restore all" }).click();
+  await expect(notice).toContainText("2 incomplete scans");
+});
