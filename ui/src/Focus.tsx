@@ -94,6 +94,8 @@ function scaleBar(width: number): number {
 
 interface Props {
   session: string;
+  /** While its tab is shown. It asks the server again every few seconds only then. */
+  open: boolean;
   acquisitions: Acquisition[];
   placements: Map<string, Placement>;
   /** Signal to draw for each acquisition that has a preview, as on the map */
@@ -110,9 +112,8 @@ function corners(a: Acquisition, p: Placement): [number, number][] {
 }
 
 /** Where the focus was set, and what to set at a new place. It suggests a number and changes nothing. */
-export function Focus({ session, acquisitions, placements, signals, hidden, onSelect }: Props) {
+export function Focus({ session, open, acquisitions, placements, signals, hidden, onSelect }: Props) {
   const storage = `gloptem-focus-${session}`;
-  const [open, setOpen] = useState(false);
   const [marks, setMarks] = useState(() => load(storage));
   const [specimen, setSpecimen] = useState("lamella");
   const [group, setGroup] = useState<number>(); // undefined follows the latest conditions
@@ -305,9 +306,7 @@ export function Focus({ session, acquisitions, placements, signals, hidden, onSe
   return (
     <div className="focus" role="region" aria-label="Focus">
       <div className="section-head">
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-          Focus <span aria-hidden="true">{open ? "▴" : "▾"}</span>
-        </button>
+        <h2>Focus</h2>
         {open && view && <small>{inFocus.length} of {points.length} places in focus</small>}
       </div>
       {open && problem && <p role="alert">{problem}</p>}
