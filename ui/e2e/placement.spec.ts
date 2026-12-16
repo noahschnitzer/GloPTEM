@@ -102,3 +102,37 @@ test("the coverage and match toggles leave no errors", async ({ page }) => {
   await page.waitForTimeout(300);
   expect(errors).toEqual([]);
 });
+
+test("the list nests images inside the image that holds them, and hides a branch at once", async ({ page }) => {
+  const overview = page.getByLabel(/^Show Overview and the \d+ images inside it on the map$/);
+  await expect(overview).toBeChecked();
+  const child = page.getByLabel("Show Not matched yet on the map", { exact: true });
+  await child.uncheck();
+  await expect(overview).not.toBeChecked();
+  expect(await overview.evaluate((box: HTMLInputElement) => box.indeterminate)).toBe(true);
+  await overview.check(); // shows the whole branch again
+  await expect(child).toBeChecked();
+  await overview.uncheck();
+  await expect(child).not.toBeChecked();
+
+  const collapse = page.getByRole("button", { name: /^Collapse the \d+ images inside Overview$/ });
+  await collapse.click();
+  await expect(child).toBeHidden();
+  await page.getByRole("button", { name: /^Expand the \d+ images inside Overview$/ }).click();
+  await expect(child).toBeVisible();
+});
+
+test("show all, hide all and invert set what the map shows", async ({ page }) => {
+  const child = page.getByLabel("Show Not matched yet on the map", { exact: true });
+  const showAll = page.getByRole("button", { name: "Show all" });
+  await expect(showAll).toBeDisabled();
+  await child.uncheck();
+  await page.getByRole("button", { name: /^Invert/ }).click();
+  await expect(child).toBeChecked();
+  await expect(page.getByLabel(/^Show Overview/)).not.toBeChecked(); // everything else is hidden now
+  await page.getByRole("button", { name: "Hide all" }).click();
+  await expect(child).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Hide all" })).toBeDisabled();
+  await showAll.click();
+  await expect(child).toBeChecked();
+});

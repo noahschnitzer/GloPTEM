@@ -20,7 +20,7 @@ test("global scale, detector settings and local display gain", async ({ page }) 
   await page.locator(".contrast summary").click();
   await page.getByRole("button", { name: /^Matched to the overview/ }).click();
   await expect(page.locator(".contrast")).toContainText("Recorded gain 2");
-  await page.locator("aside .list button").first().click();
+  await page.locator("aside .list button[aria-pressed]").first().click(); // the first row, not its collapse arrow
   await expect(page.locator(".contrast")).toContainText("Recorded gain 1");
   const scale = page.locator(".contrast select").first();
   const adjust = page.locator(".contrast select").last();

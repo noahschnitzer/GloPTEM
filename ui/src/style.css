@@ -69,10 +69,20 @@ aside { grid-area: 2 / 2; overflow-y: auto; border-left: 1px solid var(--line); 
 aside section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border-bottom: 1px solid var(--line); }
 .thumbnail { display: block; width: 100%; height: 240px; background: var(--deep); border-radius: 6px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; }
+.icon-buttons { display: flex; gap: 4px; }
+.icon-buttons button { display: grid; place-items: center; width: 28px; padding: 0; color: var(--text-2); }
+.icon-buttons button:hover:not(:disabled) { color: var(--text); }
+.icon-buttons button:disabled { opacity: 0.4; }
+.icon { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 ul { list-style: none; margin: 0; padding: 0; }
 
 .list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.list li { display: flex; align-items: center; gap: 8px; }
+.list li { display: flex; align-items: center; gap: 4px; padding-left: calc(var(--depth, 0) * 16px); }
+.list .twisty { display: grid; place-items: center; flex: none; width: 20px; height: 20px; padding: 0; border: none; background: none; color: var(--text-2); }
+.list .twisty:hover { background: var(--hover); }
+.list .twisty svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: rotate 150ms ease-out; }
+.list .twisty[aria-expanded="true"] svg { rotate: 90deg; }
+.list .count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .list button { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 32px; padding: 0 8px; font-size: 13px; text-align: left; background: none; border-color: transparent; }
 .list button:hover { background: var(--hover); border-color: transparent; }
 .list button[aria-pressed="true"] { background: var(--raised); border-color: var(--selected); }
