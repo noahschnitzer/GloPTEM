@@ -26,6 +26,24 @@ export interface Levels {
   bias?: number;
 }
 
+/** Intensity range of each picture by "id/detector", without loading the pictures. Rechecked as pictures arrive. */
+export function useLevels(paths: string[]): Map<string, Levels> {
+  const [levels, setLevels] = useState(new Map<string, Levels>());
+  const key = paths.join(" ");
+  useEffect(() => {
+    if (!key) return;
+    let stale = false;
+    fetch("/api/levels")
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((found: Record<string, Levels>) => stale || setLevels(new Map(Object.entries(found))))
+      .catch(() => undefined); // the loaded pictures bring their own
+    return () => {
+      stale = true;
+    };
+  }, [key]);
+  return levels;
+}
+
 export interface Preview {
   bitmap: ImageBitmap;
   levels?: Levels;

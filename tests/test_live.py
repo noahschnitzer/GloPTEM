@@ -3,6 +3,7 @@
 import os
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
@@ -75,6 +76,21 @@ def test_watcher_counts_only_outstanding_files(tmp_path, opened):
         ("Reading", 1),
         ("Up to date", 0),
     ]
+
+
+def test_the_files_still_to_be_read_are_listed_in_order(tmp_path, opened):
+    w = Watcher([tmp_path], datetime.now(UTC), settle=0)
+    for age, (name, text) in enumerate({"c.tif": "whole", "bad.tif": "bad", "a.tif": "whole"}.items()):
+        (tmp_path / name).write_text(text)
+        stamp = time.time() + age
+        os.utime(tmp_path / name, (stamp, stamp))
+    look(w)
+    assert w.waiting == ["c.tif", "bad.tif", "a.tif"]
+    assert [(names, w.waiting) for names in w.look()] == [
+        (["c.tif"], ["bad.tif", "a.tif"]),
+        (["a.tif"], ["bad.tif"]),  # tried, and will be tried again
+    ]
+    assert w.waiting == ["bad.tif"]
 
 
 def test_a_file_that_is_full_size_but_not_finished_is_tried_again(tmp_path, opened):
@@ -287,6 +303,19 @@ def test_matching_only_checks_three_closest_wider_candidates_and_new_pairs(tmp_p
     tried.clear()
     pipeline.add([recording(overview, "late", 6.9e-6)])
     assert tried == [("late", "detail")]
+
+
+def test_the_images_still_to_be_matched_are_listed_in_order(tmp_path, session, monkeypatch):
+    _, calibration, (overview, close) = session
+    queue, tried = [], []
+    pipeline = Pipeline(tmp_path, lambda _: None, queue=queue.append)
+    pipeline.note(calibration)
+    monkeypatch.setattr(pipeline, "_match", lambda parent, child: tried.append(child.acquisition.name))
+    closer = [
+        replace(close, acquisition=close.acquisition.model_copy(update={"id": n, "name": n})) for n in "ab"
+    ]
+    pipeline.add([overview, *closer])
+    assert queue == [["a", "b"], ["b"], []] and tried == ["a", "b"]  # nothing is wider than the overview
 
 
 def test_image_cache_evicts_old_frames(tmp_path, session, monkeypatch):

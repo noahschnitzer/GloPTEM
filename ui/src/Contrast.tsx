@@ -1,6 +1,7 @@
 import { BitmapLayer } from "@deck.gl/layers";
 import { useState } from "react";
-import type { Preview } from "./previews";
+import type { Range } from "./autoContrast";
+import { type Preview, useLevels } from "./previews";
 import "./contrast.css";
 
 // For packed previews the normalized intensity is (256*R + G)/257.
@@ -34,8 +35,10 @@ type Mode = "auto" | "detector" | "global";
 type Adjustment = { gain: number; brightness: number };
 const neutral = { gain: 1, brightness: 0 };
 
-export function useContrast(paths: string[], images: Map<string, Preview>, selected?: string, onShared?: (shared: boolean) => void) {
-  const [mode, setMode] = useState<Mode>("auto");
+export function useContrast(paths: string[], images: Map<string, Preview>, selected?: string, follow?: Range) {
+  const [mode, setMode] = useState<Mode>("global");
+  const recorded = useLevels(paths);
+  const levelsOf = (path: string) => images.get(path)?.levels ?? recorded.get(path);
   const [all, setAll] = useState(neutral);
   const [local, setLocal] = useState(new Map<string, Adjustment>());
   const [individual, setIndividual] = useState(false);
@@ -50,7 +53,7 @@ export function useContrast(paths: string[], images: Map<string, Preview>, selec
 
   // Missing metadata never establishes that two detector settings are equal.
   const group = (path: string) => {
-    const levels = images.get(path)?.levels;
+    const levels = levelsOf(path);
     if (mode === "global" && levels) return "global";
     if (mode === "detector" && levels?.gain != null && levels.bias != null)
       return JSON.stringify([path.split("/")[1], levels.gain, levels.bias]);
@@ -58,7 +61,7 @@ export function useContrast(paths: string[], images: Map<string, Preview>, selec
   };
   const ranges = new Map<string, { low: number; high: number }>();
   for (const path of paths) {
-    const levels = images.get(path)?.levels;
+    const levels = levelsOf(path);
     if (!levels) continue;
     const key = group(path);
     const previous = ranges.get(key) ?? levels;
@@ -66,7 +69,9 @@ export function useContrast(paths: string[], images: Map<string, Preview>, selec
   }
   function transform(path: string) {
     const { minimum, maximum } = images.get(path)?.levels ?? { minimum: 0, maximum: 1 };
-    const { low, high } = ranges.get(group(path)) ?? { low: 0, high: 1 };
+    // An older preview has shades of its own, so it can neither give nor take a shared range.
+    const followed = follow && (follow.shared ? levelsOf(path) : follow.path === path) ? follow : undefined;
+    const { low, high } = followed ?? ranges.get(group(path)) ?? { low: 0, high: 1 };
     const width = high > low ? high - low : 1;
     const detail = local.get(path) ?? neutral;
     const gain = all.gain * detail.gain;
@@ -81,15 +86,13 @@ export function useContrast(paths: string[], images: Map<string, Preview>, selec
       <summary>Contrast</summary>
       <div>
         <label>Scale
-          <select value={mode} onChange={(e) => {
-            setMode(e.target.value as Mode);
-            onShared?.(e.target.value !== "auto");
-          }}>
-            <option value="auto">Per image</option>
-            <option value="detector">Detector + gain + bias</option>
+          <select value={mode} disabled={!!follow} onChange={(e) => setMode(e.target.value as Mode)}>
             <option value="global">Global</option>
+            <option value="detector">Detector + gain + bias</option>
+            <option value="auto">Per image</option>
           </select>
         </label>
+        {follow && <small>Auto contrast is on: the range comes from what you can see of {follow.name}.</small>}
         {mode === "detector" && <small>Images missing gain or bias keep their own scale.</small>}
         {mode !== "auto" && paths.some((p) => images.has(p) && !images.get(p)?.levels) &&
           <small>Older previews need reimporting to share a scale.</small>}

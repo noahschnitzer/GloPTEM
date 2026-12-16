@@ -10,7 +10,12 @@ export type Correlation = {
   outcome: string;
 };
 
+/** now: being worked on. image: waiting to be matched. file: waiting to be read. */
+export type Queued = { name: string; state: "now" | "image" | "file" };
+
 export type Progress = {
+  queue?: Queued[];
+  queued?: number;
   correlation?: Correlation | null;
   recent?: Correlation[];
   compared?: number;
@@ -22,6 +27,32 @@ export type Progress = {
   total: number;
   failed: number;
 };
+
+const WAITING = { now: "Now", image: "To match", file: "To read" };
+
+/** What is being registered, then what is waiting, in the order it will be done. */
+function Queue({ status: { queue = [], queued = 0 } }: { status: Progress }) {
+  const waiting = queued - (queue[0]?.state === "now" ? 1 : 0);
+  return (
+    <div className="queue" role="group" aria-label="Queue">
+      <div className="section-head">
+        <h2>Queue</h2>
+        <small>{waiting} waiting</small>
+      </div>
+      {queue.length > 0 ? (
+        <ol>
+          {queue.map(({ name, state }, i) => (
+            <li key={i} aria-current={state === "now" || undefined}>
+              <span title={name}>{name}</span>
+              <small>{WAITING[state]}</small>
+            </li>
+          ))}
+        </ol>
+      ) : <small>Nothing to register</small>}
+      {queued > queue.length && <small>and {queued - queue.length} more</small>}
+    </div>
+  );
+}
 
 function Correlations({ status }: { status: Progress }) {
   const { correlation, recent = [], accepted = 0, compared = 0 } = status;
@@ -117,6 +148,7 @@ export function Registration({ status }: { status: Progress }) {
         {failed > 0 && !stopped && <strong> · {failed} failed</strong>}
       </span>
       {detail && <small title={detail}>{detail}</small>}
+      {!stopped && <Queue status={status} />}
       {compare && expanded && <Correlations status={status} />}
     </div>
   );
