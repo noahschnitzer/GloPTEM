@@ -1,9 +1,9 @@
 import { useApi } from "./api";
 import { Corrections } from "./Corrections";
-import { Check, Groups, Incomplete, Removed, Selection, Verdict } from "./Curate";
+import { Check, Groups, Incomplete, Removed, Selection } from "./Curate";
 import { Export } from "./Export";
 import { Focus } from "./Focus";
-import { type Correlation, Registration, useRegistration } from "./Registration";
+import { type Correlation, Manual, Registration, type Tool, useRegistration } from "./Registration";
 import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { FLAG_COLOUR, FLAG_TEXT, type Flag, isIncomplete, placementFlags, scannedPercent } from "./flags";
@@ -11,7 +11,7 @@ import { descendants, type Layer, layers } from "./layers";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
 import { type Registering, SpecimenMap } from "./Map";
 import { detectorName, previewUrl, signalLabel, usePreviewList } from "./previews";
-import type { Acquisition, Match, Placement } from "./records";
+import type { Acquisition, Placement } from "./records";
 import { useSession } from "./session";
 import { type Kind, Shape } from "./symbols";
 import { Thumbnail } from "./Thumbnail";
@@ -94,26 +94,12 @@ interface DetailsProps {
   onSignal: (signal: string) => void;
   flags: Flag[];
   parts: Acquisition[];
-  /** Matches to or from this image */
-  matches: Match[];
-  names: Map<string, string>;
-  verdicts: Map<string, boolean>;
   group?: string;
-  author: string;
-  onSelect: (id: string) => void;
 }
-
-const METHOD: { [M in Match["method"]]: string } = {
-  features: "features",
-  correlation: "correlation",
-  lattice: "lattice",
-  manual: "by hand",
-};
 
 function Details(props: DetailsProps) {
   const base = useApi();
-  const { acquisition: a, placement: p, anchor, signals, signal, onSignal, flags, parts, matches, names, verdicts, group, author, onSelect } = props;
-  const conflicting = new Set(p?.conflicting_match_ids);
+  const { acquisition: a, placement: p, anchor, signals, signal, onSignal, flags, parts, group } = props;
   const moved = p?.stage_position && Math.hypot(p.position[0] - p.stage_position[0], p.position[1] - p.stage_position[1]);
   const alpha = a.stage.alpha;
   return (
@@ -171,27 +157,6 @@ function Details(props: DetailsProps) {
           </>
         )}
       </dl>
-      {matches.length > 0 && (
-        <>
-          <h3>Matches</h3>
-          <ul className="list">
-            {matches.map((m) => {
-              const inside = m.child_id === a.id;
-              const other = inside ? m.parent_id : m.child_id;
-              return (
-                <li key={m.id} className={verdicts.get(m.id) === false ? "rejected" : undefined}>
-                  <button type="button" onClick={() => onSelect(other)}>
-                    <span className="name">{inside ? "Inside" : "Contains"} {names.get(other) ?? other}</span>
-                    {conflicting.has(m.id) && <span className="flag" title="Disagrees with other matches"><Ring /></span>}
-                    <small>{METHOD[m.method]}</small>
-                  </button>
-                  <Verdict match={m} verdict={verdicts.get(m.id)} author={author} />
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
     </section>
   );
 }
@@ -230,6 +195,7 @@ export function App({settings}: {settings?: ReactNode}) {
   const author = session?.operator ?? "";
   const registration = useRegistration();
   const [tab, setTab] = useState<"general" | "registration" | "focus">("general");
+  const [tool, setTool] = useState<Tool>();
   const parts = sameScan(state.acquisitions);
   const inParts = new Set([...parts.values()].flat().map((a) => a.id));
   const whole = state.acquisitions.filter((a) => !inParts.has(a.id));
@@ -385,6 +351,8 @@ export function App({settings}: {settings?: ReactNode}) {
         matches={matches.filter((m) => verdicts.get(m.id) !== false)}
         registering={registering}
         onSelect={setSelected}
+        tool={tool}
+        onTool={setTool}
       />
       <Resizer width={side} onWidth={setSide} />
       <aside>
@@ -524,12 +492,7 @@ export function App({settings}: {settings?: ReactNode}) {
             onSignal={(s) => setPicked((m) => new Map(m).set(current.id, s))}
             flags={flags.get(current.id) ?? []}
             parts={parts.get(current.id) ?? []}
-            matches={matches.filter((m) => m.parent_id === current.id || m.child_id === current.id)}
-            names={new Map(acquisitions.map((a) => [a.id, a.name]))}
-            verdicts={verdicts}
             group={state.groups.get(current.id)}
-            author={author}
-            onSelect={setSelected}
           />
         )}
         <section>
@@ -551,6 +514,14 @@ export function App({settings}: {settings?: ReactNode}) {
             <section>
               <small className="hint">Nothing is being registered: this map was opened from a saved session.</small>
             </section>
+          )}
+          {connected && solution && (
+            <Manual
+              image={acquisitions.find((a) => a.id === selected)}
+              reference={solution.reference_id}
+              {...{ tool, author }}
+              onTool={setTool}
+            />
           )}
           <Corrections {...{ acquisitions, placements, colourOf, selected }} onSelect={setSelected} />
         </div>

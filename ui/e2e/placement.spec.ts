@@ -85,14 +85,6 @@ test("the selected image is never packed", async ({ page }) => {
   await expect(page.getByRole("button", { name: new RegExp(`packed here: .*\\b${name}\\b`) })).toHaveCount(0);
 });
 
-test("details list an image's matches, and a match selects the other image", async ({ page }) => {
-  await page.getByRole("button", { name: /^Matches disagree/ }).click();
-  const details = page.locator("aside section").nth(1);
-  await expect(details.getByRole("button", { name: /^Inside Overview/ })).toBeVisible();
-  await details.getByRole("button", { name: /^Inside Matched to the overview/ }).click();
-  await expect(page.locator("aside section").nth(1).getByRole("heading", { level: 2 })).toHaveText("Matched to the overview");
-});
-
 test("the coverage and match toggles leave no errors", async ({ page }) => {
   const errors: string[] = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
@@ -147,4 +139,51 @@ test("the side panel has a general tab and a registration tab with corrections",
   await expect(corrections).toContainText("Matched to the overview");
   await page.getByRole("tab", { name: "General" }).click();
   await expect(list).toBeVisible();
+});
+
+test("from the Registration tab, an image is moved by hand, registered near there, or registered in a box", async ({ page }) => {
+  const sent: Record<string, { acquisition_id: string; parent_id?: string; position?: number[]; box?: number[][] | null }[]> = { placements: [], searches: [] };
+  for (const route of ["placements", "searches"]) {
+    await page.route(`**/api/${route}`, async (r) => {
+      sent[route]!.push(r.request().postDataJSON());
+      await r.fulfill(route === "searches" ? { status: 422, json: { detail: "Not found in the box: too little in common." } } : { json: null });
+    });
+  }
+  await expect(page.locator(".map-buttons").getByRole("button", { name: "Move" })).toHaveCount(0); // not on the map
+  await page.getByRole("button", { name: /^Matched to the overview/ }).click();
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await page.getByRole("tab", { name: "Registration" }).click();
+  const manual = page.locator("section.manual");
+  const map = (await page.locator(".map").boundingBox())!;
+  const [x, y] = [map.x + map.width / 2, map.y + map.height / 2];
+
+  await manual.getByRole("button", { name: "Move" }).click();
+  await expect(page.getByRole("group", { name: "Place by hand" })).toBeVisible();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y + 30, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.getByRole("group", { name: "Place by hand" })).toBeHidden(); // saved
+  await expect(manual.getByRole("button", { name: "Move" })).toHaveAttribute("aria-pressed", "false");
+  expect(sent.placements![0]).toMatchObject({ parent_id: "overview" });
+  expect(sent.placements![0]!.position).toHaveLength(2);
+
+  await manual.getByRole("button", { name: "Register near here" }).click();
+  await expect(manual.getByRole("alert")).toHaveText("Not found in the box: too little in common.");
+  expect(sent.searches![0]!.box).toBeNull();
+
+  await manual.getByRole("button", { name: "Register in a box" }).click();
+  const box = page.getByRole("group", { name: "Register in a box" });
+  await expect(box).toContainText("Drag a box where"); // ready for the drag
+  await page.mouse.move(x - 60, y - 40);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y + 40, { steps: 5 });
+  await page.mouse.up();
+  await expect(box.getByRole("alert")).toHaveText("Not found in the box: too little in common.");
+  const [[x0, y0], [x1, y1]] = sent.searches![1]!.box!;
+  expect(x1! - x0!).toBeGreaterThan(0); // left to right, metres
+  expect(y0! - y1!).toBeGreaterThan(0); // map y points up, so dragging down lowers it
+  await page.keyboard.press("Escape");
+  await expect(box).toBeHidden();
+  await expect(manual.getByRole("button", { name: "Register in a box" })).toHaveAttribute("aria-pressed", "false");
 });

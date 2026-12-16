@@ -110,7 +110,28 @@ Source = Callable[[Hub], Coroutine[None, None, None]]
 Focus = Callable[..., Any]  # `view` in focus/view.py, passed in because the areas do not import each other
 Resolve = Callable[[list[AnyRecord]], Solution | None]  # `resolve` in pipeline.py
 ByHand = Callable[..., Match | None]  # `match_by_hand` in geometry/solve.py
+Search = Callable[..., Match | str]  # `match_in_box` in pipeline.py: the match, or why there is none
 Decision = Annotated[ImageDecision | MatchDecision, Body(discriminator="type")]
+
+
+class BoxSearch(Model):
+    """A person drew a box on the map where an image should be, to look for it only there."""
+
+    acquisition_id: str
+    box: tuple[Vec2, Vec2] | None = Field(
+        None, description="Opposite corners on the map, metres. None: near where it is"
+    )
+    author: str
+
+
+def replaced(records: list[AnyRecord], child_id: str, author: str) -> list[MatchDecision]:
+    """Reject the matches that placed an image so far, when a person places it again."""
+    decided = {r.match_id: r.accepted for r in records if isinstance(r, MatchDecision)}
+    return [
+        MatchDecision(match_id=r.id, accepted=False, author=author)
+        for r in records
+        if isinstance(r, Match) and r.child_id == child_id and decided.get(r.id, True)
+    ]
 
 
 class HandPlacement(Model):
@@ -134,6 +155,7 @@ def create_app(
     resolve: Resolve | None = None,
     by_hand: ByHand | None = None,
     watched: Sequence[Path] = (),
+    search: Search | None = None,
 ) -> FastAPI:
     """session: the folder to serve previews from. Without it there are none. watched: where raw files are."""
     hub = Hub(store)
@@ -228,7 +250,24 @@ def create_app(
             )
             if not match:
                 raise HTTPException(404, "That image cannot be placed there.")
-            await act_on(match, MatchDecision(match_id=match.id, accepted=True, author=hand.author))
+            earlier = replaced(hub.records(), hand.acquisition_id, hand.author)
+            await act_on(*earlier, match, MatchDecision(match_id=match.id, accepted=True, author=hand.author))
+
+    @app.post("/api/searches")
+    async def search_box(request: Request, wanted: BoxSearch) -> None:
+        """Look for an image only inside a box a person drew, in the raw files. Takes as long as matching."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        if not search or session is None:
+            raise HTTPException(404, "Searching needs the session's raw files.")
+        found = await asyncio.to_thread(search, hub.records(), session, wanted.acquisition_id, wanted.box)
+        if isinstance(found, str):
+            raise HTTPException(422, found)
+        async with deciding:
+            earlier = replaced(hub.records(), wanted.acquisition_id, wanted.author)
+            await act_on(
+                *earlier, found, MatchDecision(match_id=found.id, accepted=True, author=wanted.author)
+            )
 
     @app.get("/api/focus")
     async def focus_view(

@@ -35,7 +35,7 @@ test("unmatched images are stacked on the image they lie in, and turn like a car
   await expect(deck(page)).toHaveCount(0);
 });
 
-test("an image is placed by hand from its stack, and goes back when that is rejected", async ({ page }) => {
+test("an image is placed by hand from its stack", async ({ page }) => {
   await page.locator("aside section").first().getByRole("button", { name: /^Not matched yet/ }).click();
   await fan(page).getByRole("button", { name: /^Place here/ }).click();
   const placing = page.getByRole("group", { name: "Place by hand" });
@@ -49,6 +49,4 @@ test("an image is placed by hand from its stack, and goes back when that is reje
   const details = page.locator("aside section").nth(1);
   await expect(details).toContainText("By hand");
   await expect(fan(page)).toHaveCount(0); // still selected, but no longer in a stack
-  await details.getByRole("button", { name: "Reject this match" }).last().click();
-  await expect(fan(page).locator("strong")).toHaveText("Not matched yet");
 });

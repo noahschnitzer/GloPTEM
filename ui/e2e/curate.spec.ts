@@ -49,7 +49,7 @@ test("several images are grouped, selected together and ungrouped", async ({ pag
   await expect(group).toHaveCount(0);
 });
 
-test("a wrong match is rejected while checking, and can be accepted again", async ({ page }) => {
+test("a wrong match is rejected while checking", async ({ page }) => {
   await page.getByRole("button", { name: /^Check placements/ }).click();
   const check = page.getByRole("region", { name: "Check placements" });
   await check.getByRole("list", { name: "Placements to check" }).getByRole("button", { name: /^Same area again/ }).click();
@@ -57,11 +57,7 @@ test("a wrong match is rejected while checking, and can be accepted again", asyn
   await check.getByRole("button", { name: "Wrong place" }).click();
   await expect(check.getByRole("button", { name: /^Same area again/ })).toHaveCount(0);
   await row(page, "Same area again").click();
-  const details = page.locator("aside section").nth(1);
-  await expect(details.getByRole("button", { name: "Reject this match" })).toHaveAttribute("aria-pressed", "true");
-  await expect(details).toContainText("Stage only");
-  await details.getByRole("button", { name: "Accept this match" }).click();
-  await expect(details).toContainText("Matched");
+  await expect(page.locator("aside section").nth(1)).toContainText("Stage only");
 });
 
 test("incomplete scans stand out, and are all removed in one click", async ({ page }) => {

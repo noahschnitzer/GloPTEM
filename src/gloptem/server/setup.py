@@ -24,7 +24,7 @@ from starlette.types import Receive, Scope, Send
 
 from gloptem.core import bundle
 from gloptem.core.store import Store
-from gloptem.server.app import LOCAL, STATIC, ByHand, Focus, Resolve, Source, create_app
+from gloptem.server.app import LOCAL, STATIC, ByHand, Focus, Resolve, Search, Source, create_app
 
 Prepare = Callable[[argparse.Namespace], tuple[Store, Source]]
 SETTINGS = "gloptem.local.json"
@@ -176,6 +176,7 @@ def create_setup_app(
     resolve: Resolve | None = None,
     by_hand: ByHand | None = None,
     past: Past | None = None,
+    search: Search | None = None,
 ) -> FastAPI:
     root = root.expanduser().resolve()
     opened: dict[str, Opened] = {}
@@ -231,7 +232,7 @@ def create_setup_app(
                     store, source = prepare(args)
                 opening.callback(store.close)
                 inner = create_app(
-                    store, source, folder, focus, resolve, by_hand, list(map(Path, settings.watch))
+                    store, source, folder, focus, resolve, by_hand, list(map(Path, settings.watch)), search
                 )
                 if settings.mode != "view":
                     temporary = folder / f".{uuid4().hex}.tmp"
