@@ -1,15 +1,20 @@
 """Everything the Focus panel and `gloptem focus --at` show, worked out from a session's records."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from math import degrees
+
+import numpy as np
 
 from gloptem.core.models import AnyRecord
 from gloptem.focus.points import Point, Target, collect, comparable, groups, register, target_at
 from gloptem.focus.predict import SURFACES, Prediction, is_covered, next_place, predict
 
 CELLS = 40  # along each side of the coverage map
+
+# `stage_to_map` in geometry/model.py, passed in because the areas do not import each other
+ToMap = Callable[[list[AnyRecord], str], np.ndarray | None]
 
 
 @dataclass(frozen=True)
@@ -47,6 +52,7 @@ class View:
     prediction: Prediction | None
     next_place: tuple[float, float] | None  # where to focus to predict better at the target
     skipped: int  # images that could not be used
+    to_map: tuple[tuple[float, float, float], ...] | None = None  # stage to map, 2 x 3. None if not known
 
 
 def view(
@@ -57,11 +63,13 @@ def view(
     group: int | None = None,
     at: tuple[float, float] | None = None,
     box: tuple[float, float, float] | None = None,
+    to_map: ToMap | None = None,
 ) -> View:
     """Lengths are metres, in stage coordinates.
 
     group: which conditions to show, from `conditions`. The latest ones by default.
-    at: where to predict. box: left, bottom and width of the square whose coverage is wanted.
+    at: where to predict. box: left, bottom and width of the square whose coverage is wanted,
+    in map coordinates if the answer has `to_map`.
     """
     points, skipped = collect(records, leave_out, confirm)
     if not points:
@@ -85,11 +93,15 @@ def view(
             prediction = predict(used or points, target, SURFACES[specimen])
         else:
             prediction = predict(placed, target_at([], placed, *at), SURFACES[specimen])
+    chart = to_map(list(records), placed[-1].id) if to_map and placed else None
     covered = ()
     if box is not None and used:
         left, bottom, width = box
         steps = [(n + 0.5) * width / CELLS for n in range(CELLS)]
-        covered = tuple(tuple(is_covered(used, left + dx, bottom + dy) for dx in steps) for dy in steps)
+        places = np.array([[(left + dx, bottom + dy) for dx in steps] for dy in steps])
+        if chart is not None:
+            places = (places - chart[:, 2]) @ np.linalg.inv(chart[:, :2]).T
+        covered = tuple(tuple(is_covered(used, float(x), float(y)) for x, y in row) for row in places)
     return View(
         conditions=tuple(Conditions(n, _describe(g[-1]), len(g)) for n, g in enumerate(found)),
         group=group,
@@ -103,6 +115,7 @@ def view(
         prediction=prediction,
         next_place=next_place(used, *at) if at and current else None,
         skipped=len(skipped),
+        to_map=None if chart is None else tuple((float(a), float(b), float(c)) for a, b, c in chart),
     )
 
 

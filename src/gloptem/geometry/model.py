@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from gloptem.core.models import Acquisition, Calibration, Surface
+from gloptem.core.models import Acquisition, AnyRecord, Calibration, Solution, Surface
 
 Array = np.ndarray
 
@@ -126,6 +126,34 @@ def place(
         return middle, None
     linear = np.linalg.solve(to_lab, (1 + stretch) * rotation(turn) @ v.pixel)
     return middle, np.column_stack([linear, middle - linear @ v.centre])
+
+
+def stage_to_map(records: list[AnyRecord], acquisition_id: str) -> Array | None:
+    """Stage readings to solved map positions (2 x 3), for the tilt and beam shift of one image.
+
+    It passes through that image's own reading and solved position, so a slip found before it is included.
+    None if the image is not placed, or has no stage reading.
+    """
+    solution = max((r for r in records if isinstance(r, Solution)), key=lambda s: s.version, default=None)
+    images = {r.id: r for r in records if isinstance(r, Acquisition)}
+    a = images.get(acquisition_id)
+    reference = images.get(solution.reference_id) if solution else None
+    if solution is None or a is None or reference is None or a.stage.x is None or a.stage.y is None:
+        return None
+    position = next((p.position for p in solution.placements if p.acquisition_id == a.id), None)
+    if position is None:
+        return None
+    calibrations = {r.scan_system: r for r in records if isinstance(r, Calibration)}  # the latest applies
+    c = calibrations.get(a.scan_system)
+    v, w = view(a, c), view(reference, calibrations.get(reference.scan_system))
+    start, _ = place(v, w, np.zeros(2), surface=solution.surface)
+    # The stage and unreported motion move the specimen in the same way.
+    steps = [
+        place(v, w, e, surface=solution.surface)[0] - start
+        for e in np.array(c.stage_to_lab if c else np.eye(2)).T
+    ]
+    linear = np.column_stack(steps)
+    return np.column_stack([linear, np.array(position) - linear @ (a.stage.x, a.stage.y)])
 
 
 def motion_for(

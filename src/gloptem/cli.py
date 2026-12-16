@@ -13,15 +13,17 @@ from gloptem.core.store import Store
 def serve(store: Store, port: int, source=None, session: Path | None = None) -> None:
     import uvicorn
 
-    from gloptem.focus.view import view
-    from gloptem.pipeline import resolve
+    from gloptem.pipeline import focus_view, resolve
     from gloptem.server.app import STATIC, create_app
 
     if not STATIC.is_dir():
         print("The interface is not built. Run `npm install && npm run build` in ui/.", file=sys.stderr)
     print(f"GloPTEM: http://127.0.0.1:{port}")
     uvicorn.run(
-        create_app(store, source, session, view, resolve), host="127.0.0.1", port=port, log_level="warning"
+        create_app(store, source, session, focus_view, resolve),
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
     )
 
 
@@ -436,8 +438,7 @@ def focus(args: argparse.Namespace) -> None:
 def setup(args: argparse.Namespace) -> None:
     import uvicorn
 
-    from gloptem.focus.view import view
-    from gloptem.pipeline import resolve
+    from gloptem.pipeline import focus_view, resolve
     from gloptem.server.app import STATIC
     from gloptem.server.setup import create_setup_app
 
@@ -445,7 +446,7 @@ def setup(args: argparse.Namespace) -> None:
         print("Build the interface with npm ci && npm run build in ui/.", file=sys.stderr)
     print(f"GloPTEM setup at http://127.0.0.1:{args.port}")
     uvicorn.run(
-        create_setup_app(args.sessions, prepare_live, view, resolve),
+        create_setup_app(args.sessions, prepare_live, focus_view, resolve),
         host="127.0.0.1",
         port=args.port,
         log_level="warning",

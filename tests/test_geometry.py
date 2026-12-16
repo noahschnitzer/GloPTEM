@@ -3,7 +3,7 @@ import pytest
 from tests.test_records import records  # noqa: F401  (fixture)
 
 from gloptem.core.models import Acquisition, Calibration, Event, Match, MatchDecision, Solution, StagePosition
-from gloptem.geometry.model import place, view
+from gloptem.geometry.model import place, stage_to_map, view
 from gloptem.geometry.solve import predicted_match, solve
 from gloptem.matching.match import match, to_record
 from gloptem.simulate.lamella import Shot, Truth, render, simulate, true_match
@@ -314,3 +314,34 @@ def test_sparse_map_positions_and_uncertainty_agree_with_dense_solve(monkeypatch
         np.testing.assert_allclose(a.absolute, b.absolute, atol=1e-28)
         for x, y in zip(a.relative, b.relative, strict=True):
             np.testing.assert_allclose(x.covariance, y.covariance, atol=1e-28)
+
+
+def test_stage_readings_are_drawn_where_the_solver_puts_them():
+    sim = simulate(TRIP, np.random.default_rng(3))
+    given = [r for r in sim.records if r.type != "calibration"]
+    given.append(
+        Calibration(
+            scan_system="Velox", measured=True, stage_to_lab=((-0.98, 0.05), (0.02, 1.01)),
+            beam_shift_to_lab=((1, 0), (0, 1)), scan_rotation_offset=0.3, flip_x=False, flip_y=True,
+            pixel_scale=1.0,
+        )
+    )  # fmt: skip
+    images = [r for r in given if isinstance(r, Acquisition)]
+    given = [
+        r.model_copy(update={"scan_system": "Velox"}) if isinstance(r, Acquisition) else r for r in given
+    ]
+    solution = solve(given)
+    placed = {p.acquisition_id: p for p in solution.placements}
+    compared = 0
+    for a in images:
+        chart = stage_to_map([*given, solution], a.id)
+        here = placed[a.id]
+        motion = np.subtract(here.position, here.stage_position)
+        for b in images:
+            if (a.stage.alpha, a.stage.beta) != (b.stage.alpha, b.stage.beta) or a.optics != b.optics:
+                continue
+            compared += a is not b
+            expected = np.add(placed[b.id].stage_position, motion)
+            assert chart[:, :2] @ (b.stage.x, b.stage.y) + chart[:, 2] == pytest.approx(expected, abs=1e-12)
+    assert compared > 2
+    assert stage_to_map(given, images[0].id) is None  # not solved yet

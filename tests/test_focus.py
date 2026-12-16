@@ -341,6 +341,23 @@ def test_view():
     assert view([]).points == ()
 
 
+def test_coverage_is_asked_for_in_map_coordinates_when_they_are_known():
+    records = [image(n, x, y, 10 * n) for n, (x, y) in enumerate([*CORNERS, (0.0, 0.0)])]
+    chart = np.array([[0.0, 1.0, 5e-6], [1.0, 0.0, -3e-6]])  # axes swapped, and moved
+    asked = []
+
+    def to_map(given, acquisition_id):
+        asked.append(acquisition_id)
+        return chart
+
+    plain = view(records, box=(-1e-6, -0.5e-6, 2e-6))
+    found = view(records, box=(4.5e-6, -4e-6, 2e-6), to_map=to_map)
+    assert asked == ["image-4"]  # the latest
+    assert found.to_map == tuple(map(tuple, chart)) and plain.to_map is None
+    assert 0 < np.sum(plain.covered) < CELLS**2
+    assert (np.array(found.covered) == np.array(plain.covered).T).all()
+
+
 def test_following_the_suggestions_covers_any_target():
     points = confirmed([image(0, 0.2, 0.1, 5)])
     for start in ([], points):

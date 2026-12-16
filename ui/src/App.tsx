@@ -389,7 +389,7 @@ export function App({settings}: {settings?: ReactNode}) {
           </button>
         </div>
         <div role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden={tab !== "general"}>
-        {connected && session && <Focus key={session.id} session={session.id} onSelect={setSelected} />}
+        {connected && session && <Focus key={session.id} session={session.id} {...{ acquisitions, placements, signals, hidden }} onSelect={setSelected} />}
         {connected && solution && (
           <Check
             {...{ acquisitions, placements, matches, verdicts, selected, fade, author }}
