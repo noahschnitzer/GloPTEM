@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from "react";
+import { useApi } from "./api";
 
-/** Detectors with a preview, by acquisition id, e.g. overview -> ["HAADF", "DF-S", "DF-S_2"]. Rechecked as ids arrive. */
-export function usePreviewList(ids: string[]): Map<string, string[]> {
+/** Detectors with a preview, by acquisition id, e.g. overview -> ["HAADF", "DF-S", "DF-S_2"]. Rechecked as ids arrive, and as `making`,
+ *  the picture being remade, changes. */
+export function usePreviewList(ids: string[], making = ""): Map<string, string[]> {
+  const base = useApi();
   const [list, setList] = useState(new Map<string, string[]>());
   const key = ids.join(" ");
   useEffect(() => {
     let stale = false;
-    fetch("/api/previews")
+    fetch(`${base}/previews`)
       .then((r) => (r.ok ? r.json() : {}))
       .then((found: Record<string, string[]>) => stale || setList(new Map(Object.entries(found))))
       .catch(() => undefined); // no previews: outlines are still drawn
     return () => {
       stale = true;
     };
-  }, [key]);
+  }, [key, base, making]);
   return list;
 }
 
@@ -26,18 +29,38 @@ export interface Levels {
   bias?: number;
 }
 
+/** Intensity range of each picture by "id/detector", without loading the pictures. Rechecked as pictures arrive. */
+export function useLevels(paths: string[]): Map<string, Levels> {
+  const base = useApi();
+  const [levels, setLevels] = useState(new Map<string, Levels>());
+  const key = paths.join(" ");
+  useEffect(() => {
+    if (!key) return;
+    let stale = false;
+    fetch(`${base}/levels`)
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((found: Record<string, Levels>) => stale || setLevels(new Map(Object.entries(found))))
+      .catch(() => undefined); // the loaded pictures bring their own
+    return () => {
+      stale = true;
+    };
+  }, [key, base]);
+  return levels;
+}
+
 export interface Preview {
   bitmap: ImageBitmap;
   levels?: Levels;
 }
 
-export const previewUrl = (id: string, detector: string): string =>
-  `/api/acquisitions/${encodeURIComponent(id)}/preview?detector=${encodeURIComponent(detector)}`;
+export const previewUrl = (base: string, id: string, detector: string): string =>
+  `${base}/acquisitions/${encodeURIComponent(id)}/preview?detector=${encodeURIComponent(detector)}`;
 
 const KEEP = 150; // pictures; each can take 4 MB of graphics memory
 
 /** Loaded images by "id/detector" (server/CLAUDE.md, Previews). The oldest ones no longer wanted are dropped. */
 export function usePreviewImages(wanted: string[]): Map<string, Preview> {
+  const base = useApi();
   const [images, setImages] = useState(new Map<string, Preview>());
   const requested = useRef(new Set<string>());
   const key = wanted.join(" ");
@@ -48,7 +71,7 @@ export function usePreviewImages(wanted: string[]): Map<string, Preview> {
       if (requested.current.has(path)) continue;
       requested.current.add(path);
       const [id, detector] = path.split("/");
-      fetch(previewUrl(id!, detector!) + "&levels=true")
+      fetch(previewUrl(base, id!, detector!) + "&levels=true")
         .then(async (r) => {
           if (!r.ok) throw new Error(String(r.status));
           const header = r.headers.get("X-Levels");
@@ -67,7 +90,7 @@ export function usePreviewImages(wanted: string[]): Map<string, Preview> {
         })
         .catch(() => requested.current.delete(path)); // try again on the next change
     }
-  }, [key]);
+  }, [key, base]);
   return images;
 }
 

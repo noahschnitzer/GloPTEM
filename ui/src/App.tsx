@@ -1,5 +1,7 @@
+import { useApi } from "./api";
 import { Corrections } from "./Corrections";
 import { Check, Groups, Incomplete, Removed, Selection } from "./Curate";
+import { Export } from "./Export";
 import { Focus } from "./Focus";
 import { type Correlation, Manual, Registration, type Tool, useRegistration } from "./Registration";
 import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -96,6 +98,7 @@ interface DetailsProps {
 }
 
 function Details(props: DetailsProps) {
+  const base = useApi();
   const { acquisition: a, placement: p, anchor, signals, signal, onSignal, flags, parts, group } = props;
   const moved = p?.stage_position && Math.hypot(p.position[0] - p.stage_position[0], p.position[1] - p.stage_position[1]);
   const alpha = a.stage.alpha;
@@ -109,7 +112,7 @@ function Details(props: DetailsProps) {
       )}
       {signal && a.shape && (
         <Thumbnail
-          url={previewUrl(a.id, signal)}
+          url={previewUrl(base, a.id, signal)}
           shape={a.shape}
           affine={p?.pixel_to_specimen ?? p?.stage_pixel_to_specimen}
           label={`${a.name}, ${signalLabel(signal)}, turned as on the map`}
@@ -296,7 +299,7 @@ export function App({settings}: {settings?: ReactNode}) {
   };
 
   // Linked images (simultaneous detectors) show HAADF, or their first signal, until switched in the details.
-  const previewList = usePreviewList(acquisitions.map((a) => a.id));
+  const previewList = usePreviewList(acquisitions.map((a) => a.id), registration?.phase === "Remaking pictures" ? registration.detail : "");
   const detectors = [...new Set([...previewList.values()].flat().map(detectorName))];
   const detector = detectors.includes("HAADF") ? "HAADF" : detectors[0];
   const [picked, setPicked] = useState(new Map<string, string>());
@@ -338,6 +341,7 @@ export function App({settings}: {settings?: ReactNode}) {
           Stack unmatched
         </label>
         {settings}
+        <Export disabled={!connected || !state.acquisitions.length} />
         <span className={connected ? "status" : "status lost"} role="status">
           {connected ? "Connected" : "Connection lost, retrying"}
         </span>

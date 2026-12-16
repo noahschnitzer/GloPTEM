@@ -6,7 +6,7 @@ belong on the specimen; that is the solver's job.
 | File | Job |
 |---|---|
 | `match.py` | `find` uses the region selected in GloPTEM, or searches the whole image. `match` compares two images around any prediction. `to_record` turns a good result into a `Match`, and a doubtful one into `None` |
-| `choose.py` | `search_area` decides whether two images are worth comparing, and how widely to search |
+| `choose.py` | `search_area` decides whether two images are worth comparing, and how widely to search. The overview is searched whatever the stage says |
 | `linking.py` | `linking_image` decides whether an image needs a linking image, and suggests its field of view |
 | `evaluate.py` | Scores the matcher on pairs with known answers |
 

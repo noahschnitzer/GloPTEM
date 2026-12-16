@@ -186,9 +186,9 @@ def test_a_region_does_not_make_a_lattice_certain():
 
 
 def test_only_plausible_pairs_are_compared():
-    def area(centre, sigma, scale=0.25):
+    def area(centre, sigma, scale=0.25, overview=False):
         predicted = np.array([[scale, 0, centre[0] - 64], [0, scale, centre[1] - 64]])
-        return search_area((1024, 1024), (512, 512), predicted, np.eye(2) * sigma**2)
+        return search_area((1024, 1024), (512, 512), predicted, np.eye(2) * sigma**2, overview)
 
     predicted, covariance = area((300, 400), 20)
     assert covariance[0, 0] == 400 and predicted[0, 2] == 236  # passed on as it was
@@ -198,3 +198,9 @@ def test_only_plausible_pairs_are_compared():
     assert "outside" in area((3000, 400), 20)  # nowhere near
     assert "too uncertain" in area((300, 400), 5000)  # could be anywhere on the specimen
     assert "too small" in area((300, 400), 20, scale=0.02)  # too small to recognise
+    for centre, sigma in (((3000, 400), 20), ((300, 400), 5000)):  # the overview is searched all the same
+        predicted, covariance = area(centre, sigma, overview=True)
+        np.testing.assert_allclose(predicted @ [256, 256, 1], [512, 512])
+        assert 3 * np.sqrt(covariance[0, 0]) == 512
+    assert area((300, 400), 20, overview=True)[0][0, 2] == 236  # a useful position is still used
+    assert isinstance(area((300, 400), 20, scale=0.02, overview=True), str)  # still too small

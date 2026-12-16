@@ -3,6 +3,7 @@
 | File | Job |
 |---|---|
 | `watcher.py` | `Watcher` notices new files once they are complete. It looks every second, as that also works on network drives |
+| `past.py` | `inspect` says what an earlier experiment holds, and which export covers it. `raw_files` finds its files after a move |
 | `state.py` | `fill` adds the stage position from the state log to a file that has none |
 | `readers.py` | `read` turns one file into `Recording`s. `link` connects scans to the survey images they were drawn on |
 

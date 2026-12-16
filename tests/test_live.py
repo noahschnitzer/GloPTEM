@@ -3,6 +3,7 @@
 import os
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
@@ -75,6 +76,21 @@ def test_watcher_counts_only_outstanding_files(tmp_path, opened):
         ("Reading", 1),
         ("Up to date", 0),
     ]
+
+
+def test_the_files_still_to_be_read_are_listed_in_order(tmp_path, opened):
+    w = Watcher([tmp_path], datetime.now(UTC), settle=0)
+    for age, (name, text) in enumerate({"c.tif": "whole", "bad.tif": "bad", "a.tif": "whole"}.items()):
+        (tmp_path / name).write_text(text)
+        stamp = time.time() + age
+        os.utime(tmp_path / name, (stamp, stamp))
+    look(w)
+    assert w.waiting == ["c.tif", "bad.tif", "a.tif"]
+    assert [(names, w.waiting) for names in w.look()] == [
+        (["c.tif"], ["bad.tif", "a.tif"]),
+        (["a.tif"], ["bad.tif"]),  # tried, and will be tried again
+    ]
+    assert w.waiting == ["bad.tif"]
 
 
 def test_a_file_that_is_full_size_but_not_finished_is_tried_again(tmp_path, opened):
@@ -264,7 +280,9 @@ def test_an_overview_taken_late_becomes_the_reference(session, tmp_path):
     assert np.hypot(*(np.array(placed["close"].position) - made.centres["close"])) < 5e-9
 
 
-def test_matching_only_checks_three_closest_wider_candidates_and_new_pairs(tmp_path, session, monkeypatch):
+def test_matching_only_checks_three_closest_wider_candidates_the_overview_and_new_pairs(
+    tmp_path, session, monkeypatch
+):
     _, calibration, (overview, close) = session
     pipeline = Pipeline(tmp_path, lambda record: None)
     pipeline.note(calibration)
@@ -282,11 +300,40 @@ def test_matching_only_checks_three_closest_wider_candidates_and_new_pairs(tmp_p
         return Recording(a, {"HAADF": lambda: np.ones((4, 4))})
 
     pipeline.add([recording(overview, str(n), n * 1e-6) for n in (10, 9, 8, 7)])
+    pipeline.add([recording(overview, "wide", 10.3e-6)])
     pipeline.add([recording(close, "detail", 2e-6)])
-    assert tried == [(n, "detail") for n in ("7", "8", "9")]
+    assert tried == [(n, "detail") for n in ("7", "8", "9", "wide")]
     tried.clear()
     pipeline.add([recording(overview, "late", 6.9e-6)])
     assert tried == [("late", "detail")]
+
+
+def test_an_image_whose_stage_puts_it_outside_the_overview_is_still_found(session, tmp_path):
+    """As in a real session, where the stage said 6.1 um from the middle of an overview reaching 5.7 um."""
+    made, calibration, (overview, close) = session
+    a = close.acquisition
+    wrong = a.model_copy(update={"stage": a.stage.model_copy(update={"x": a.stage.x + 30e-6})})
+    records = []
+    pipeline = Pipeline(tmp_path, records.append)
+    pipeline.note(calibration)
+    pipeline.add([overview])
+    pipeline.add([Recording(wrong, close.images)])
+    p = next(p for p in records[-1].placements if p.acquisition_id == "close")
+    assert p.support == "matched"
+    assert np.hypot(*(np.array(p.position) - made.centres["close"])) < 5e-9
+
+
+def test_the_images_still_to_be_matched_are_listed_in_order(tmp_path, session, monkeypatch):
+    _, calibration, (overview, close) = session
+    queue, tried = [], []
+    pipeline = Pipeline(tmp_path, lambda _: None, queue=queue.append)
+    pipeline.note(calibration)
+    monkeypatch.setattr(pipeline, "_match", lambda parent, child: tried.append(child.acquisition.name))
+    closer = [
+        replace(close, acquisition=close.acquisition.model_copy(update={"id": n, "name": n})) for n in "ab"
+    ]
+    pipeline.add([overview, *closer])
+    assert queue == [["a", "b"], ["b"], []] and tried == ["a", "b"]  # nothing is wider than the overview
 
 
 def test_image_cache_evicts_old_frames(tmp_path, session, monkeypatch):
@@ -324,18 +371,23 @@ def test_a_pair_is_judged_by_its_own_motion_not_by_the_move_from_the_reference(
         return Recording(source.acquisition.model_copy(update=moved), source.images)
 
     compared, correlations = [], []
-    monkeypatch.setattr(module, "match", lambda *args, **kwargs: compared.append(1))
+    monkeypatch.setattr(module, "match", lambda *args, **kwargs: compared.append(np.sqrt(args[3][0, 0])))
     worker = Pipeline(
         tmp_path, lambda r: None, correlation=correlations.append
     )  # no calibration: any direction
     worker.add([at(close, "far", 30e-6, 0)])  # the reference, 30 um from the rest
     worker.add([at(overview, "wide", 0.0, 1)])
     worker.add([at(close, "detail", 0.0, 2)])  # the stage did not move, so it is surely inside "wide"
-    assert compared == [1]
+    small = at(close, "small", 0.0, 3)
+    size = tuple(v / 100 for v in small.acquisition.pixel_size)
+    worker.add([replace(small, acquisition=small.acquisition.model_copy(update={"pixel_size": size}))])
+    searched = dict(zip(("far", "detail"), compared, strict=True))
+    whole = overview.acquisition.shape[0] / 6
+    assert searched["far"] == pytest.approx(whole)  # the overview is searched even for one this uncertain
+    assert searched["detail"] < whole / 5
     skipped = [c for c in correlations if c.phase == "Not compared"]
-    assert [(c.pair, c.outcome) for c in skipped] == [
-        ("far ↔ wide", "the predicted position is too uncertain to say it is in the wider image")
-    ]
+    assert {c.pair for c in skipped} == {"small ↔ far", "small ↔ detail", "small ↔ wide"}
+    assert all(c.outcome.startswith("too small to find") for c in skipped)
 
 
 def test_velox_images_get_the_assumed_calibration_once(tmp_path, session):

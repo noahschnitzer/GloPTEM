@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useApi } from "./api";
 import type { Acquisition } from "./records";
 import { searchInBox } from "./session";
 
@@ -12,7 +13,12 @@ export type Correlation = {
   outcome: string;
 };
 
+/** now: being worked on. image: waiting to be matched. file: waiting to be read. */
+export type Queued = { name: string; state: "now" | "image" | "file" };
+
 export type Progress = {
+  queue?: Queued[];
+  queued?: number;
   correlation?: Correlation | null;
   recent?: Correlation[];
   compared?: number;
@@ -24,6 +30,32 @@ export type Progress = {
   total: number;
   failed: number;
 };
+
+const WAITING = { now: "Now", image: "To match", file: "To read" };
+
+/** What is being registered, then what is waiting, in the order it will be done. */
+function Queue({ status: { queue = [], queued = 0 } }: { status: Progress }) {
+  const waiting = queued - (queue[0]?.state === "now" ? 1 : 0);
+  return (
+    <div className="queue" role="group" aria-label="Queue">
+      <div className="section-head">
+        <h2>Queue</h2>
+        <small>{waiting} waiting</small>
+      </div>
+      {queue.length > 0 ? (
+        <ol>
+          {queue.map(({ name, state }, i) => (
+            <li key={i} aria-current={state === "now" || undefined}>
+              <span title={name}>{name}</span>
+              <small>{WAITING[state]}</small>
+            </li>
+          ))}
+        </ol>
+      ) : <small>Nothing to register</small>}
+      {queued > queue.length && <small>and {queued - queue.length} more</small>}
+    </div>
+  );
+}
 
 function Correlations({ status }: { status: Progress }) {
   const { correlation, recent = [], accepted = 0, compared = 0 } = status;
@@ -67,6 +99,7 @@ function Correlations({ status }: { status: Progress }) {
 
 /** Live registration status, polled faster while a comparison runs. Null in a saved map or demo: no watcher. */
 export function useRegistration(): Progress | null {
+  const base = useApi();
   const [status, setStatus] = useState<Progress | null>(null);
   const running = !!status?.correlation;
   useEffect(() => {
@@ -74,7 +107,7 @@ export function useRegistration(): Progress | null {
     let timer: number;
     async function poll() {
       try {
-        const response = await fetch("/api/registration", { signal: controller.signal, cache: "no-store" });
+        const response = await fetch(`${base}/registration`, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error();
         const next: Progress | null = await response.json();
         if (!next) return; // no watcher in a saved map or demo
@@ -89,7 +122,7 @@ export function useRegistration(): Progress | null {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [running]);
+  }, [running, base]);
   return status;
 }
 
@@ -119,6 +152,7 @@ export function Registration({ status }: { status: Progress }) {
         {failed > 0 && !stopped && <strong> · {failed} failed</strong>}
       </span>
       {detail && <small title={detail}>{detail}</small>}
+      {!stopped && <Queue status={status} />}
       {compare && expanded && <Correlations status={status} />}
     </div>
   );
@@ -129,6 +163,7 @@ export type Tool = "move" | "box";
 
 /** Placing the selected image by hand when registration did not find it, and registering it again near there. */
 export function Manual({ image, reference, tool, author, onTool }: { image?: Acquisition; reference: string; tool?: Tool; author: string; onTool: (tool?: Tool) => void }) {
+  const base = useApi();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   useEffect(() => setProblem(undefined), [image?.id]);
@@ -136,7 +171,7 @@ export function Manual({ image, reference, tool, author, onTool }: { image?: Acq
   const near = async () => {
     setBusy(true);
     setProblem(undefined);
-    setProblem((await searchInBox(image!.id, null, author)) ?? undefined);
+    setProblem((await searchInBox(base, image!.id, null, author)) ?? undefined);
     setBusy(false);
   };
   return (

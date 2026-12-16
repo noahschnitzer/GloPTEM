@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useRef } from "react";
 import { formatLength } from "./format";
+import { useApi } from "./api";
 import { previewUrl } from "./previews";
 import type { Acquisition, Placement } from "./records";
 import type { Stacked } from "./stacks";
@@ -54,6 +55,7 @@ interface FanProps {
 
 /** The images of one stack, fanned out like cards in a Rolodex. The wheel or the arrow keys turn it. */
 export function Fan({ members, front, hostName, images, signals, margin, onMargin, focus, onFront, onPlace, onClose }: FanProps) {
+  const base = useApi();
   const box = useRef<HTMLDivElement>(null);
   const turned = useRef(0);
   useEffect(() => {
@@ -110,7 +112,7 @@ export function Fan({ members, front, hostName, images, signals, margin, onMargi
               onClick={() => onFront(m.id)}
             >
               {signal && acquisition.shape ? (
-                <Thumbnail url={previewUrl(m.id, signal)} shape={acquisition.shape} affine={placement.pixel_to_specimen} fit="slice" label="" />
+                <Thumbnail url={previewUrl(base, m.id, signal)} shape={acquisition.shape} affine={placement.pixel_to_specimen} fit="slice" label="" />
               ) : (
                 <span>{acquisition.name}</span>
               )}

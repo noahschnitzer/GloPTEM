@@ -10,7 +10,7 @@ from gloptem.core.models import GloptemRecord
 from gloptem.core.store import Store
 
 
-def serve(store: Store, port: int, source=None, session: Path | None = None) -> None:
+def serve(store: Store, port: int, source=None, session: Path | None = None, watched=()) -> None:
     import uvicorn
 
     from gloptem.geometry.solve import match_by_hand
@@ -21,7 +21,7 @@ def serve(store: Store, port: int, source=None, session: Path | None = None) -> 
         print("The interface is not built. Run `npm install && npm run build` in ui/.", file=sys.stderr)
     print(f"GloPTEM: http://127.0.0.1:{port}")
     uvicorn.run(
-        create_app(store, source, session, focus_view, resolve, match_by_hand, match_in_box),
+        create_app(store, source, session, focus_view, resolve, match_by_hand, watched, match_in_box),
         host="127.0.0.1",
         port=port,
         log_level="warning",
@@ -47,9 +47,22 @@ def demo(args: argparse.Namespace) -> None:
 
 
 def open_session(args: argparse.Namespace) -> None:
-    store = Store(args.session)
+    session = args.session
+    if session.is_file():  # a bundle saved with Export: make a session folder from it, once
+        from gloptem.core import bundle
+
+        folder = args.sessions / session.name.removesuffix(".zip").removesuffix(".gloptem")
+        try:
+            bundle.unpack(session, folder)
+        except bundle.BundleError as e:
+            sys.exit(str(e))
+        except FileExistsError:
+            sys.exit(f"{folder} already holds a session. Open it with: gloptem open {folder}")
+        print(f"Unpacked to {folder}. Next time: gloptem open {folder}")
+        session = folder
+    store = Store(session)
     try:
-        serve(store, args.port, session=args.session)
+        serve(store, args.port, session=session)
     finally:
         store.close()
 
@@ -113,7 +126,9 @@ def simulate(args: argparse.Namespace) -> None:
 
 def import_files(args: argparse.Namespace) -> None:
     """Make a session from microscope files: read them, match the images, and place everything."""
+    from gloptem.capture.past import inspect
     from gloptem.capture.readers import ReadError, find_files, read
+    from gloptem.core import bundle
     from gloptem.core.models import AnyRecord, Match, Session
     from gloptem.pipeline import Pipeline
 
@@ -128,6 +143,14 @@ def import_files(args: argparse.Namespace) -> None:
     if not recordings:
         sys.exit("Nothing to import")
     matches = 0
+    saved: list[AnyRecord] = []
+    exports = [e for p in args.files if p.exists() and not args.register_again for e in inspect(p).exports]
+    export = max(
+        (e for e in exports if not e.problem), key=lambda e: (e.covered, e.exported_at), default=None
+    )
+    if export and export.covered:
+        print(f"Starting from the saved registration {export.path}", file=sys.stderr)
+        saved = bundle.unpack(Path(export.path), args.session)
     store = Store(args.session, create=True)
 
     def publish(record: AnyRecord) -> None:
@@ -136,7 +159,8 @@ def import_files(args: argparse.Namespace) -> None:
         store.add(record)
 
     try:
-        publish(Session(name=args.session.name, operator=args.operator, specimen=args.specimen))
+        if not saved:
+            publish(Session(name=args.session.name, operator=args.operator, specimen=args.specimen))
 
         def progress(phase: str, detail: str) -> None:
             print(f"{phase} {detail}".rstrip(), file=sys.stderr, flush=True)
@@ -148,12 +172,18 @@ def import_files(args: argparse.Namespace) -> None:
             progress=progress,
             remove_incomplete=args.remove_incomplete,
         )
+        if saved:
+            pipeline.restore(saved, recordings)
+            for r in pipeline.without_previews():
+                progress("Remaking pictures", r.acquisition.name)
+                pipeline.save_previews(r)
         added = pipeline.add(recordings)
     finally:
         store.close()
     for line in report(pipeline, added):
         print(line)
-    print(f"{len(added)} acquisitions, {matches} matches. View it with: gloptem open {args.session}")
+    already = f"{len(pipeline.recordings) - len(added)} already registered, " if saved else ""
+    print(f"{already}{len(added)} acquisitions, {matches} matches. View it with: gloptem open {args.session}")
 
 
 def report(pipeline, added) -> list[str]:
@@ -168,19 +198,24 @@ def report(pipeline, added) -> list[str]:
     return lines
 
 
+QUEUE_SHOWN = 50  # sent to the browser several times a second
+WORKING = ("Reading", "Preparing previews", "Solving positions", "Matching images")
+
+
 def prepare_live(args: argparse.Namespace):
     """Follow a session as it happens: log the microscope, and place each file as it is saved."""
     import queue
     import threading
     from datetime import UTC, datetime
 
+    from gloptem.capture.past import raw_files
     from gloptem.capture.readers import ReadError, read
     from gloptem.capture.watcher import Watcher
     from gloptem.core.models import Acquisition, ClockOffset, Correlation, Event, Session
     from gloptem.microscope.autoscript import connect
     from gloptem.microscope.monitor import StateLog
     from gloptem.pipeline import Pipeline
-    from gloptem.server.app import Registration
+    from gloptem.server.app import Queued, Registration
 
     if not args.host and not args.watch:
         raise ValueError("Give --host to log the microscope, --watch to follow a folder, or both")
@@ -230,12 +265,20 @@ def prepare_live(args: argparse.Namespace):
         def follow() -> None:
             done = pending = failed = 0
             current = ""
+            images: list[str] = []  # being matched, then waiting to be
+            files: list[str] = []  # waiting to be read
             recent: tuple[Correlation, ...] = ()
             compared = accepted = 0
 
             def progress(phase: str, detail: str = "", active: Correlation | None = None) -> None:
                 if not stop.is_set():
+                    now = images[:1] or [current] * bool(current and phase in WORKING)
+                    queue = [Queued(n, "now") for n in now]
+                    queue += [Queued(n, "image") for n in images[1 : QUEUE_SHOWN + 1]]
+                    queue += [Queued(n, "file") for n in files[:QUEUE_SHOWN]]
                     snapshot = Registration(
+                        queue=tuple(queue[:QUEUE_SHOWN]),
+                        queued=len(now) + len(images[1:]) + len(files),
                         phase=phase,
                         detail=detail or current,
                         compare=compare,
@@ -259,8 +302,13 @@ def prepare_live(args: argparse.Namespace):
                     recent = (update, *recent[:9])
                 progress("Matching images", update.pair, None if update.outcome else update)
 
+            def matching(names: list[str]) -> None:
+                nonlocal images
+                images = names
+
             def watching(phase: str, remaining: int, name: str) -> None:
-                nonlocal current, pending, failed, done
+                nonlocal current, pending, failed, done, images, files
+                images, files = [], watcher.waiting
                 if phase == "Skipped":
                     failed += 1
                     done += 1
@@ -279,15 +327,36 @@ def prepare_live(args: argparse.Namespace):
                 correlation=correlation,
                 remove_incomplete=getattr(args, "remove_incomplete", False),
                 decisions=decisions,
+                queue=matching,
             )
-            again = []
-            for path in {r.source_path for r in saved if isinstance(r, Acquisition) and r.source_path}:
+            again, known = [], []
+            ids = {r.id for r in saved if isinstance(r, Acquisition)}
+            for path in raw_files(saved, args.watch):
+                if stop.is_set():
+                    return
                 try:
-                    progress("Reopening", Path(path).name)
-                    again += read(Path(path))
+                    progress("Reopening", path.name)
+                    inside = read(path)
                 except ReadError as e:
                     print(f"Could not reopen {e}", file=sys.stderr)
+                    continue
+                again += inside
+                if all(r.acquisition.id in ids for r in inside):
+                    known.append(path)
             pipeline.restore(saved, again)
+            bare = pipeline.without_previews()
+            pending = len(bare)
+            for r in bare:
+                if stop.is_set():
+                    return
+                progress("Remaking pictures", r.acquisition.name)
+                try:
+                    pipeline.save_previews(r)
+                except Exception as e:  # its outline is still shown
+                    problem(f"Could not remake the picture of {r.acquisition.name}: {type(e).__name__}: {e}")
+                pending -= 1
+                done += 1
+            done = 0
 
             def catch_up() -> None:
                 try:
@@ -298,6 +367,7 @@ def prepare_live(args: argparse.Namespace):
 
             catch_up()
             watcher = Watcher(args.watch, began, problem, progress=watching)
+            watcher.skip(known)
             for recordings in watcher.run(stop, between=catch_up):
                 progress("Preparing previews")
                 try:
@@ -344,7 +414,7 @@ def live(args: argparse.Namespace) -> None:
         sys.exit(str(e))
     print(f"{'Continuing' if resuming else 'Starting'} {args.session}. Press Ctrl+C to stop.")
     try:
-        serve(store, args.port, source, args.session)
+        serve(store, args.port, source, args.session, args.watch)
     finally:
         store.close()
 
@@ -439,6 +509,7 @@ def focus(args: argparse.Namespace) -> None:
 def setup(args: argparse.Namespace) -> None:
     import uvicorn
 
+    from gloptem.capture import past
     from gloptem.geometry.solve import match_by_hand
     from gloptem.pipeline import focus_view, match_in_box, resolve
     from gloptem.server.app import STATIC
@@ -448,7 +519,7 @@ def setup(args: argparse.Namespace) -> None:
         print("Build the interface with npm ci && npm run build in ui/.", file=sys.stderr)
     print(f"GloPTEM setup at http://127.0.0.1:{args.port}")
     uvicorn.run(
-        create_setup_app(args.sessions, prepare_live, focus_view, resolve, match_by_hand, match_in_box),
+        create_setup_app(args.sessions, prepare_live, focus_view, resolve, match_by_hand, past, match_in_box),
         host="127.0.0.1",
         port=args.port,
         log_level="warning",
@@ -480,8 +551,9 @@ def main() -> None:
     p.add_argument("--port", type=int, default=8000)
     p.set_defaults(run=demo)
 
-    p = commands.add_parser("open", help="view a saved session")
-    p.add_argument("session", type=Path)
+    p = commands.add_parser("open", help="view a saved session, or a bundle saved with Export")
+    p.add_argument("session", type=Path, help="a session folder, or a .gloptem.zip bundle")
+    p.add_argument("--sessions", type=Path, default=Path("sessions"), help="where to unpack a bundle")
     p.add_argument("--port", type=int, default=8000)
     p.set_defaults(run=open_session)
 
@@ -492,6 +564,7 @@ def main() -> None:
     p.add_argument("--specimen", default="")
     p.add_argument("--no-match", dest="match", action="store_false", help="place by stage and region only")
     p.add_argument("--remove-incomplete", action="store_true", help="leave out scans stopped early")
+    p.add_argument("--register-again", action="store_true", help="ignore an export saved beside the files")
     p.set_defaults(run=import_files)
 
     p = commands.add_parser("live", help="log the microscope and place files as they are saved; read-only")

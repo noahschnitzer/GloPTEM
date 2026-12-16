@@ -5,6 +5,8 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | File | Job |
 |---|---|
 | `src/records.ts` | **Generated** from `core/models.py` |
+| `src/api.ts` | Where the open session's API is: `/api`, or `/api/s/<key>` in a tab. Build every session URL from `useApi()` |
+| `src/Setup.tsx` | The launcher: a start page with two choices, Open and Live acquisition, and tabs for the open sessions. Keep it to two |
 | `src/session.ts` | Connection and session state |
 | `src/Map.tsx` | The map |
 | `src/App.tsx` | Page layout, list and details |
@@ -18,9 +20,11 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/Packs.tsx` | The circles, and the ring of thumbnails a circle opens into |
 | `src/Thumbnail.tsx` | A preview turned the way the map draws it |
 | `src/Curate.tsx` | Removing, restoring and grouping images, and checking placements |
+| `src/autoContrast.ts` | The intensity range of what can be seen in the image that fills most of the view |
 | `src/stacks.ts` | Which unmatched images lie in which wider one |
 | `src/Fan.tsx` | Their decks on the map, and the fan a deck opens into |
 | `src/Focus.tsx` | The Focus panel, over the map's images. Asks and answers in stage coordinates, using `to_map` from the server |
+| `src/Export.tsx` | The Export menu in the header. A download link to `/api/export`; the server builds the file |
 | `src/Corrections.tsx` | How far matching moved each image from the stage reading, over time |
 | `e2e/` | Browser tests, on `examples/u2/records.jsonl` and `examples/focus/records.jsonl`. `curate.spec.ts` changes its session, so it has its own server |
 
@@ -32,12 +36,12 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
   position looks wrong, fix it in the backend, not with an offset or a sign change here.
 - **Values stay in SI until they are shown.** Use `format.ts` for text. `Map.tsx` alone draws in micrometres.
 - **Map y points up**, so `flipY: false` is correct.
-- **`session.ts` owns the only WebSocket.** Handle a new record type in its `add` function; do not open another
+- **`session.ts` owns the only WebSocket for a session.** Each tab has its own, and only the shown tab is mounted. Handle a new record type in its `add` function; do not open another
   connection. Unknown types are ignored on purpose.
 - **An unmatched image inside a wider one is drawn only in its stack**, so that the map does not show a position nobody
   knows. The stage-only and coverage views still draw every image.
 - **Records are applied in bursts**, every 50 ms, so that a busy session does not draw once for each.
-- **Only pictures that can be seen are fetched**, unless a shared contrast scale needs them all.
+- **Only pictures that can be seen are fetched.** A shared contrast scale takes every picture's range from `/api/levels`.
 - **State is cleared on reconnection**, because the server sends everything again. Removing this duplicates
   every record.
 - **After the first view of the overview, the view belongs to the user.** New records must not move it.

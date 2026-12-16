@@ -29,34 +29,59 @@ Open [GloPTEM setup](http://127.0.0.1:8000). Over VS Code Remote SSH, forward po
 8000 in the **Ports** panel and open the forwarded address. **Browse** shows folders
 on the computer running GloPTEM.
 
-1. Keep the suggested session name or enter your own. Operator and specimen are optional.
-2. Choose **Browse** beside **Watch folders**. Use **Add folder** for a second source such as GMS.
-   Each folder includes its subfolders. For an existing dataset, tick **Include files saved before this session**.
-3. Leave **Microscope logging** off for files alone. Only enable it with the responsible operator present.
-   **Advanced settings** contains image matching and clock corrections.
-4. Select **Start session**. In the map, use **Session settings → Stop & edit setup** to change folders.
-   Closing a browser tab leaves monitoring running. Ctrl+C stops the server.
+The start page offers two things:
 
-Use **Resume** to continue a session, **View** to open its map without monitoring, or **Reuse last setup**
-to start another session with the same folders. Each session saves its settings in
+- **Open** a folder or file you already have: microscope files, or an exported `.gloptem.zip`. See
+  [Open a past experiment](#open-a-past-experiment).
+- **Live acquisition** follows the folders where your software saves files, subfolders included. It starts with the folders
+  of the last live session. Choose **Continue** under **Session** to carry on an earlier one. Leave **Microscope logging** off
+  for files alone, and only enable it with the responsible operator present. **Options** holds image matching and clock
+  corrections.
+
+**Recent** reopens a saved map. In the map, **Session settings → Stop & edit setup** changes the folders. Closing a browser
+tab leaves monitoring running. Ctrl+C stops the server.
+
+Each session saves its settings in
 `./sessions/<name>/gloptem.local.json`. Keep that file private as it can contain a microscope address.
 To choose another location or port, run `gloptem setup --sessions ./sessions --port 18443`.
 
 | Command | |
 |---|---|
-| `gloptem` or `gloptem setup` | Choose folders and start, resume or view a session in the browser |
+| `gloptem` or `gloptem setup` | Open files or start a live session in the browser |
 | `gloptem demo` | Play the example records into the map |
-| `gloptem open <session>` | View a saved session |
+| `gloptem open <session>` | View a saved session, or unpack and view an exported `.gloptem.zip` (into `./sessions/`) |
 | `gloptem live <session> --host <scope-ip> --watch <folder>` | Follow a session as it happens. Read-only, but have the operator present |
 | `gloptem import <session> <files or folders>` | Make a session from `.emd`, `.dm4`, `.dm3`, `.mrc` and other files |
 | `gloptem simulate <session>` | Save a made-up session with a tilt and a slip, matched and solved. Takes about 30 seconds |
 | `gloptem focus <session>` | List where the focus was set. `--at X Y` predicts the defocus at a stage position in um; `--check` tests the predictions |
 | `gloptem check --host <scope-ip>` | Read the microscope state once. Read-only, but have the operator present |
 
+## Open a past experiment
+
+Run `gloptem`, choose **Open**, and pick a folder or one file. GloPTEM looks inside for a registration
+exported before (`.gloptem.zip`) and shows what it found. With one, the saved positions, matches and decisions are used,
+pictures are remade from the raw files, and only files that it does not hold are registered. Tick **Register everything
+again** to start afresh. The folder may have been moved or renamed. `gloptem import` does the same, and `--register-again` turns it off.
+
+To have it found next time, open **Export** in the header and choose **Save beside the data**. This adds one small file
+to the folder of the raw files, and never changes or replaces a file there.
+
+## Export a session
+
+Use **Export** in the header to download the session as one `<name>_<date>.gloptem.zip`. It holds `records.jsonl` (every
+record, the same format as `examples/session/records.jsonl`), `placements.csv` (the latest position of every acquisition,
+with its uncertainty, for spreadsheets and other programs) and a `manifest.json`. You can include the map
+pictures, which can make it hundreds of MB, or keep only the latest positions. Open it again with `gloptem open <file>.gloptem.zip`: it is unpacked once into
+`./sessions/` as a normal session, which then also appears under **Recent** on the start page.
+
+In the browser launcher (`gloptem` or `gloptem setup`), **Open** does the same, in a new tab. Several sessions can be open at once, each in its own tab. **+ Open or start** adds
+another, and **×** closes one. A tab that logs the microscope through AutoScript is marked **Live acquisition**, and
+one that only follows folders is marked **Watching**. Only one tab at a time can log the microscope. Switching tabs redraws the
+map, so the zoom is not kept.
+
 ## Review a recorded dataset
 
-Start a new session with **Include files saved before this session** checked. Leave **Microscope logging**
-off. Importing into a new session keeps previous results intact. Older previews lack the original intensity
+Use **Open** on the start page. Importing into a new session keeps previous results intact. Older previews lack the original intensity
 range needed for shared contrast, and saved solutions predate magnification series detection.
 
 - **Registration** shows files processed in the current batch, the current operation and the image pair
@@ -65,8 +90,12 @@ range needed for shared contrast, and saved solutions predate magnification seri
   and scale search, peak refinement, rival checks, scores and the last ten completed comparisons.
   The blue bar counts trials within the current step. The file bar shows the whole batch.
   A correlation can pass the image test and still be disputed by the geometry solver.
-- **Contrast → Global** uses a shared intensity range for the overview. **Detector + gain + bias** shares
-  a range only when the signal name and both recorded values match. Unknown settings fall back to
+- **Queue**, in the same tab, lists what is being registered now and then what is waiting, in the order it will
+  be done: images to match, then files to read. Files saved during a long batch join when it ends.
+- **Auto contrast** sets the brightness and contrast from the visible part of the image that fills most of the view, and
+  follows as you pan and zoom. The other images share its range, so they may look too dark or too bright.
+- **Contrast → Global**, the default, uses one intensity range for every image. **Per image** stretches
+  each one. **Detector + gain + bias** shares a range only when the signal name and both recorded values match. Unknown settings fall back to
   per-image contrast. Select an image and choose **Adjust → Selected signal** for local display gain
   and brightness. Reset all adjustments before comparing intensities across the map. Display changes
   last until reload and leave the recorded pixels and registration unchanged.

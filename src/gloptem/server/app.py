@@ -1,7 +1,9 @@
 """Web server: sends the browser every saved record, then new ones as they arrive."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Coroutine
+import os
+import tempfile
+from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,8 +15,9 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
+from starlette.background import BackgroundTask
 
-from gloptem.core import previews
+from gloptem.core import bundle, previews
 from gloptem.core.models import (
     AnyRecord,
     Correlation,
@@ -33,6 +36,12 @@ LOCAL = ["localhost", "127.0.0.1"]
 
 
 @dataclass(frozen=True)
+class Queued:
+    name: str
+    state: Literal["now", "image", "file"]  # being worked on, waiting to be matched, waiting to be read
+
+
+@dataclass(frozen=True)
 class Registration:
     compare: bool
     phase: str = "Scanning folders"
@@ -44,6 +53,8 @@ class Registration:
     recent: tuple[Correlation, ...] = ()
     compared: int = 0
     accepted: int = 0
+    queue: tuple[Queued, ...] = ()  # in the order they will be done; only the first of a long one
+    queued: int = 0  # all of them
 
 
 def _current(saved: list[StoredRecord]) -> list[StoredRecord]:
@@ -143,9 +154,10 @@ def create_app(
     focus: Focus | None = None,
     resolve: Resolve | None = None,
     by_hand: ByHand | None = None,
+    watched: Sequence[Path] = (),
     search: Search | None = None,
 ) -> FastAPI:
-    """session: the folder to serve previews from. Without it there are none."""
+    """session: the folder to serve previews from. Without it there are none. watched: where raw files are."""
     hub = Hub(store)
 
     @asynccontextmanager
@@ -276,10 +288,53 @@ def create_app(
         box = None if left is None or bottom is None or width is None else (left, bottom, width)
         return await asyncio.to_thread(focus, hub.records(), leave_out, confirm, specimen, group, at, box)
 
+    @app.get("/api/export", response_class=FileResponse)
+    async def export(
+        solutions: bundle.Which = "all",
+        with_previews: Annotated[bool, Query(alias="previews")] = False,
+    ) -> FileResponse:
+        """The whole session as one bundle to download (see core/bundle.py). Changes nothing."""
+        records = hub.records()
+        handle, name = tempfile.mkstemp(suffix=".zip")
+        os.close(handle)
+        path = Path(name)
+        try:
+            await asyncio.to_thread(bundle.write, records, path, session, solutions, with_previews)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return FileResponse(
+            path,
+            media_type="application/zip",
+            filename=bundle.file_name(records),
+            background=BackgroundTask(path.unlink, missing_ok=True),
+        )
+
+    @app.post("/api/export/beside")
+    async def export_beside(request: Request) -> dict[str, str]:
+        """Save the results in the folder of the raw files, where opening that folder finds them."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        records = hub.records()
+        folder = await asyncio.to_thread(bundle.data_folder, records, watched)
+        if folder is None:
+            raise HTTPException(
+                409, "The raw files are not together in one folder here. Use Download instead."
+            )
+        try:
+            return {"path": str(await asyncio.to_thread(bundle.save_beside, records, folder))}
+        except OSError as e:
+            raise HTTPException(409, f"Cannot write to {folder}. Use Download instead. ({e.strerror})") from e
+
     @app.get("/api/previews")
     def all_previews() -> dict[str, list[str]]:
         """Acquisitions that have a picture, with the detectors each was taken with."""
         return previews.available(session) if session else {}
+
+    @app.get("/api/levels")
+    def all_levels() -> dict[str, dict]:
+        """Intensity range of every picture, so that a shared contrast scale does not need the pictures."""
+        return previews.levels(session) if session else {}
 
     @app.get("/api/acquisitions/{acquisition_id}/preview", response_class=FileResponse)
     def preview(acquisition_id: str, detector: str | None = None, levels: bool = False) -> FileResponse:

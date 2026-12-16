@@ -100,6 +100,17 @@ def test_the_server_sends_previews(tmp_path):
     asyncio.run(run())
 
 
+def test_ranges_are_listed_without_the_pictures(tmp_path):
+    ramp = np.linspace(0, 1, 100).reshape(10, 10)
+    previews.save(tmp_path, "a", {"HAADF": 100 + ramp, "BF": ramp}, {"HAADF": {"gain": 2.0}})
+    (previews.detectors(tmp_path, "a")["BF"].with_suffix(".json")).unlink()  # as in an older session
+    found = previews.levels(tmp_path)
+    assert list(found) == ["a/HAADF"]
+    assert (
+        found["a/HAADF"]["gain"] == 2.0 and 100 <= found["a/HAADF"]["low"] < found["a/HAADF"]["high"] <= 101
+    )
+
+
 def test_levels_preserve_extremes_before_per_image_clipping(tmp_path):
     original = np.arange(10000).reshape(100, 100) + 18000
     saved(tmp_path, original)

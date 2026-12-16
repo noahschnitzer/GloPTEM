@@ -23,7 +23,7 @@ def note(text):
 @asynccontextmanager
 async def running(folder, source=None, session=None, focus=None, resolve=None, by_hand=None, search=None):
     store = Store(folder, create=True)
-    app = create_app(store, source, session, focus, resolve, by_hand, search)
+    app = create_app(store, source, session, focus, resolve, by_hand, search=search)
     server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
     task = asyncio.create_task(server.serve())
     while not server.started:

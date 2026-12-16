@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useApi } from "./api";
 import type { Acquisition, Match, Note, Event as SessionEvent, Session, Solution, StoredRecord } from "./records";
 
 export interface SessionState {
@@ -49,6 +50,7 @@ function add(state: SessionState, { record }: StoredRecord): SessionState {
 
 /** Everything in the session so far, kept up to date. The server resends it all after a reconnection. */
 export function useSession(): { state: SessionState; connected: boolean } {
+  const base = useApi();
   const [state, setState] = useState(EMPTY);
   const [connected, setConnected] = useState(false);
 
@@ -68,7 +70,7 @@ export function useSession(): { state: SessionState; connected: boolean } {
 
     const connect = () => {
       const scheme = location.protocol === "https:" ? "wss" : "ws";
-      socket = new WebSocket(`${scheme}://${location.host}/api/events`);
+      socket = new WebSocket(`${scheme}://${location.host}${base}/events`);
       socket.onopen = () => {
         if (stopped) return;
         waiting = [];
@@ -93,7 +95,7 @@ export function useSession(): { state: SessionState; connected: boolean } {
       clearTimeout(flush);
       socket.close();
     };
-  }, []);
+  }, [base]);
 
   return { state, connected };
 }
@@ -103,16 +105,17 @@ type Decision =
   | { type: "match_decision"; match_id: string; accepted: boolean };
 
 /** Save a decision. It comes back as a record, so nothing here changes the state. Returns what went wrong. */
-export const decide = (decision: Decision, author: string) => post("/api/decisions", { ...decision, author: author || "Operator" });
+export const decide = (base: string, decision: Decision, author: string) =>
+  post(`${base}/decisions`, { ...decision, author: author || "Operator" });
 
 /** Save that a person put the middle of an image at a place on another: map position and how closely they could point, in metres. */
-export const placeByHand = (image: string, on: string, position: [number, number], sigma: number, author: string) =>
-  post("/api/placements", { acquisition_id: image, parent_id: on, position, sigma, author: author || "Operator" });
+export const placeByHand = (base: string, image: string, on: string, position: [number, number], sigma: number, author: string) =>
+  post(`${base}/placements`, { acquisition_id: image, parent_id: on, position, sigma, author: author || "Operator" });
 
 /** Register an image only inside a box drawn on the map: two opposite corners, in metres. Without a box, near where
  * the image is now. Waits for the matcher. */
-export const searchInBox = (image: string, box: [[number, number], [number, number]] | null, author: string) =>
-  post("/api/searches", { acquisition_id: image, box, author: author || "Operator" });
+export const searchInBox = (base: string, image: string, box: [[number, number], [number, number]] | null, author: string) =>
+  post(`${base}/searches`, { acquisition_id: image, box, author: author || "Operator" });
 
 async function post(url: string, body: object): Promise<string | undefined> {
   try {

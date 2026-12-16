@@ -8,6 +8,7 @@ import re
 import struct
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +75,21 @@ def available(session: Path) -> dict[str, list[str]]:
         for p in sorted((session / "previews").glob("*"))
         if p.is_dir()
     }
+
+
+def levels(session: Path) -> dict[str, dict]:
+    """The intensity range and detector settings of every preview that has them, by "acquisition/detector"."""
+    return {
+        f"{acquisition}/{detector}": _info(path.with_suffix(".json"))
+        for acquisition in available(session)
+        for detector, path in detectors(session, acquisition).items()
+        if path.with_suffix(".json").is_file()
+    }
+
+
+@cache  # a preview never changes once written
+def _info(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="ascii"))
 
 
 def _folder(session: Path, acquisition_id: str) -> Path:
