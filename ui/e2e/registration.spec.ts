@@ -52,3 +52,17 @@ test("the map marks the image being registered, then says how it went", async ({
   await expect(label).toContainText("Matched to Overview");
   await expect(label).toBeHidden({ timeout: 6000 });
 });
+
+test("the queue lists what is being registered and what is waiting", async ({ page }) => {
+  const status: Record<string, unknown> = { phase: "Matching images", detail: "B ↔ A", compare: true, done: 1, total: 4, failed: 0,
+    queue: [{ name: "B", state: "now" }, { name: "C", state: "image" }, { name: "D.emd", state: "file" }], queued: 60 };
+  await page.route("**/api/registration", route => route.fulfill({ json: status }));
+  await page.goto("/");
+  await page.getByRole("tab", { name: /Registration/ }).click();
+  const queue = page.getByRole("group", { name: "Queue" });
+  await expect(queue.getByRole("listitem")).toHaveText(["BNow", "CTo match", "D.emdTo read"]);
+  await expect(queue).toContainText("59 waiting");
+  await expect(queue).toContainText("and 57 more");
+  Object.assign(status, { phase: "Up to date", done: 4, queue: [], queued: 0 });
+  await expect(queue).toContainText("Nothing to register");
+});

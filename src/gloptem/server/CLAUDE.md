@@ -20,6 +20,7 @@ It saves records and passes them to browsers. Geometry, matching and microscope 
 | Route | Gives |
 |---|---|
 | `GET /api/previews` | `{acquisition id: [detectors]}` for every acquisition that has a picture |
+| `GET /api/levels` | `{"id/detector": range and detector settings}`, for a shared contrast scale without the pictures |
 | `GET /api/acquisitions/{id}/preview` | Greyscale PNG from the first detector, or 404 |
 | `...?detector=BF-S` | The same for another detector |
 

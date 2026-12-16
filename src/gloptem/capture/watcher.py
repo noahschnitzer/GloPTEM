@@ -33,6 +33,7 @@ class Watcher:
         self._seen: dict[Path, tuple[tuple, float]] = {}  # what it looked like, and since when
         self._done: dict[Path, tuple] = {}
         self._missing: set[Path] = set()
+        self.waiting: list[str] = []  # names of files still to be read, in order, without the one in hand
 
     def run(
         self, stop: threading.Event, interval: float = 1.0, between: Callable[[], None] | None = None
@@ -49,7 +50,10 @@ class Watcher:
         now = time.monotonic()
         changed = self._changed()
         pending = len(changed)
-        for path, state in sorted(changed.items(), key=lambda item: item[1][1]):
+        order = sorted(changed.items(), key=lambda item: item[1][1])
+        left = [path for path, _ in order]
+        self.waiting = [p.name for p in left]
+        for path, state in order:
             known, since = self._seen.get(path, (None, now))
             if known != state:
                 self._seen[path] = (state, now)
@@ -57,6 +61,7 @@ class Watcher:
             waited = now - since
             if waited < self._settle:
                 continue
+            self.waiting = [p.name for p in left if p != path]
             if self._progress:
                 self._progress("Reading", pending, path.name)
             try:
@@ -67,14 +72,17 @@ class Watcher:
                 # A large scan can keep its full size while it is still being filled in, so keep trying.
                 if waited > self._patience:
                     self._finish(path, state)
+                    left.remove(path)
                     pending -= 1
                     if self._progress:
                         self._progress("Skipped", pending, path.name)
                     self._problem(f"Gave up on {e}")
                 continue
             self._finish(path, state)
+            left.remove(path)
             yield recordings
             pending -= 1
+        self.waiting = [p.name for p in left]
         if self._progress:
             if self._missing:
                 self._progress(

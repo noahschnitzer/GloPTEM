@@ -8,7 +8,9 @@
 
 .focus-plot { position: relative; background: var(--deep); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .focus-plot > svg { display: block; width: 100%; aspect-ratio: 1; cursor: crosshair; touch-action: none; user-select: none; }
-.focus-plot .scale-bar { bottom: 10px; left: 10px; font-size: 12px; }
+.focus-plot .scale-bar { bottom: 18px; left: 20px; padding-bottom: 6px; font-size: 16px; line-height: 20px; }
+.focus-plot .scale-bar::before { inset: -4px -10px -8px; }
+.focus-plot .scale-bar::after { height: 4px; }
 .focus-zoom { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
 .focus-zoom button { min-width: 28px; padding: 0 8px; }
 .focus .covered rect, .focus .covered-key { fill: rgb(96 200 150 / 22%); shape-rendering: crispEdges; }

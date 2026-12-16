@@ -33,6 +33,12 @@ LOCAL = ["localhost", "127.0.0.1"]
 
 
 @dataclass(frozen=True)
+class Queued:
+    name: str
+    state: Literal["now", "image", "file"]  # being worked on, waiting to be matched, waiting to be read
+
+
+@dataclass(frozen=True)
 class Registration:
     compare: bool
     phase: str = "Scanning folders"
@@ -44,6 +50,8 @@ class Registration:
     recent: tuple[Correlation, ...] = ()
     compared: int = 0
     accepted: int = 0
+    queue: tuple[Queued, ...] = ()  # in the order they will be done; only the first of a long one
+    queued: int = 0  # all of them
 
 
 def _current(saved: list[StoredRecord]) -> list[StoredRecord]:
@@ -241,6 +249,11 @@ def create_app(
     def all_previews() -> dict[str, list[str]]:
         """Acquisitions that have a picture, with the detectors each was taken with."""
         return previews.available(session) if session else {}
+
+    @app.get("/api/levels")
+    def all_levels() -> dict[str, dict]:
+        """Intensity range of every picture, so that a shared contrast scale does not need the pictures."""
+        return previews.levels(session) if session else {}
 
     @app.get("/api/acquisitions/{acquisition_id}/preview", response_class=FileResponse)
     def preview(acquisition_id: str, detector: str | None = None, levels: bool = False) -> FileResponse:
