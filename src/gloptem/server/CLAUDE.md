@@ -37,7 +37,12 @@ The files are written by `core/previews.py`, from `cli.py`.
 `create_app` runs in a thread. Only one of them may solve, or two solutions get the same version.
 
 `POST /api/placements` saves where a person put an image, as a manual `Match` made by `match_by_hand` in
-`geometry/solve.py` and a `MatchDecision` that accepts it. Rejecting the match undoes it.
+`geometry/solve.py` and a `MatchDecision` that accepts it. The image's earlier matches are rejected with it, so a
+person's latest placement stands alone.
+
+`POST /api/searches` registers one image only inside a box a person drew, or near where it is now when `box` is null,
+with `match_in_box` in `pipeline.py` reading the raw files in a thread. A match found replaces the image's earlier ones in
+the same way; none found is a 422 that says why.
 
 ## Focus
 

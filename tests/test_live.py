@@ -452,3 +452,38 @@ def test_incomplete_scans_are_measured_and_removed_if_wanted(session, tmp_path, 
     placed = {p.acquisition_id for p in records[-1].placements}
     assert placed == ({"overview"} if remove else {"overview", "close", "eds"})
     assert [r.acquisition_ids for r in records if isinstance(r, ImageDecision)] == [("close", "eds")] * remove
+
+
+def test_a_box_drawn_on_the_map_is_searched_and_only_there(session, tmp_path, monkeypatch):
+    from gloptem import pipeline as module
+    from gloptem.geometry.solve import match_by_hand
+    from gloptem.pipeline import match_in_box, resolve
+
+    made, calibration, (overview, close) = session
+    files = {r.acquisition.id: r for r in (overview, close)}
+    monkeypatch.setattr(module, "read", lambda path: [files[path.name]])
+    acquisitions = [
+        r.acquisition.model_copy(update={"source_path": r.acquisition.id}) for r in (overview, close)
+    ]
+    records = [calibration, *acquisitions]
+    records.append(resolve(records))
+    x, y = made.centres["close"]  # the overview is the reference, so the map is the specimen
+
+    def box(dx, dy, half=0.4e-6):
+        return ((x + dx - half, y + dy - half), (x + dx + half, y + dy + half))
+
+    found = match_in_box(records, tmp_path, "close", box(0.1e-6, -0.1e-6))
+    assert isinstance(found, Match) and found.parent_id == "overview"
+    placed = {p.acquisition_id: p for p in resolve([*records, found]).placements}
+    assert np.hypot(*(np.array(placed["close"].position) - made.centres["close"])) < 5e-9
+    assert isinstance(match_in_box(records, tmp_path, "close", box(-2e-6, -2.4e-6)), str)  # it is not there
+
+    # Placed by hand a little off, then registered near there: found where it really is.
+    rough = match_by_hand(records, "overview", "close", (x + 0.15e-6, y - 0.1e-6), 1e-8)
+    assert rough is not None
+    near = match_in_box([*records, rough, resolve([*records, rough])], tmp_path, "close")
+    assert isinstance(near, Match) and near.method == "correlation"
+    placed = {p.acquisition_id: p for p in resolve([*records, near]).placements}
+    assert np.hypot(*(np.array(placed["close"].position) - made.centres["close"])) < 5e-9
+    assert match_in_box(records, tmp_path, "close", box(20e-6, 0)).startswith("No image wide enough")
+    assert match_in_box(records, tmp_path, "overview", box(0, 0)).startswith("No image wide enough")

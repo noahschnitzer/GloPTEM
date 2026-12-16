@@ -206,3 +206,8 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 .tabs .import, .setup nav .import { margin-left: auto; align-self: center; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); cursor: pointer; font-size: 13px; }
 .import[aria-disabled="true"] { opacity: 0.45; pointer-events: none; }
 .tabs .problem, .shell-error { color: var(--flag); align-self: center; }
+
+.manual { display: grid; gap: 8px; }
+.manual-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.manual-buttons button[aria-pressed="true"] { border-color: var(--selected); }
+.manual [role="alert"] { color: var(--flag); }
