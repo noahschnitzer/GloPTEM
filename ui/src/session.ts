@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import type { Acquisition, Note, Event as SessionEvent, Session, Solution, StoredRecord } from "./records";
+import type { Acquisition, Match, Note, Event as SessionEvent, Session, Solution, StoredRecord } from "./records";
 
 export interface SessionState {
   session?: Session;
   acquisitions: Acquisition[];
+  matches: Match[];
   solution?: Solution;
   timeline: (Note | SessionEvent)[];
 }
 
-const EMPTY: SessionState = { acquisitions: [], timeline: [] };
+const EMPTY: SessionState = { acquisitions: [], matches: [], timeline: [] };
 
 function add(state: SessionState, { record }: StoredRecord): SessionState {
   switch (record.type) {
@@ -16,6 +17,8 @@ function add(state: SessionState, { record }: StoredRecord): SessionState {
       return { ...state, session: record };
     case "acquisition":
       return { ...state, acquisitions: [...state.acquisitions, record] };
+    case "match":
+      return { ...state, matches: [...state.matches, record] };
     case "solution":
       return record.version > (state.solution?.version ?? 0) ? { ...state, solution: record } : state;
     case "note":

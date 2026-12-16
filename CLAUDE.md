@@ -53,9 +53,10 @@ positions.
 - [x] Stage-only and solved toggle
 - [x] Acquisition list and details panel
 - [~] Timeline: events and notes are listed. Still needed: tracks for tilt, unreported motion and in situ events
-- [x] Images drawn on the map from previews, not just outlines, with a choice of detector for each image or all
+- [x] Images drawn on the map from previews, not just outlines, with a choice of detector for each image
 - [ ] Dragging an image, and picking matching points in two images
-- [ ] Accepting and rejecting matches, and showing which matches support a placement
+- [~] Accepting and rejecting matches, and showing which matches support a placement: matches are drawn and
+      listed in the details, accepting and rejecting is not built
 - [~] Line style for predicted, matched and manual placements, and relative uncertainty: line styles and
       alternatives are drawn, relative uncertainty is not
 - [x] Warnings: suspected slip, conflicting matches, uncertainty larger than the field of view. A slip shows once

@@ -10,8 +10,12 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/App.tsx` | Page layout, list and details |
 | `src/format.ts` | Turning SI values into text |
 | `src/colours.ts` | Colour and name of each modality |
+| `src/symbols.tsx` | Shape of each modality, for the map, the list and the key |
 | `src/previews.ts` | Fetching previews from the server, and naming their detectors |
 | `src/flags.ts` | Placement warnings, read from the records |
+| `src/packing.ts` | Which nearby images of a similar size pack into one circle |
+| `src/Packs.tsx` | The circles, and the ring of thumbnails a circle opens into |
+| `src/Thumbnail.tsx` | A preview turned the way the map draws it |
 | `e2e/` | Browser tests, on `examples/u2/records.jsonl` |
 
 ## Keep
