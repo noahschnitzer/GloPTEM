@@ -34,7 +34,7 @@ from gloptem.matching.match import match, to_record
 
 CLOSER = 1.5  # how much narrower an image must be to count as a closer view
 CACHE_BYTES = 96 * 1024**2  # retain recently decoded detector images, including previews
-PARENTS = 3  # how many wider images to try
+PARENTS = 3  # how many wider images to try, before the overview
 COMPLETE = 0.99  # fraction of the rows; a complete scan may still end in a blank line
 
 
@@ -231,8 +231,10 @@ class Pipeline:
             if child.acquisition.id in self._matched or (not fresh and widest_new <= threshold):
                 continue
             end = bisect_left(widths, -threshold)
-            for parent in reversed(images[max(0, end - PARENTS) : end]):
-                if parent.acquisition.id in gone or (not fresh and parent.acquisition.id not in new):
+            wider = [r for r in reversed(images[:end]) if r.acquisition.id not in gone]
+            # The overview always has its turn: it is the one place to look when the stage is wrong.
+            for parent in wider[:PARENTS] + wider[PARENTS:][-1:]:
+                if not fresh and parent.acquisition.id not in new:
                     continue
                 found = self._match(parent, child)
                 if found is not None:
@@ -249,7 +251,10 @@ class Pipeline:
             self._around[p.id] = solve(self._records, p.id)
         around = self._around[p.id]
         expected = predicted_match(around, p.id, a.id) if around else None
-        area = search_area(p.shape, a.shape, *expected) if expected else "it has no real-space pixels"
+        overview = p.id == self.solution.reference_id
+        area = (
+            search_area(p.shape, a.shape, *expected, overview) if expected else "it has no real-space pixels"
+        )
         if isinstance(area, str):
             if self._correlation:
                 self._correlation(Correlation(f"{a.name} ↔ {p.name}", "Not compared", 0, 0, None, 0.0, area))
