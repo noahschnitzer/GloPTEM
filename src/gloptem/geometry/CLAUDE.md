@@ -34,6 +34,9 @@ were inside the stated 95% range.
 
 The tilt-axis order, and whether the stage moves along lab axes when tilted, are also assumed. See `model.py`.
 
+Velox axis signs are assumed too: `assumed_calibration` in `model.py`, which the pipeline records once per
+session, as `measured=False`, until a measured `Calibration` replaces it.
+
 ## Not covered yet
 
 Drift within a scan, surface slope, calculating the calibration, and recording slips as events. A wrong match cannot

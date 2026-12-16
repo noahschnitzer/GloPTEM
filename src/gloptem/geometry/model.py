@@ -48,6 +48,27 @@ def tilt(alpha: float, beta: float) -> Array:
     return about_x @ about_y
 
 
+def assumed_calibration(scan_system: str) -> Calibration | None:
+    """Axis signs to use until the calibration moves are measured, or None if nothing is known for the system.
+
+    Velox: the only signs that put nested images where cross-correlation finds them, on Bi2Se3 (issue #9) and
+    on Au (2026-12-16). Without them a stage move goes the wrong way and a turned scan is 180 degrees off.
+    The beam shift axes have not been checked.
+    """
+    if scan_system != "Velox":
+        return None
+    return Calibration(
+        scan_system="Velox",
+        measured=False,
+        stage_to_lab=((-1, 0), (0, 1)),
+        beam_shift_to_lab=((1, 0), (0, 1)),
+        scan_rotation_offset=0.0,
+        flip_x=False,
+        flip_y=True,
+        pixel_scale=1.0,
+    )
+
+
 def view(a: Acquisition, calibration: Calibration | None) -> View:
     """Values that were not reported are taken as zero, except the stage position, which stays unknown."""
     c = calibration

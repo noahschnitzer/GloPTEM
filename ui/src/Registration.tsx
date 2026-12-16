@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-type Correlation = {
+export type Correlation = {
   pair: string;
   phase: string;
   done: number;
@@ -10,7 +10,7 @@ type Correlation = {
   outcome: string;
 };
 
-type Progress = {
+export type Progress = {
   correlation?: Correlation | null;
   recent?: Correlation[];
   compared?: number;
@@ -63,10 +63,10 @@ function Correlations({ status }: { status: Progress }) {
   );
 }
 
-/** File counts include a file only once its last comparison and solve have finished. */
-export function Registration() {
-  const [expanded, setExpanded] = useState(false);
+/** Live registration status, polled faster while a comparison runs. Null in a saved map or demo: no watcher. */
+export function useRegistration(): Progress | null {
   const [status, setStatus] = useState<Progress | null>(null);
+  const running = !!status?.correlation;
   useEffect(() => {
     const controller = new AbortController();
     let timer: number;
@@ -80,16 +80,20 @@ export function Registration() {
       } catch {
         if (!controller.signal.aborted) setStatus(null);
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(poll, expanded ? 250 : 750);
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, running ? 250 : 750);
     }
     void poll();
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [expanded]);
+  }, [running]);
+  return status;
+}
 
-  if (!status) return null;
+/** File counts include a file only once its last comparison and solve have finished. */
+export function Registration({ status }: { status: Progress }) {
+  const [expanded, setExpanded] = useState(true); // it has its own tab, so there is room
   const { phase, done, total, failed, detail, compare } = status;
   const idle = phase === "Up to date";
   const active = !idle && done < total && !phase.startsWith("Waiting") && !phase.startsWith("Folder");

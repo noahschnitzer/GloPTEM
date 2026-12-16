@@ -62,6 +62,8 @@ def test_setup_live_to_saved_map_and_back(tmp_path):
                 assert json.loads(await socket.recv())["record"]["offset_s"] == 2
                 with h5py.File(raw / "survey.emd", "w") as f:
                     velox_image(f, "test", np.zeros((32, 32, 1), np.uint16))
+                calibration = json.loads(await socket.recv())["record"]  # assumed until one is measured
+                assert calibration["scan_system"] == "Velox" and not calibration["measured"]
                 assert json.loads(await socket.recv())["record"]["id"] == "velox-test"
                 assert json.loads(await socket.recv())["record"]["type"] == "solution"
                 assert "velox-test" in await api("previews")

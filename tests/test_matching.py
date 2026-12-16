@@ -195,6 +195,6 @@ def test_only_plausible_pairs_are_compared():
     predicted, covariance = area((300, 400), 300)
     np.testing.assert_allclose(predicted @ [256, 256, 1], [512, 512])  # search everywhere
     assert 3 * np.sqrt(covariance[0, 0]) == 512
-    assert area((3000, 400), 20) is None  # nowhere near
-    assert area((300, 400), 5000) is None  # could be anywhere on the specimen
-    assert area((300, 400), 20, scale=0.02) is None  # too small to recognise
+    assert "outside" in area((3000, 400), 20)  # nowhere near
+    assert "too uncertain" in area((300, 400), 5000)  # could be anywhere on the specimen
+    assert "too small" in area((300, 400), 20, scale=0.02)  # too small to recognise
