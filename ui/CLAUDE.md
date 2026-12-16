@@ -8,7 +8,8 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/api.ts` | Where the open session's API is: `/api`, or `/api/s/<key>` in a tab. Build every session URL from `useApi()` |
 | `src/Setup.tsx` | The launcher: a start page with two choices, Open and Live acquisition, and tabs for the open sessions. Keep it to two |
 | `src/session.ts` | Connection and session state |
-| `src/Map.tsx` | The map |
+| `src/Map.tsx` | The map. Handles the wheel itself: two fingers on a trackpad pan, a pinch or a mouse wheel zooms about the pointer. Images pop in as they appear |
+| `src/Replay.tsx` | The timeline along the bottom of the map: two handles choose which images are shown, in the order they were taken, and play moves the right one along. Images outside are left off the map, not counted as hidden |
 | `src/App.tsx` | Page layout, list and details |
 | `src/format.ts` | Turning SI values into text |
 | `src/colours.ts` | Colour and name of each modality |
@@ -28,6 +29,12 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/Log.tsx` | The Log tab: what is running, and the history from `/api/log`, asked for only while it is shown |
 | `src/Export.tsx` | The Export menu in the header. A download link to `/api/export`; the server builds the file |
 | `src/Corrections.tsx` | How far matching moved each image from the stage reading, over time |
+| `src/icons.tsx` | Every icon, and `Keys` for drawing a shortcut. Icon buttons keep an `aria-label`, which the tests use |
+| `src/Tooltips.tsx` | The one hover card, for anything with `data-tip` (and `data-tip-body`, `data-key`). Adopts `title` |
+| `src/Menu.tsx` | The right-click menu, for list rows and the map |
+| `src/Palette.tsx` | The command palette (Ctrl or Cmd K) and the shortcuts list (`?`). Shortcuts themselves are in `App.tsx` |
+| `src/Toasts.tsx` | Short confirmations, such as a copy. Not for anything that must be kept |
+| `src/chrome.css` | Styles for the header, tabs, hover cards, menus, palette and toasts |
 | `e2e/` | Browser tests, on `examples/u2/records.jsonl` and `examples/focus/records.jsonl`. `curate.spec.ts` changes its session, so it has its own server |
 
 ## Keep

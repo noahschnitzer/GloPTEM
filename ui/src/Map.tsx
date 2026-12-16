@@ -1,10 +1,11 @@
-import { type OrthographicViewState, OrthographicView } from "@deck.gl/core";
+import { LinearInterpolator, type OrthographicViewState, OrthographicView } from "@deck.gl/core";
 import { PathStyleExtension, type PathStyleExtensionProps } from "@deck.gl/extensions";
 import { IconLayer, LineLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
 import DeckGL from "@deck.gl/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FLAG_COLOUR, type Flag, isIncomplete } from "./flags";
-import { formatLength } from "./format";
+import { formatLength, formatPoint } from "./format";
+import { Icon } from "./icons";
 import { useApi } from "./api";
 import { useAutoContrast, visibleRange } from "./autoContrast";
 import { ContrastLayer, useContrast } from "./Contrast";
@@ -19,6 +20,7 @@ import { usePreviewImages } from "./previews";
 import type { Acquisition, Match, Placement, Solution } from "./records";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { icon, type Kind, Shape } from "./symbols";
+import { inside } from "./layers";
 
 type Point = [number, number];
 type Quad = [Point, Point, Point, Point]; // pixel corners, clockwise from the top left
@@ -177,12 +179,117 @@ function Legend({ kinds, incomplete }: { kinds: Kind[]; incomplete: boolean }) {
   );
 }
 
-function fit(outline: Point[], width: number, height: number): OrthographicViewState {
-  const xs = outline.map((p) => p[0]);
-  const ys = outline.map((p) => p[1]);
-  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const scale = Math.min(width / (x1 - x0), height / (y1 - y0)) * 0.85;
+/** `room`: the share of the view the image fills. Less than all of it, so that what is around it stays in sight. */
+function fit(outline: Point[], width: number, height: number, room = 0.85): OrthographicViewState {
+  const [x0, x1, y0, y1] = bounds(outline);
+  const scale = Math.min(width / (x1 - x0), height / (y1 - y0)) * room;
   return { target: [(x0 + x1) / 2, (y0 + y1) / 2, 0], zoom: Math.log2(scale), minZoom: -4, maxZoom: 24 };
+}
+
+function bounds(points: Point[]): [number, number, number, number] {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+}
+
+// Jumps glide, so that it can be seen where the new view lies relative to the old one.
+const glide = new LinearInterpolator({ transitionProps: ["target", "zoom"] });
+const easeOut = (t: number) => 1 - (1 - t) ** 3;
+const still = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const plain = (v: OrthographicViewState): OrthographicViewState => ({ target: v.target, zoom: v.zoom, minZoom: v.minZoom, maxZoom: v.maxZoom });
+
+const POP = 520; // how long an image takes to appear, in milliseconds
+const STAGGER = 90; // between images that appear together, so they come one after another
+/** Overshoots a little before it settles. */
+const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
+const easeOutBack = (t: number) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
+
+/**
+ * When each image appeared on the map, for an animation as it does: on the timeline, or shown again. `order` is the
+ * images now shown, in the order they should appear in when several arrive at once. Nothing pops at the first drawing.
+ */
+function usePop(order: string[]) {
+  const born = useRef(new Map<string, number>());
+  const seen = useRef<Set<string>>(undefined);
+  const [now, setNow] = useState(0);
+  const key = order.join("|");
+  useLayoutEffect(() => {
+    const start = performance.now();
+    const next = new Set(order);
+    if (seen.current?.size && !still()) {
+      const fresh = order.filter((id) => !seen.current!.has(id));
+      const gap = Math.min(STAGGER, 900 / Math.max(fresh.length, 1)); // many at once still arrive within a second
+      fresh.forEach((id, k) => born.current.set(id, start + k * gap));
+    }
+    for (const id of born.current.keys()) if (!next.has(id)) born.current.delete(id);
+    seen.current = next;
+    let frame = 0;
+    const run = () => {
+      const t = performance.now();
+      for (const [id, b] of born.current) if (t - b > POP) born.current.delete(id);
+      setNow(t);
+      if (born.current.size) frame = requestAnimationFrame(run);
+    };
+    if (born.current.size) frame = requestAnimationFrame(run);
+    return () => cancelAnimationFrame(frame);
+  }, [key]);
+  /** 0 before it has started to appear, 1 once it has */
+  const age = (id: string) => {
+    const b = born.current.get(id);
+    return b === undefined ? 1 : Math.min(Math.max((now - b) / POP, 0), 1);
+  };
+  return { age, frame: born.current.size ? now : 0 };
+}
+
+/** An outline grown or shrunk about its middle, for drawing only. */
+const grown = (q: Quad, k: number): Quad => {
+  const [cx, cy] = [(q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2];
+  return q.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]) as Quad;
+};
+
+/** A small map of everything, with the part in view. Click or drag on it to move there. */
+function Minimap({ items, selected, view, size, onMove }: { items: Item[]; selected?: string; view: OrthographicViewState; size: Point; onMove: (to: Point, first: boolean) => void }) {
+  const outlines = items.flatMap((i) => (i.outline ? [{ id: i.acquisition.id, q: i.outline }] : []));
+  if (!outlines.length || !size[0]) return null;
+  const [x0, x1, y0, y1] = bounds(outlines.flatMap((o) => o.q));
+  const per = 2 ** (view.zoom as number);
+  const [cx, cy] = view.target as number[] as Point;
+  const [hw, hh] = [size[0] / per / 2, size[1] / per / 2];
+  // Only when part of the map is out of view
+  if (cx - hw <= x0 && cx + hw >= x1 && cy - hh <= y0 && cy + hh >= y1) return null;
+  const width = 168;
+  const scale = width / (x1 - x0);
+  const height = Math.max(40, Math.min(168, (y1 - y0) * scale));
+  const sx = (x: number) => (x - x0) * scale;
+  const sy = (y: number) => height - (y - y0) * scale; // map y points up
+  const at = (e: React.PointerEvent<SVGSVGElement>): Point => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return [x0 + (e.clientX - r.left) / scale, y0 + (height - (e.clientY - r.top)) / scale];
+  };
+  const clip = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+  const [vx0, vx1] = [clip(sx(cx - hw), -2, width + 2), clip(sx(cx + hw), -2, width + 2)];
+  const [vy0, vy1] = [clip(sy(cy + hh), -2, height + 2), clip(sy(cy - hh), -2, height + 2)];
+  return (
+    <svg
+      className="minimap"
+      width={width}
+      height={height}
+      role="img"
+      aria-label="Overview of the whole map, with the part in view"
+      data-tip="Overview map"
+      data-tip-body="Click or drag to move the view"
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        onMove(at(e), true);
+      }}
+      onPointerMove={(e) => e.buttons === 1 && onMove(at(e), false)}
+    >
+      {outlines.map((o) => (
+        <polygon key={o.id} points={o.q.map((p) => `${sx(p[0])},${sy(p[1])}`).join(" ")} className={o.id === selected ? "chosen" : undefined} />
+      ))}
+      <rect className="in-view" x={vx0} y={vy0} width={Math.max(vx1 - vx0, 3)} height={Math.max(vy1 - vy0, 3)} />
+    </svg>
+  );
 }
 
 /** Says what is happening to the image being registered, above it, kept on screen. */
@@ -252,6 +359,8 @@ interface Props {
   stageOnly: boolean;
   selected?: string;
   hidden: Set<string>;
+  /** Draw the reference image faintly when it is hidden, or outside the timeline, so the rest has a place */
+  backdrop?: boolean;
   circles: boolean;
   flags: Map<string, Flag[]>;
   colourOf: (a: Acquisition) => [number, number, number];
@@ -275,11 +384,21 @@ interface Props {
   /** Chosen in the Registration tab: what a drag on the map does to the selected image */
   tool?: Tool;
   onTool: (tool?: Tool) => void;
+  /** A right click on the map, with the image under the pointer if there is one */
+  onMenu?: (id: string | undefined, x: number, y: number) => void;
+  /** The image that holds each image, as the list nests them: for the path above the map and going up a level */
+  parentOf?: Map<string, string>;
+  /** Back, forward or up a level, each time a new object is given */
+  nav?: { to: Nav };
 }
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, onTap, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author, tool, onTool }: Props) {
+export type Nav = "back" | "forward" | "up";
+
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, onTap, signals, hidden, backdrop, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author, tool, onTool, onMenu, parentOf, nav }: Props) {
   const base = useApi();
   const box = useRef<HTMLDivElement>(null);
+  const pointer = useRef<Point | undefined>(undefined); // where the pointer is on the map, in micrometres
+  const readout = useRef<HTMLSpanElement>(null); // written directly, so moving the pointer does not draw again
   const [view, setView] = useState<OrthographicViewState>();
   const [size, setSize] = useState<Point>([0, 0]);
   const [open, setOpen] = useState<string>();
@@ -317,9 +436,39 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   // A box drawn where an image should be, to look for it only there.
   const [boxing, setBoxing] = useState<{ id: string; from?: Point; to?: Point; problem?: string; busy?: boolean }>();
 
+  // Views left by a jump, to go back to as in a browser. Panning and zooming by hand are not jumps.
+  const viewNow = useRef(view);
+  viewNow.current = view;
+  type Stop = { view: OrthographicViewState; id?: string }; // id: the image it went to, if it went to one
+  const back = useRef<Stop[]>([]);
+  const ahead = useRef<Stop[]>([]);
+  const [focus, setFocus] = useState<string>();
+  const jump = (to: OrthographicViewState, remember = true, smooth = true, id?: string) => {
+    const from = viewNow.current;
+    if (remember && from) {
+      back.current = [...back.current.slice(-49), { view: plain(from), id: focus }];
+      ahead.current = [];
+    }
+    setFocus(id);
+    const next = from && smooth && !still() ? { ...to, transitionDuration: 450, transitionInterpolator: glide, transitionEasing: easeOut } : to;
+    viewNow.current = next;
+    setView(next);
+  };
   const show = (id?: string) => {
-    const outline = items.find((i) => i.acquisition.id === ((id && hostOf.get(id)) ?? id))?.outline;
-    if (outline && box.current) setView(fit(outline, box.current.clientWidth, box.current.clientHeight));
+    const target = (id && hostOf.get(id)) ?? id;
+    const outline = items.find((i) => i.acquisition.id === target)?.outline;
+    if (outline && box.current) jump(fit(outline, box.current.clientWidth, box.current.clientHeight, target === reference ? 0.9 : 0.6), true, true, target);
+  };
+  const step = (to: Nav) => {
+    const from = viewNow.current;
+    if (!from) return;
+    if (to === "up") return show((here && parentOf?.get(here)) ?? reference);
+    const [take, keep] = to === "back" ? [back, ahead] : [ahead, back];
+    const stop = take.current.at(-1);
+    if (!stop) return;
+    take.current = take.current.slice(0, -1);
+    keep.current = [...keep.current, { view: plain(from), id: focus }];
+    jump(stop.view, false, true, stop.id);
   };
 
   // Show the overview once, when it first appears. After that the view belongs to the user.
@@ -328,6 +477,62 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   useEffect(() => {
     if (ready) show(reference);
   }, [ready, reference]);
+
+  useEffect(() => {
+    if (nav) step(nav.to);
+  }, [nav]);
+
+  // The wheel, done here rather than by deck.gl, so that a trackpad works as it does elsewhere on a Mac: two fingers
+  // pan, a pinch zooms about the fingers. A mouse wheel zooms about the pointer. A pinch arrives as a wheel event
+  // with the Control key; a mouse wheel moves in large whole steps, and only up and down.
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    let trackpadUntil = 0;
+    const wheel = (e: WheelEvent) => {
+      const v = viewNow.current;
+      if (!v || (e.target as Element).closest(".fan, .replay, .minimap, .legend, details, .trail")) return;
+      e.preventDefault();
+      const lines = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? element.clientHeight : 1;
+      const [dx, dy] = [e.deltaX * lines, e.deltaY * lines];
+      const fine = dx !== 0 || !Number.isInteger(dy) || Math.abs(dy) < 40;
+      if (fine) trackpadUntil = e.timeStamp + 400; // the rest of a gesture, though some of its steps look coarse
+      const trackpad = fine || e.timeStamp < trackpadUntil;
+      const per = 2 ** (v.zoom as number);
+      const [tx, ty] = v.target as number[] as Point;
+      if (trackpad && !e.ctrlKey && !e.metaKey) {
+        jump({ ...plain(v), target: [tx + dx / per, ty - dy / per, 0] }, false, false);
+        return;
+      }
+      const change = Math.max(-1, Math.min(1, -dy * (e.ctrlKey && trackpad ? 0.012 : 0.0035)));
+      const zoom = Math.max(-4, Math.min(24, (v.zoom as number) + change));
+      const r = element.getBoundingClientRect();
+      const [sx, sy] = [e.clientX - r.left - r.width / 2, r.height / 2 - (e.clientY - r.top)]; // from the middle, y up
+      const [px, py] = [tx + sx / per, ty + sy / per]; // stays under the pointer
+      const after = 2 ** zoom;
+      jump({ ...plain(v), zoom, target: [px - sx / after, py - sy / after, 0] }, false, false);
+    };
+    // Safari reports a pinch as gestures instead
+    let gestureFrom: { zoom: number } | undefined;
+    const gestureStart = (e: Event) => {
+      e.preventDefault();
+      gestureFrom = viewNow.current && { zoom: viewNow.current.zoom as number };
+    };
+    const gestureChange = (e: Event) => {
+      const v = viewNow.current;
+      if (!v || !gestureFrom) return;
+      e.preventDefault();
+      jump({ ...plain(v), zoom: Math.max(-4, Math.min(24, gestureFrom.zoom + Math.log2((e as unknown as { scale: number }).scale))) }, false, false);
+    };
+    element.addEventListener("wheel", wheel, { passive: false });
+    element.addEventListener("gesturestart", gestureStart);
+    element.addEventListener("gesturechange", gestureChange);
+    return () => {
+      element.removeEventListener("wheel", wheel);
+      element.removeEventListener("gesturestart", gestureStart);
+      element.removeEventListener("gesturechange", gestureChange);
+    };
+  }, [!!view]);
 
   useEffect(() => {
     if (goTo) show(goTo.id);
@@ -342,6 +547,24 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
 
   const colour = (i: Item) => colourOf(i.acquisition);
   const visible = items.filter((i) => !hidden.has(i.acquisition.id) && !hostOf.has(i.acquisition.id)); // hidden ones stay zoomable
+
+  // The image the view is in: the smallest under the middle of the view that is not much narrower than the view.
+  // The path above the map and going up a level start from it.
+  const here = (() => {
+    if (!view || !size[0]) return reference;
+    const middle = view.target as number[] as Point;
+    const across = Math.min(size[0], size[1]) / 2 ** (view.zoom as number); // images are fitted to the shorter side
+    const holders = visible.flatMap((i) => {
+      if (!i.outline || !inside(i.outline, middle, 0)) return [];
+      const [x0, x1, y0, y1] = bounds(i.outline);
+      return Math.max(x1 - x0, y1 - y0) >= 0.5 * across ? [{ id: i.acquisition.id, area: (x1 - x0) * (y1 - y0) }] : [];
+    });
+    // Where several overlap: the one last zoomed to, or else the one chosen
+    for (const id of [focus, selected]) if (holders.some((h) => h.id === id)) return id;
+    return holders.toSorted((a, b) => a.area - b.area)[0]?.id ?? reference;
+  })();
+  const trail: string[] = [];
+  for (let id = here; id && !trail.includes(id); id = parentOf?.get(id)) trail.unshift(id);
 
   // Close images of a similar size pack into one circle; the selected image always stays out.
   const scale = 2 ** ((view?.zoom as number | undefined) ?? 0);
@@ -361,18 +584,26 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   const isParent = (i: Item) => i.acquisition.id === registering?.parent;
   const packed = new Set(packs.flatMap((p) => p.members.map((m) => m.id)));
   const motion = usePackMotion(packs, new Set(visible.map((i) => i.acquisition.id)), !!view);
-  const out = (i: Item) => motion.out(i.acquisition.id);
+  // Images appear by popping in: oldest first when several do at once.
+  const pop = usePop(visible.toSorted((a, b) => a.acquisition.time_start.localeCompare(b.acquisition.time_start)).map((i) => i.acquisition.id));
+  const out = (i: Item) => motion.out(i.acquisition.id) * Math.min(pop.age(i.acquisition.id) * 2.5, 1);
   const at = (i: Item): Point => {
     const m = motion.moving.get(i.acquisition.id);
     const k = out(i);
     return m ? [m.circle[0] + (i.centre[0] - m.circle[0]) * k, m.circle[1] + (i.centre[1] - m.circle[1]) * k] : i.centre;
   };
-  const tick = motion.tick;
+  const tick = motion.tick + pop.frame;
   useEffect(() => {
     if (open && !packs.some((p) => p.key === open)) setOpen(undefined); // zoomed until it came apart
   });
 
-  const shown = visible.filter((i) => !packed.has(i.acquisition.id) || motion.moving.get(i.acquisition.id)?.joining);
+  const shown = visible
+    .filter((i) => !packed.has(i.acquisition.id) || motion.moving.get(i.acquisition.id)?.joining)
+    .map((i) => {
+      const t = pop.age(i.acquisition.id);
+      return t < 1 && i.outline ? { ...i, outline: grown(i.outline, 0.55 + 0.45 * easeOutBack(t)) } : i;
+    });
+  const ripples = shown.filter((i) => pop.age(i.acquisition.id) < 1);
   const footprints = shown.filter((i) => i.outline);
 
   // Fetch only pictures that can be seen: a long session has gigabytes of them.
@@ -382,12 +613,16 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
     return x1 > 0 && y1 > 0 && x0 < size[0] && y0 < size[1] && Math.max(x1 - x0, y1 - y0) >= SMALLEST;
   };
+  // The survey, kept faintly behind everything when it would otherwise be gone.
+  const survey = backdrop && reference && !visible.some((i) => i.acquisition.id === reference)
+    ? items.find((i) => i.acquisition.id === reference && i.outline)
+    : undefined;
   const front = openHost ? items.find((i) => i.acquisition.id === selected) : undefined;
   // The image being placed, drawn where the pointer is.
   const held = placing && items.find((i) => i.acquisition.id === placing.id);
   const moved = held?.outline && placing?.at && (held.outline.map(([x, y]) => [x + placing.at![0] - held.centre[0], y + placing.at![1] - held.centre[1]]) as Quad);
   const wanted = view
-    ? [...footprints.filter((i) => i.acquisition.id === selected || inView(i)), ...(held ? [held] : [])].flatMap((i) => path(i) ?? [])
+    ? [...footprints.filter((i) => i.acquisition.id === selected || inView(i)), ...(held ? [held] : []), ...(survey ? [survey] : [])].flatMap((i) => path(i) ?? [])
     : [];
   const images = usePreviewImages(wanted);
   const [auto, setAuto] = useState(false);
@@ -484,22 +719,41 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     if (tool && (placing || boxing)) onTool(undefined);
   }, [selected]);
 
+  // The smallest image under a point: the one a click there means.
+  const imageAt = (at: Point | undefined) =>
+    at
+      ? footprints
+          .filter((i) => contains(i.outline!, at))
+          .toSorted((a, b) => pixelSize(a) - pixelSize(b))[0]?.acquisition.id
+      : undefined;
   const click = (at: Point | undefined, marker: string | undefined) => {
     if (placing) {
       if (at) void put(at);
       return;
     }
-    const here = at
-      ? footprints
-          .filter((i) => contains(i.outline!, at))
-          .toSorted((a, b) => pixelSize(a) - pixelSize(b))
-          .map((i) => i.acquisition.id)
-      : [];
     setOpen(undefined);
-    onTap(marker ?? here[0]);
+    onTap(marker ?? imageAt(at));
   };
 
   const layers = [
+    ...(survey && !coverage && image(survey)
+      ? [new ContrastLayer({
+          id: "survey",
+          image: image(survey)!.bitmap,
+          ...transform(path(survey)!),
+          bounds: [survey.outline![3], survey.outline![0], survey.outline![1], survey.outline![2]],
+          opacity: 0.4,
+        })]
+      : []),
+    new PolygonLayer<Item>({
+      id: "survey-outline",
+      data: survey ? [survey] : [],
+      getPolygon: (i) => i.outline ?? [],
+      filled: false,
+      getLineColor: [237, 237, 237, 70],
+      getLineWidth: 1,
+      lineWidthUnits: "pixels",
+    }),
     // Fills sit under the images, so an image is never tinted by a footprint drawn over it.
     new PolygonLayer<Item>({
       id: "footprints",
@@ -645,6 +899,20 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       getDashArray: [6, 4],
       extensions: [new PathStyleExtension({ dash: true })],
     }),
+    // A ring spreads out from each image as it appears.
+    new ScatterplotLayer<Item>({
+      id: "ripples",
+      data: ripples,
+      getPosition: (i) => i.centre,
+      getRadius: (i) => 10 + 90 * easeOutCubic(pop.age(i.acquisition.id)),
+      radiusUnits: "pixels",
+      filled: false,
+      stroked: true,
+      getLineColor: (i) => [...colour(i), 230 * (1 - pop.age(i.acquisition.id)) * (pop.age(i.acquisition.id) > 0 ? 1 : 0)] as [number, number, number, number],
+      getLineWidth: (i) => 1 + 3 * (1 - pop.age(i.acquisition.id)),
+      lineWidthUnits: "pixels",
+      updateTriggers: { getRadius: pop.frame, getLineColor: pop.frame, getLineWidth: pop.frame },
+    }),
     new PolygonLayer<Quad>({
       id: "held-outline",
       data: moved ? [moved] : [],
@@ -658,7 +926,19 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   const names = new Map(acquisitions.map((a) => [a.id, a.name]));
 
   return (
-    <div className="map" ref={box}>
+    <div
+      className="map"
+      ref={box}
+      onContextMenu={(e) => {
+        if (!onMenu || !view || placing || boxing || (e.target as Element).closest("button, input, select, details, .fan")) return;
+        e.preventDefault();
+        onMenu(imageAt(pointer.current), e.clientX, e.clientY);
+      }}
+      onPointerLeave={() => {
+        pointer.current = undefined;
+        if (readout.current) readout.current.textContent = "";
+      }}
+    >
       {view ? (
         <>
           <DeckGL
@@ -667,7 +947,8 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             onViewStateChange={(e) => setView(e.viewState as OrthographicViewState)}
             // Double-click zoom makes every single click wait ~300 ms to rule out a double click.
             // Moving an image or drawing a box takes the drag; the wheel still zooms.
-            controller={{ doubleClickZoom: false, dragPan: !placing && !boxing }}
+            // A flung drag coasts to a stop. The wheel and pinch are handled above, for the trackpad.
+            controller={{ doubleClickZoom: false, dragPan: !placing && !boxing, scrollZoom: false, inertia: still() ? false : 300 }}
             layers={layers}
             onClick={(info) =>
               click(
@@ -676,6 +957,11 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
               )
             }
             onHover={(info) => {
+              pointer.current = info.coordinate as Point | undefined;
+              if (readout.current) {
+                const at = pointer.current;
+                readout.current.textContent = at ? formatPoint([at[0] / UM, at[1] / UM]) : "";
+              }
               if (placing && !placing.busy && info.coordinate) setPlacing({ ...placing, at: info.coordinate as Point });
             }}
             onDragStart={(info) => {
@@ -712,15 +998,53 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             }}
           />
           <RegisteringLabel registering={registering} items={shown} project={project} size={size} />
+          <div className="map-corner">
+            <Minimap
+              items={visible}
+              selected={selected}
+              view={view}
+              size={size}
+              onMove={(to, first) => jump({ ...plain(view), target: [to[0], to[1], 0] }, first, false)}
+            />
+            <span className="readout" ref={readout} aria-hidden="true" />
+          </div>
           <ScaleBar perPixel={1 / (2 ** (view.zoom as number) * UM)} />
           <Legend kinds={[...new Set(visible.map((i) => kindOf(i.acquisition)))].sort()} incomplete={visible.some((i) => isIncomplete(i.acquisition))} />
           <div className="map-buttons">
-            <button type="button" onClick={() => show(reference)}>Overview</button>
-            <button type="button" onClick={() => show(selected)} disabled={!selected}>Zoom to selected</button>
-            <button type="button" aria-pressed={auto} title="Set brightness and contrast from the image that fills most of the view, and follow as you move" onClick={() => setAuto(!auto)}>
-              Auto contrast
-            </button>
+            <div className="tool-group">
+              <button type="button" className="icon-button" aria-label="Overview" data-tip="Overview" data-tip-body="Fit the whole map in view" data-key="O" onClick={() => show(reference)}>
+                <Icon name="overview" />
+              </button>
+              <button type="button" className="icon-button" aria-label="Zoom to selected" data-tip="Zoom to selected" data-key="F" onClick={() => show(selected)} disabled={!selected}>
+                <Icon name="target" />
+              </button>
+              <button type="button" className="icon-button" aria-label="Back" data-tip="Back" data-tip-body="The view before the last jump" data-key="[" onClick={() => step("back")} disabled={!back.current.length}>
+                <Icon name="prev" />
+              </button>
+              <button type="button" className="icon-button" aria-label="Forward" data-tip="Forward" data-key="]" onClick={() => step("forward")} disabled={!ahead.current.length}>
+                <Icon name="next" />
+              </button>
+              <button type="button" className="icon-button" aria-label="Auto contrast" aria-pressed={auto} data-tip="Auto contrast" data-tip-body="Set brightness and contrast from the image that fills most of the view, and follow as you move" data-key="A" onClick={() => setAuto(!auto)}>
+                <Icon name="contrast" />
+              </button>
+            </div>
             {controls}
+            {trail.length > 1 && (
+              <nav className="trail" aria-label="Where the view is">
+                <button type="button" className="icon-button" aria-label="Up a level" data-tip="Up a level" data-tip-body="Zoom out to the image that holds this one" data-key="⌫" onClick={() => step("up")}>
+                  <Icon name="up" />
+                </button>
+                <ol>
+                  {trail.map((id, k) => (
+                    <li key={id}>
+                      <button type="button" aria-current={k === trail.length - 1 ? "location" : undefined} onClick={() => show(id)}>
+                        {names.get(id)}
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+            )}
           </div>
           {front && openHost && !placing && (
             <Fan
