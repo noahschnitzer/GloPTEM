@@ -35,7 +35,7 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/Palette.tsx` | The command palette (Ctrl or Cmd K) and the shortcuts list (`?`). Shortcuts themselves are in `App.tsx` |
 | `src/Toasts.tsx` | Short confirmations, such as a copy. Not for anything that must be kept |
 | `src/chrome.css` | Styles for the header, tabs, hover cards, menus, palette and toasts |
-| `e2e/` | Browser tests, on `examples/u2/records.jsonl` and `examples/focus/records.jsonl`. `curate.spec.ts` changes its session, so it has its own server |
+| `e2e/` | Browser tests, on `examples/u2/records.jsonl` and `examples/focus/records.jsonl`. `curate.spec.ts` and `grid.spec.ts` change their sessions, so they have their own servers |
 
 ## Keep
 

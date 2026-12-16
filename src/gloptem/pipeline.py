@@ -6,16 +6,18 @@ Like cli.py, this connects the other areas. They do not import it.
 from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from time import monotonic
 
 import numpy as np
+import tifffile
 
 from gloptem.capture.past import raw_files
 from gloptem.capture.readers import ReadError, Recording, link, read
 from gloptem.capture.state import fill
+from gloptem.capture.stitch import stitch
 from gloptem.core import previews
 from gloptem.core.decisions import removed
 from gloptem.core.models import (
@@ -151,6 +153,78 @@ def raw_image(a: Acquisition, session: Path, watched: Sequence[Path], detector: 
         except (ReadError, OSError):
             continue
     return None
+
+
+SHOWN = 2048  # pixels on the longer side of the stitched grid drawn on the map
+
+
+@dataclass(frozen=True)
+class Stitched:
+    plan_id: str
+    file: Path  # the joined image at the cells' own pixel size, as 32-bit TIFF
+    picture: Path  # a PNG of it for the map, at most SHOWN pixels across; transparent where no cell reached
+    corners: tuple[
+        tuple[float, float], ...
+    ]  # of the picture on the map, metres: bottom left, top left, top right,
+    # bottom right
+    used: int  # cells joined
+    total: int  # cells in the plan
+    missing: tuple[str, ...]  # names of cells taken but left out, as their raw file or detector was not found
+    shape: tuple[int, int]  # columns and rows of the TIFF
+
+
+def stitch_grid(
+    records: list[AnyRecord], session: Path, watched: Sequence[Path], detector: str | None = None
+) -> Stitched | str:
+    """Join the cells of the latest grid, from their raw files, where the solution places them.
+
+    Writes grid-<plan>.tif and grid-<plan>.png into the session folder. Returns why not, if it cannot.
+    detector: as the previews name it; by default each image's first.
+    """
+    plan = next((r for r in reversed(records) if isinstance(r, GridPlan)), None)
+    solution = max((r for r in records if isinstance(r, Solution)), key=lambda s: s.version, default=None)
+    if plan is None or solution is None:
+        return "This session has no grid, or nothing placed yet."
+    gone = removed(records)
+    images = {r.id: r for r in records if isinstance(r, Acquisition) and r.id not in gone}
+    cells = taken(plan, solution, list(images.values()))
+    shown = previews.available(session)
+    placed = {p.acquisition_id: p.pixel_to_specimen for p in solution.placements}
+    tiles, missing = [], []
+    for _, id in sorted(cells.items()):
+        named = detector or next(iter(shown.get(id, [])), None)
+        image = raw_image(images[id], session, watched, named) if named else None
+        if image is None or placed[id] is None:
+            missing.append(images[id].name)
+            continue
+        tiles.append((image, np.array(placed[id])))
+    if not tiles:
+        if missing:
+            return f"The raw files of the cells taken are not here: {', '.join(missing)}."
+        return "No image has been taken for any cell of the grid yet."
+    joined, to_specimen = stitch(tiles, plan.field_of_view / plan.pixels)
+    file = session / f"grid-{plan.id[:8]}.tif"
+    # Where each pixel is on the specimen, in metres, so the result can be placed again.
+    tifffile.imwrite(file, joined.astype(np.float32), metadata={"pixel_to_specimen": to_specimen.tolist()})
+    rows, columns = joined.shape
+    covered = np.isfinite(joined)
+    low, high = np.percentile(joined[covered], previews.CONTRAST)
+    grey = np.clip((np.where(covered, joined, low) - low) / max(high - low, 1e-30) * 255, 0, 255)
+    small = previews.shrink(previews.shrink(grey, SHOWN).T, SHOWN).T
+    opacity = previews.shrink(previews.shrink(covered * 255.0, SHOWN).T, SHOWN).T
+    picture = session / f"grid-{plan.id[:8]}.png"
+    picture.write_bytes(previews.png(np.rint(small).astype(np.uint8), np.rint(opacity).astype(np.uint8)))
+    corners = [to_specimen @ [u, v, 1] for u, v in ((0, rows), (0, 0), (columns, 0), (columns, rows))]
+    return Stitched(
+        plan_id=plan.id,
+        file=file,
+        picture=picture,
+        corners=tuple((float(x), float(y)) for x, y in corners),
+        used=len(tiles),
+        total=len(plan.cells),
+        missing=tuple(missing),
+        shape=(columns, rows),
+    )
 
 
 def resolve(records: list[AnyRecord]) -> Solution | None:

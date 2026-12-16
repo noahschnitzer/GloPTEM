@@ -1,6 +1,6 @@
 import { LinearInterpolator, type OrthographicViewState, OrthographicView } from "@deck.gl/core";
 import { PathStyleExtension, type PathStyleExtensionProps } from "@deck.gl/extensions";
-import { IconLayer, LineLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
+import { BitmapLayer, IconLayer, LineLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
 import DeckGL from "@deck.gl/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FLAG_COLOUR, type Flag, isIncomplete } from "./flags";
@@ -14,7 +14,7 @@ import { pack } from "./packing";
 import { type Deck, Decks, Fan } from "./Fan";
 import { type Stacked, stacks } from "./stacks";
 import type { Tool } from "./Registration";
-import { placeByHand, searchInBox } from "./session";
+import { nextCell, placeByHand, searchInBox, type Box, type CellState, type GridProgress, type Stitched } from "./session";
 import { type Member, Packs } from "./Packs";
 import { usePreviewImages } from "./previews";
 import type { Acquisition, GridPlan, Match, Placement, Solution } from "./records";
@@ -386,6 +386,8 @@ interface Props {
   /** Chosen in the Registration tab: what a drag on the map does to the selected image */
   tool?: Tool;
   onTool: (tool?: Tool) => void;
+  /** A box drawn with the "area" tool, for a grid over the selected image */
+  onArea?: (box: Box) => void;
   /** A right click on the map, with the image under the pointer if there is one */
   onMenu?: (id: string | undefined, x: number, y: number) => void;
   /** The image that holds each image, as the list nests them: for the path above the map and going up a level */
@@ -394,11 +396,24 @@ interface Props {
   nav?: { to: Nav };
   /** The latest grid planned, drawn over the image it divides */
   grid?: GridPlan;
+  /** How far that grid has got: each cell is drawn by its state */
+  progress?: GridProgress;
+  /** Its cells joined into one image, drawn over them */
+  stitched?: Stitched;
 }
 
 export type Nav = "back" | "forward" | "up";
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, onTap, signals, hidden, backdrop, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author, tool, onTool, onMenu, parentOf, nav, grid }: Props) {
+type Cell = { quad: Quad; state: CellState["state"]; next: boolean };
+/** Waiting cells dashed in amber, taken ones grey, joined ones green, and cells too far off red */
+const CELL_COLOURS: Record<CellState["state"], [number, number, number, number]> = {
+  waiting: [240, 200, 90, 220],
+  taken: [215, 215, 215, 220],
+  joined: [110, 200, 140, 235],
+  off: [235, 90, 70, 255],
+};
+
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, onTap, signals, hidden, backdrop, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author, tool, onTool, onArea, onMenu, parentOf, nav, grid, progress, stitched }: Props) {
   const base = useApi();
   const box = useRef<HTMLDivElement>(null);
   const pointer = useRef<Point | undefined>(undefined); // where the pointer is on the map, in micrometres
@@ -438,7 +453,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   // host: the image to place it on. Without one, the smallest wider image under the pointer, as for Move.
   const [placing, setPlacing] = useState<{ id: string; host?: string; at?: Point; problem?: string; busy?: boolean }>();
   // A box drawn where an image should be, to look for it only there.
-  const [boxing, setBoxing] = useState<{ id: string; from?: Point; to?: Point; problem?: string; busy?: boolean }>();
+  const [boxing, setBoxing] = useState<{ id: string; from?: Point; to?: Point; problem?: string; busy?: boolean; area?: boolean }>();
 
   // Views left by a jump, to go back to as in a browser. Panning and zooming by hand are not jumps.
   const viewNow = useRef(view);
@@ -694,17 +709,22 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   };
   const search = async (from: Point, to: Point) => {
     if (!boxing || boxing.busy) return;
-    if (Math.abs(to[0] - from[0]) * scale < 8 || Math.abs(to[1] - from[1]) * scale < 8) return setBoxing({ id: boxing.id });
+    if (Math.abs(to[0] - from[0]) * scale < 8 || Math.abs(to[1] - from[1]) * scale < 8) return setBoxing({ id: boxing.id, area: boxing.area });
+    const corners: Box = [[from[0] / UM, from[1] / UM], [to[0] / UM, to[1] / UM]];
+    if (boxing.area) {
+      setBoxing(undefined);
+      onTool(undefined);
+      return onArea?.(corners);
+    }
     setBoxing({ ...boxing, from, to, busy: true, problem: undefined });
-    const corners: [[number, number], [number, number]] = [[from[0] / UM, from[1] / UM], [to[0] / UM, to[1] / UM]];
     const problem = await searchInBox(base, boxing.id, corners, author);
     setBoxing(problem ? { id: boxing.id, from, to, problem } : undefined);
     if (!problem) onTool(undefined);
   };
   useEffect(() => {
-    const id = selected && selected !== reference ? selected : undefined;
+    const id = selected && (tool === "area" || selected !== reference) ? selected : undefined; // any image can be divided
     setPlacing((p) => (tool === "move" && id ? { id } : p?.host ? p : undefined));
-    setBoxing((b) => (tool === "box" && id ? { id } : b?.busy ? b : undefined));
+    setBoxing((b) => ((tool === "box" || tool === "area") && id ? { id, area: tool === "area" } : b?.busy ? b : undefined));
   }, [tool]);
   useEffect(() => {
     if (!placing && !boxing) return;
@@ -741,10 +761,14 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
 
   // The grid's cells move with the image they divide.
   const divided = grid && items.find((i) => i.acquisition.id === grid.parent_id)?.toMap;
-  const cells: Quad[] = divided
-    ? grid.cells.map(({ centre: [x, y], size }) => {
+  const known = progress && grid && progress.plan_id === grid.id ? progress : undefined;
+  const next = nextCell(known);
+  const cells: Cell[] = divided
+    ? grid.cells.map(({ row, column, centre: [x, y], size }) => {
         const h = size / 2;
-        return [divided(x - h, y - h), divided(x + h, y - h), divided(x + h, y + h), divided(x - h, y + h)];
+        const state = known?.cells.find((c) => c.row === row && c.column === column)?.state ?? "waiting";
+        const quad: Quad = [divided(x - h, y - h), divided(x + h, y - h), divided(x + h, y + h), divided(x - h, y + h)];
+        return { quad, state, next: next?.row === row && next.column === column };
       })
     : [];
   const layers = [
@@ -900,16 +924,23 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     ...(held && moved && image(held)
       ? [new ContrastLayer({ id: "held", image: image(held)!.bitmap, ...transform(path(held)!), bounds: [moved[3], moved[0], moved[1], moved[2]], opacity: 0.75 })]
       : []),
-    new PolygonLayer<Quad, PathStyleExtensionProps<Quad>>({
+    ...(stitched
+      ? (() => {
+          const [bottomLeft, topLeft, topRight, bottomRight] = stitched.corners.map(([x, y]): [number, number] => [x * UM, y * UM]);
+          return [new BitmapLayer({ id: "stitched", image: stitched.url, bounds: [bottomLeft!, topLeft!, topRight!, bottomRight!] })];
+        })()
+      : []),
+    new PolygonLayer<Cell, PathStyleExtensionProps<Cell>>({
       id: "grid-cells",
-      data: cells,
-      getPolygon: (q) => q,
-      filled: false,
-      getLineColor: [240, 200, 90, 220],
-      getLineWidth: 1.5,
+      data: [...cells].sort((a, b) => Number(a.next) - Number(b.next) || Number(a.state === "off") - Number(b.state === "off")), // on top
+      getPolygon: (c) => c.quad,
+      getFillColor: (c) => (c.next ? [240, 200, 90, 45] : [0, 0, 0, 0]),
+      getLineColor: (c) => CELL_COLOURS[c.state],
+      getLineWidth: (c) => (c.next ? 3 : c.state === "off" ? 2.5 : 1.5),
       lineWidthUnits: "pixels",
-      getDashArray: [4, 3],
+      getDashArray: (c) => (c.state === "waiting" && !c.next ? [4, 3] : [0, 0]),
       extensions: [new PathStyleExtension({ dash: true })],
+      updateTriggers: { getFillColor: known, getLineColor: known, getLineWidth: known, getDashArray: known },
     }),
     new PolygonLayer<Quad, PathStyleExtensionProps<Quad>>({
       id: "search-box",
@@ -987,9 +1018,11 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
               }
               if (placing && !placing.busy && info.coordinate) setPlacing({ ...placing, at: info.coordinate as Point });
             }}
-            onDragStart={(info) => {
-              const at = info.coordinate as Point | undefined;
-              if (boxing && !boxing.busy && at) setBoxing({ id: boxing.id, from: at, to: at });
+            onDragStart={(info, event) => {
+              // A box starts where the button went down, not where the drag was first noticed.
+              const down = info.viewport?.unproject([info.x - event.deltaX, info.y - event.deltaY]);
+              const at = (down?.slice(0, 2) ?? info.coordinate) as Point | undefined;
+              if (boxing && !boxing.busy && at) setBoxing({ id: boxing.id, area: boxing.area, from: at, to: at });
             }}
             onDrag={(info) => {
               const at = info.coordinate as Point | undefined;
@@ -1101,9 +1134,9 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             </div>
           )}
           {boxing && (
-            <div className="placing" role="group" aria-label="Register in a box">
+            <div className="placing" role="group" aria-label={boxing.area ? "Grid in a box" : "Register in a box"}>
               <span role="status">
-                {boxing.busy ? <>Registering <strong>{names.get(boxing.id)}</strong> in the box. This can take a minute.</> : <>Drag a box where <strong>{names.get(boxing.id)}</strong> should be. It is registered only there.</>}
+                {boxing.area ? <>Drag a box over the part of <strong>{names.get(boxing.id)}</strong> to divide into a grid.</> : boxing.busy ? <>Registering <strong>{names.get(boxing.id)}</strong> in the box. This can take a minute.</> : <>Drag a box where <strong>{names.get(boxing.id)}</strong> should be. It is registered only there.</>}
                 {boxing.problem && <span role="alert"> {boxing.problem}</span>}
               </span>
               {!boxing.busy && <button type="button" onClick={() => { setBoxing(undefined); onTool(undefined); }}>Cancel</button>}

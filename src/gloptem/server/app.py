@@ -130,6 +130,8 @@ Resolve = Callable[[list[AnyRecord]], Solution | None]  # `resolve` in pipeline.
 ByHand = Callable[..., Match | None]  # `match_by_hand` in geometry/solve.py
 Search = Callable[..., Match | str]  # `match_in_box` in pipeline.py: the match, or why there is none
 Grid = Callable[..., GridPlan]  # `plan_grid` in geometry/grid.py
+Progress = Callable[..., Any]  # `progress` in geometry/grid.py: each cell's state, or None
+Stitch = Callable[..., Any]  # `stitch_grid` in pipeline.py: what it made, or why it could not
 Raw = Callable[..., np.ndarray | None]  # `raw_image` in pipeline.py: None if the raw file is not here
 Decision = Annotated[ImageDecision | MatchDecision, Body(discriminator="type")]
 
@@ -171,7 +173,28 @@ class GridRequest(Model):
     overlap: float = Field(ge=0.05, le=0.4)
     pixels: int = Field(ge=256, le=16384)
     dwell_time: float = Field(gt=0, le=1e-3)
+    box: tuple[Vec2, Vec2] | None = Field(
+        None, description="Opposite corners on the map, metres, of the part to divide. None: all of it"
+    )
     author: str
+
+
+class StitchRequest(Model):
+    """A person asks for the cells of the latest grid joined into one image."""
+
+    detector: str | None = Field(None, description="As the previews name it. None: each image's first")
+
+
+class StitchResult(Model):
+    plan_id: str
+    file: str = Field(description="The TIFF's name, in the session folder")
+    used: int
+    total: int
+    missing: tuple[str, ...] = Field(description="Cells taken but left out, as their raw file was not found")
+    shape: tuple[int, int] = Field(description="Columns and rows")
+    corners: tuple[Vec2, Vec2, Vec2, Vec2] = Field(
+        description="Of the picture on the map, metres: bottom left, top left, top right, bottom right"
+    )
 
 
 class HandPlacement(Model):
@@ -198,6 +221,8 @@ def create_app(
     search: Search | None = None,
     raw: Raw | None = None,
     grid: Grid | None = None,
+    progress: Progress | None = None,
+    stitched: Stitch | None = None,
 ) -> FastAPI:
     """session: the folder to serve previews from. Without it there are none. watched: where raw files are."""
     hub = Hub(store, ActivityLog(session))
@@ -318,13 +343,64 @@ def create_app(
         )
         if not grid or parent is None:
             raise HTTPException(404, "That image is not in this session.")
+        placed = None
+        if wanted.box is not None:
+            solved = max(
+                (r for r in hub.records() if isinstance(r, Solution)), key=lambda s: s.version, default=None
+            )
+            placed = (
+                next((p for p in solved.placements if p.acquisition_id == parent.id), None)
+                if solved
+                else None
+            )
+        to_specimen = np.array(placed.pixel_to_specimen) if placed and placed.pixel_to_specimen else None
         try:
-            made = grid(parent, **wanted.model_dump(exclude={"parent_id"}))
+            made = grid(parent, **wanted.model_dump(exclude={"parent_id"}), to_specimen=to_specimen)
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
         async with deciding:
             await act_on(made)
         return made
+
+    @app.get("/api/grids/progress")
+    async def grid_progress() -> Any:
+        """Each cell of the latest grid: waiting, taken, joined or off, and the stage reading to aim at it."""
+        found = await asyncio.to_thread(progress, hub.records()) if progress else None
+        if found is None:
+            raise HTTPException(404, "No grid is planned, or the image it divides is not placed yet.")
+        return found
+
+    @app.post("/api/grids/stitch")
+    async def stitch_cells(request: Request, wanted: StitchRequest) -> StitchResult:
+        """Join the latest grid's cells from their raw files into a TIFF, with a picture of it for the map."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        if not stitched or session is None:
+            raise HTTPException(404, "Stitching needs the session's raw files.")
+        made = await asyncio.to_thread(stitched, hub.records(), session, watched, wanted.detector)
+        if isinstance(made, str):
+            raise HTTPException(422, made)
+        done = StitchResult(
+            plan_id=made.plan_id,
+            file=made.file.name,
+            used=made.used,
+            total=made.total,
+            missing=made.missing,
+            shape=made.shape,
+            corners=made.corners,
+        )
+        detail = f"{done.shape[0]} x {done.shape[1]} pixels, in {done.file}"
+        hub.activity.add("program", f"Joined {done.used} of {done.total} grid cells into one image", detail)
+        return done
+
+    @app.get("/api/grids/stitched")
+    async def stitched_picture() -> FileResponse:
+        """The picture of the latest grid's joined image, made by POST /api/grids/stitch."""
+        plan = next((r for r in reversed(hub.records()) if isinstance(r, GridPlan)), None)
+        picture = session / f"grid-{plan.id[:8]}.png" if session and plan else None
+        if picture is None or not picture.is_file():
+            raise HTTPException(404, "The latest grid has not been joined yet.")
+        return FileResponse(picture, media_type="image/png", headers={"Cache-Control": "no-store"})
 
     @app.post("/api/searches")
     async def search_box(request: Request, wanted: BoxSearch) -> None:

@@ -13,9 +13,9 @@ from gloptem.core.store import Store
 def serve(store: Store, port: int, source=None, session: Path | None = None, watched=()) -> None:
     import uvicorn
 
-    from gloptem.geometry.grid import plan_grid
+    from gloptem.geometry.grid import plan_grid, progress
     from gloptem.geometry.solve import match_by_hand
-    from gloptem.pipeline import focus_view, match_in_box, raw_image, resolve
+    from gloptem.pipeline import focus_view, match_in_box, raw_image, resolve, stitch_grid
     from gloptem.server.app import STATIC, create_app
 
     if not STATIC.is_dir():
@@ -33,6 +33,8 @@ def serve(store: Store, port: int, source=None, session: Path | None = None, wat
             match_in_box,
             raw_image,
             plan_grid,
+            progress,
+            stitch_grid,
         ),
         host="127.0.0.1",
         port=port,
@@ -471,46 +473,23 @@ def live(args: argparse.Namespace) -> None:
 
 def stitch(args: argparse.Namespace) -> None:
     """Join the cells of the latest grid into one TIFF, from the raw files, at the places found for them."""
-    import numpy as np
-    import tifffile
-
-    from gloptem.capture.stitch import stitch as join
-    from gloptem.core import previews
-    from gloptem.core.decisions import removed
-    from gloptem.core.models import Acquisition, GridPlan, Solution
-    from gloptem.geometry.grid import taken
-    from gloptem.pipeline import raw_image
+    from gloptem.pipeline import stitch_grid
 
     store = Store(args.session)
     try:
         records = [r.record for r in store.all()]
     finally:
         store.close()
-    plan = next((r for r in reversed(records) if isinstance(r, GridPlan)), None)
-    solution = max((r for r in records if isinstance(r, Solution)), key=lambda s: s.version, default=None)
-    if plan is None or solution is None:
-        sys.exit("This session has no grid, or nothing placed yet.")
-    gone = removed(records)
-    images = {r.id: r for r in records if isinstance(r, Acquisition) and r.id not in gone}
-    cells = taken(plan, solution, list(images.values()))
-    shown = previews.available(args.session)
-    placed = {p.acquisition_id: p.pixel_to_specimen for p in solution.placements}
-    tiles = []
-    for _, id in sorted(cells.items()):
-        detector = args.detector or next(iter(shown.get(id, [])), None)
-        image = raw_image(images[id], args.session, args.watch, detector) if detector else None
-        if image is None or placed[id] is None:
-            print(f"Left out {images[id].name}: its raw file or detector was not found")
-            continue
-        tiles.append((image, np.array(placed[id])))
-    if not tiles:
-        sys.exit("No image has been taken for any cell of the grid yet.")
-    joined, to_specimen = join(tiles, plan.field_of_view / plan.pixels)
-    out = args.out or args.session / f"grid-{plan.id[:8]}.tif"
-    # Where each pixel is on the specimen, in metres, so the result can be placed again.
-    tifffile.imwrite(out, joined.astype(np.float32), metadata={"pixel_to_specimen": to_specimen.tolist()})
-    rows, columns = joined.shape
-    print(f"Joined {len(tiles)} of {len(plan.cells)} cells into {out}: {columns} x {rows} pixels")
+    made = stitch_grid(records, args.session, args.watch, args.detector)
+    if isinstance(made, str):
+        sys.exit(made)
+    file = made.file
+    if args.out:
+        file = made.file.replace(args.out)
+    columns, rows = made.shape
+    for name in made.missing:
+        print(f"Left out {name}: its raw file or detector was not found")
+    print(f"Joined {made.used} of {made.total} cells into {file}: {columns} x {rows} pixels")
 
 
 def check(args: argparse.Namespace) -> None:
@@ -604,9 +583,9 @@ def setup(args: argparse.Namespace) -> None:
     import uvicorn
 
     from gloptem.capture import past
-    from gloptem.geometry.grid import plan_grid
+    from gloptem.geometry.grid import plan_grid, progress
     from gloptem.geometry.solve import match_by_hand
-    from gloptem.pipeline import focus_view, match_in_box, raw_image, resolve
+    from gloptem.pipeline import focus_view, match_in_box, raw_image, resolve, stitch_grid
     from gloptem.server.app import STATIC
     from gloptem.server.setup import create_setup_app
 
@@ -625,6 +604,8 @@ def setup(args: argparse.Namespace) -> None:
             raw_image,
             windows=args.windows,
             grid=plan_grid,
+            progress=progress,
+            stitched=stitch_grid,
         ),
         host="127.0.0.1",
         port=args.port,

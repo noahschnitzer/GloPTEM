@@ -207,7 +207,8 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 | Deciding what to image next to place an image | `linking_image` in `matching/linking.py` |
 | A grid of cells over an image, and which image was taken for each | `plan_grid` and `taken` in `geometry/grid.py` |
 | Where two images of the same scale meet | `match_overlap` in `matching/overlap.py` |
-| Joining images into one | `stitch` in `capture/stitch.py`, and `gloptem stitch` |
+| Where to put the stage for the next cell of a grid, and which cells are done | `progress` in `geometry/grid.py` |
+| Joining images into one | `stitch` in `capture/stitch.py`; for a grid's cells from their raw files, `stitch_grid` in `pipeline.py` |
 | Saving a whole session as one file, and opening it again | `write`, `unpack` in `core/bundle.py`; the Export menu and `gloptem open <file>` |
 | Opening files from an earlier experiment, and finding their export | `inspect`, `raw_files` in `capture/past.py` |
 | Telling the operator that something happened | A record if it is data. Otherwise `hub.activity.add` (`core/activity.py`), shown in the Log tab |

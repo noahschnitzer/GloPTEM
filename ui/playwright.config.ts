@@ -27,6 +27,12 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     {
+      // A grid is planned in it for real (e2e/grid.spec.ts), so it has its own.
+      command: "../.venv/bin/gloptem demo ../examples/u2/records.jsonl --delay 0 --port 8128",
+      url: "http://127.0.0.1:8128/api/setup",
+      reuseExistingServer: false,
+    },
+    {
       // The launcher with no session open, and an export file to open in it (e2e/tabs.spec.ts).
       command: "../.venv/bin/python e2e/fixtures/make_bundle.py && ../.venv/bin/gloptem setup --no-windows --sessions /tmp/gloptem-e2e/sessions --port 8127",
       url: "http://127.0.0.1:8127/api/setup",

@@ -398,3 +398,24 @@ def test_a_grid_covers_its_image_with_cells_that_overlap_by_the_amount_asked():
     np.testing.assert_allclose(corners.T, [[500 - size * 1.7, 0], [500 - size * 0.7, size]], atol=1e-9)
     with pytest.raises(ValueError):
         plan_grid(parent.model_copy(update={"pixel_size": None}), 2, 2, 0.1, 512, 1e-6, "test")
+
+
+def test_a_box_drawn_on_the_map_is_the_part_of_the_image_divided():
+    from gloptem.core.models import Optics
+    from gloptem.geometry.grid import region_in
+
+    parent = Acquisition(
+        id="wide", name="Wide", time_start="2027-01-20T10:00:00Z", modality="stem_image", scan_system="Velox",
+        route="simulated", shape=(1000, 1000), pixel_size=(4e-9, 4e-9),
+        stage=StagePosition(x=0, y=0, alpha=0), optics=Optics(), state_match="embedded",
+    )  # fmt: skip
+    placed = np.array([[4e-9, 0, 0], [0, -4e-9, 0]])  # top left at the origin; the map's y is up
+    # x from 2 to 4 um is columns 500 to 1000; y from -1 to -3 um is rows 250 to 750
+    assert region_in(parent, ((4e-6, -3e-6), (2e-6, -1e-6)), placed) == pytest.approx((0.5, 0.25, 0.5, 0.5))
+    assert region_in(parent, ((3e-6, -1e-6), (6e-6, -2e-6)), placed) == pytest.approx(
+        (0.75, 0.25, 0.25, 0.25)
+    )
+    with pytest.raises(ValueError, match="does not lie"):
+        region_in(parent, ((5e-6, -1e-6), (6e-6, -2e-6)), placed)
+    with pytest.raises(ValueError, match="no place"):
+        region_in(parent, ((2e-6, -1e-6), (4e-6, -3e-6)), None)

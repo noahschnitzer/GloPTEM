@@ -489,18 +489,18 @@ def test_a_box_drawn_on_the_map_is_searched_and_only_there(session, tmp_path, mo
     assert match_in_box(records, tmp_path, "overview", box(0, 0)).startswith("No image wide enough")
 
 
-def test_a_grid_taken_cell_by_cell_is_joined_without_seams(tmp_path):
-    """A 3 x 3 grid over a coarse, noisy overview, each cell landing tens of nanometres off its aim.
+def test_a_grid_taken_cell_by_cell_is_joined_without_seams(tmp_path, monkeypatch):
+    """A 3 x 3 grid over a coarse, noisy overview, each cell tens of nanometres off its aim, and drifting.
 
     Matched only in the overview, neighbours are pixels apart where they meet. Joined through their overlaps,
-    they meet to a small fraction of a pixel.
+    they meet to a small fraction of a pixel. The middle cell shows nothing: it is matched with nothing, and
+    kept where the stage and drift put it, with an uncertainty that says so.
     """
-    from gloptem.capture.stitch import stitch
     from gloptem.geometry.grid import plan_grid
     from gloptem.simulate.lamella import Truth
 
     overview = Shot("overview", 0, 4e-6, (0.0, 0.0), 256)  # 16 nm pixels; the cells' are 1.5 nm
-    truth = Truth(backlash=30e-9)
+    truth = Truth(backlash=30e-9, drift=(0.2e-9, -0.1e-9))  # metres a second: 100 nm over the run
     alone = simulate([overview], np.random.default_rng(3), truth)
     wide = next(r for r in alone.records if isinstance(r, Acquisition))
     plan = plan_grid(wide, 3, 3, 0.15, 512, 2e-6, "test", region=(0.2, 0.2, 0.6, 0.6))
@@ -512,9 +512,12 @@ def test_a_grid_taken_cell_by_cell_is_joined_without_seams(tmp_path):
     made = simulate(shots, np.random.default_rng(3), truth)
     np.testing.assert_allclose(made.transforms["overview"], alone.transforms["overview"])
     cells = [s.name for s in shots[1:]]
+    blank = "cell-1-1"
 
     def run(joined: bool):
         def picture(a):
+            if a.id == blank:
+                return lambda: np.random.default_rng(9).normal(size=a.shape)
             noise = 1.0 if a.id == "overview" else 0.15
             return lambda: render(
                 made.transforms[a.id], a.shape[0], 1, np.random.default_rng(len(a.id)), noise
@@ -532,8 +535,10 @@ def test_a_grid_taken_cell_by_cell_is_joined_without_seams(tmp_path):
         for name in cells:
             pipeline.add([recordings[name]])
         assert pipeline.solution is not None
-        placed = {p.acquisition_id: np.array(p.pixel_to_specimen) for p in pipeline.solution.placements}
-        return records, recordings, placed
+        return records, recordings, pipeline.solution
+
+    def transforms(solution):
+        return {p.acquisition_id: np.array(p.pixel_to_specimen) for p in solution.placements}
 
     def seams(placed):
         """How far a cell's pixels near a neighbour land from where they should, in the neighbour's pixels."""
@@ -546,21 +551,99 @@ def test_a_grid_taken_cell_by_cell_is_joined_without_seams(tmp_path):
         found = []
         for (r0, c0), (r1, c1), point in pairs:
             a, b = f"cell-{r0}-{c0}", f"cell-{r1}-{c1}"
+            if blank in (a, b):
+                continue  # nothing there to show a seam
             wrong = lands(placed[a], placed[b], point) - lands(made.transforms[a], made.transforms[b], point)
             found.append(np.hypot(*wrong))
         return np.array(found)
 
-    _, _, alone_placed = run(joined=False)
-    assert seams(alone_placed).max() > 1  # pixels: the overview alone is not enough
+    _, _, alone = run(joined=False)
+    assert seams(transforms(alone)).max() > 1  # pixels: the overview alone is not enough
 
-    records, recordings, placed = run(joined=True)
+    records, recordings, solution = run(joined=True)
+    placed = transforms(solution)
     joins = {(m.parent_id, m.child_id) for m in records if isinstance(m, Match) and m.parent_id != "overview"}
-    assert len(joins) == 12  # every pair of neighbours, across and down
+    assert len(joins) == 8  # every pair of neighbours, across and down, but none with the blank cell
+    assert not [m for m in records if isinstance(m, Match) and blank in (m.parent_id, m.child_id)]
     assert seams(placed).max() < 0.1
+    guess = next(p for p in solution.placements if p.acquisition_id == blank)
+    off = np.hypot(*(np.array(guess.position) - made.centres[blank]))
+    assert guess.support == "predicted" and off < 3 * np.sqrt(np.array(guess.absolute)[0, 0])
 
-    tiles = [(recordings[n].images["HAADF"](), placed[n]) for n in cells]
-    joined, _ = stitch(tiles, plan.field_of_view / plan.pixels)
+    # Joined from the raw files, here the simulated pictures. The blank cell goes in too, where it was put.
+    import tifffile
+
+    from gloptem import pipeline as joining
+
+    def raw(a, session, watched, detector):
+        return None if a.id == "cell-2-2" else recordings[a.id].images[detector]()
+
+    monkeypatch.setattr(joining, "raw_image", raw)
+    stitched = joining.stitch_grid([*made.records, plan, *records], tmp_path / "True", [])
+    assert not isinstance(stitched, str)
+    assert (stitched.used, stitched.total, stitched.missing) == (8, 9, ("cell-2-2",))
+    joined = tifffile.imread(stitched.file)
     rows, columns = joined.shape
+    assert stitched.shape == (columns, rows)
     span = 512 * (3 - 2 * 0.15)  # three cells sharing two strips; the cells are turned a little on the map
     assert rows == pytest.approx(span, abs=100) and columns == pytest.approx(span, abs=100)
-    assert not np.isnan(joined[rows // 4 : -rows // 4, columns // 4 : -columns // 4]).any()
+    assert not np.isnan(joined[rows // 4 : rows // 2, columns // 4 : columns // 2]).any()
+    assert np.isnan(joined[-20:, -20:]).all()  # where the cell left out would be
+    bottom_left, top_left, top_right, _ = np.array(stitched.corners)
+    assert top_right[0] - top_left[0] == pytest.approx(columns * plan.field_of_view / plan.pixels)
+    assert top_left[1] - bottom_left[1] == pytest.approx(rows * plan.field_of_view / plan.pixels)  # y is up
+    assert stitched.picture.read_bytes().startswith(b"\x89PNG")
+
+
+def test_a_grid_taken_where_progress_says_stays_on_its_plan_and_cells_too_far_off_are_flagged(tmp_path):
+    """Each stage move lands up to tens of nanometres off, and the specimen drifts.
+
+    Aimed at the plan, the errors add up until cells no longer overlap. Aimed where `progress` says, from the
+    latest cell, each is only one move's error away. Either way, a cell further off than half the strip it
+    should share is flagged.
+    """
+    from gloptem.geometry.grid import plan_grid, progress
+    from gloptem.simulate.lamella import STAGE_TO_LAB, Truth
+
+    truth = Truth(backlash=30e-9, drift=(0.2e-9, -0.1e-9))
+    overview = Shot("overview", 0, 4e-6, (0.0, 0.0), 256)
+    alone = simulate([overview], np.random.default_rng(3), truth)
+    wide = next(r for r in alone.records if isinstance(r, Acquisition))
+    plan = plan_grid(wide, 3, 3, 0.15, 512, 2e-6, "test", region=(0.2, 0.2, 0.6, 0.6))
+    wanted = [
+        alone.transforms["overview"] @ [*c.centre, 1] for c in plan.cells
+    ]  # the map is the specimen here
+    limit = plan.overlap * plan.field_of_view / 2
+
+    def run(guided: bool):
+        shots, published, made = [overview], [], alone
+        pipeline = Pipeline(tmp_path / str(guided), published.append)
+        pipeline.note(next(r for r in made.records if r.type == "calibration"))
+        overview_image = render(made.transforms["overview"], 256, 1, np.random.default_rng(8), 1.0)
+        pipeline.add([Recording(wide, {"HAADF": lambda: overview_image})])
+        pipeline.note(plan)
+        for k, cell in enumerate(plan.cells):
+            aim = tuple(wanted[k])
+            if guided:
+                cells = progress([*made.records, plan, *published])
+                assert cells is not None and cells.stage_from == (shots[-1].name if k else "overview")
+                stage = next(c.stage for c in cells.cells if (c.row, c.column) == (cell.row, cell.column))
+                aim = tuple(-(STAGE_TO_LAB @ np.array(stage)))  # how the simulated operator sets the stage
+            shots.append(Shot(f"cell-{cell.row}-{cell.column}", 2 + k, plan.field_of_view, aim, 512))
+            made = simulate(shots, np.random.default_rng(3), truth)
+            a = next(r for r in made.records if isinstance(r, Acquisition) and r.id == shots[-1].name)
+            image = render(made.transforms[a.id], 512, 1, np.random.default_rng(len(a.id)), 0.15)
+            pipeline.add([Recording(a, {"HAADF": lambda image=image: image})])
+        off = np.array(
+            [np.hypot(*(made.centres[s.name] - w)) for s, w in zip(shots[1:], wanted, strict=True)]
+        )
+        cells = progress([*made.records, plan, *published])
+        assert cells is not None
+        return off, [c.state for c in cells.cells]
+
+    plain, plain_states = run(guided=False)
+    guided, guided_states = run(guided=True)
+    assert plain.max() > 2 * limit and guided.max() < 1.2 * limit
+    for off, states in ((plain, plain_states), (guided, guided_states)):
+        assert [s == "off" for s in states] == list(off > limit)  # none of these is within 5 nm of the limit
+        assert all(s in ("joined", "off") for s in states)  # each cell was found and matched with a neighbour

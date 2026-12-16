@@ -208,3 +208,42 @@ test("a grid is planned over the selected image from the Registration tab", asyn
   expect(sent).toMatchObject({ parent_id: "matched", rows: 4, columns: 3, overlap: 0.2, pixels: 2048 });
   expect(sent!.dwell_time as number).toBeCloseTo(2e-6, 12);
 });
+
+test("a grid is planned only inside a box drawn over the image, as soon as the box is drawn", async ({ page }) => {
+  const boxes: number[][][] = [];
+  let sent: { parent_id: string; box?: number[][] } | undefined;
+  await page.route("**/api/grids", async (r) => {
+    sent = r.request().postDataJSON();
+    boxes.push(sent!.box!);
+    await r.fulfill({ status: 422, json: { detail: "the box does not lie on that image" } });
+  });
+  await page.getByRole("button", { name: /^Matched to the overview/ }).click();
+  await page.getByRole("tab", { name: "Registration" }).click();
+  const grid = page.locator("section.grid-plan");
+  const map = (await page.locator(".map").boundingBox())!;
+  const [x, y] = [map.x + map.width / 2, map.y + map.height / 2];
+  await grid.getByRole("button", { name: "Plan in a box" }).click();
+  const box = page.getByRole("group", { name: "Grid in a box" });
+  await expect(box).toContainText("Drag a box over the part of");
+  await page.mouse.move(x - 60, y - 40);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y + 40, { steps: 5 });
+  await page.mouse.up();
+  await expect(grid.getByRole("alert")).toHaveText("the box does not lie on that image");
+  await expect(box).toBeHidden();
+  await expect(grid.getByRole("button", { name: "Plan in a box" })).toHaveAttribute("aria-pressed", "false");
+  expect(sent!.parent_id).toBe("matched");
+  const [[x0, y0], [x1, y1]] = sent!.box!;
+  expect(x1! - x0!).toBeGreaterThan(0); // metres, sent as drawn; the server finds the part of the image
+  expect(y0! - y1!).toBeGreaterThan(0);
+
+  // The same box dragged in two jumps: it starts where the button went down, not halfway, where the drag was noticed.
+  await grid.getByRole("button", { name: "Plan in a box" }).click();
+  await expect(box).toBeVisible();
+  await page.mouse.move(x - 60, y - 40);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y + 40, { steps: 2 });
+  await page.mouse.up();
+  await expect.poll(() => boxes.length).toBe(2);
+  for (const k of [0, 1]) for (const axis of [0, 1]) expect(boxes[1]![k]![axis]!).toBeCloseTo(boxes[0]![k]![axis]!, 7);
+});

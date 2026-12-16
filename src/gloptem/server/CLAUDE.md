@@ -47,8 +47,13 @@ with `match_in_box` in `pipeline.py` reading the raw files in a thread. A match 
 the same way; none found is a 422 that says why.
 
 `POST /api/grids` saves a `GridPlan` over one image, laid out by `plan_grid` from `geometry/grid.py`, passed in as
-`grid`. It only plans: nothing is imaged. A live session's pipeline then joins the cells it is given through their
-overlaps.
+`grid`. It only plans: nothing is imaged. `box`, two corners on the map, divides only that part of the image. A live
+session's pipeline then joins the cells it is given through their overlaps.
+
+`GET /api/grids/progress` says, for each cell of the latest grid, whether it is waiting, taken, joined or too far off,
+and the stage reading that would centre it, from `progress` in `geometry/grid.py`. `POST /api/grids/stitch` joins the
+cells from their raw files with `stitch_grid` in `pipeline.py`, in a thread, writing a TIFF and a PNG into the session
+folder. `GET /api/grids/stitched` sends that PNG; the answer to the POST says where its corners go on the map.
 
 ## Focus
 

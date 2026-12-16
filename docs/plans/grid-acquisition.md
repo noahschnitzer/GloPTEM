@@ -177,8 +177,15 @@ takes by hand.
 **Status, 2026-12-16, branch `grid-stitching`:** G1 to G3 are built. A grid is planned in the Registration tab and drawn
 on the map. The pipeline matches each cell with its neighbours (`match_overlap`), and `gloptem stitch` writes the
 joined TIFF. On a simulated 3 × 3 grid over a 16 nm-pixel overview, seams were 2 to 5 cell pixels with the overview
-alone, and under 0.05 pixels with the overlaps. Not yet: a box for the grid's area (the API takes a region, the UI
-does not), and a stitched preview on the map; the cells themselves are drawn there.
+alone, and under 0.05 pixels with the overlaps.
+
+**Guided run, same branch:** the operator moves the stage, GloPTEM does the rest. A grid can be planned over a box drawn
+on the map. The Grid section gives the stage reading for the next cell, from where the latest cell was found, so the
+steps "Correct the next move" and "If a cell is too far off" above work with a person moving the stage. On a simulated
+3 × 3 run with 30 nm stage error and 100 nm of drift, aiming at the plan let cells wander up to 178 nm and 6 of 9 no
+longer overlapped; aiming where GloPTEM said kept them within 72 nm, and the one beyond half the overlap was flagged.
+A blank cell is matched with nothing and placed by the stage alone. **Stitch** writes the TIFF and draws it on the map.
+Not tried on the microscope yet.
 
 ## Decisions for the team
 

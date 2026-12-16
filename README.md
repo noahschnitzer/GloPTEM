@@ -163,9 +163,13 @@ Nothing here deletes a file or a record, and everything can be undone.
   twice its size around that place. **Register in a box** matches it only inside a box you drag on the map. Each
   replaces the image's earlier placement.
 - **Grid**, in the Registration tab, divides the selected image into rows and columns of overlapping cells, to image
-  each with more pixels. **Plan grid** draws the cells on the map; it images nothing. Take each cell as usual, and
-  GloPTEM matches it in the image it divides and with its neighbours, so they meet without seams.
-  `gloptem stitch <session>` then joins them into one TIFF, from the raw files, saving where each pixel lies.
+  each with more pixels. **Plan grid** divides all of it, **Plan in a box** only the part you drag a box over. It images
+  nothing. The section then gives the stage x and y for the next cell, worked out from where the last cell was found,
+  so the move error and drift so far are allowed for. Move the stage there and take the cell as usual. GloPTEM
+  matches it in the image it divides and with its neighbours, so they meet without seams. On the map, cells waiting
+  are dashed, joined ones green, and one that landed too far off to overlap its neighbours red: take it again.
+  **Stitch** joins the cells into one TIFF in the session folder, from the raw files, and draws it on the map.
+  `gloptem stitch <session>` does the same from the command line.
 - **Incomplete scans:** a scan stopped early has an orange outline on the map, and the list shows how much of it was
   scanned. **Remove all** above the list removes every one. To have it done automatically, choose **Remove incomplete images** in the advanced settings, or add `--remove-incomplete` to
   `gloptem import` or `gloptem live`. A session imported before this was added has to be imported again to find them.

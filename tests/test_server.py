@@ -317,7 +317,8 @@ def test_a_box_search_is_saved_as_an_accepted_match_or_says_why_not(tmp_path):
 
 
 def test_a_grid_is_planned_over_an_image_and_saved(tmp_path):
-    from gloptem.geometry.grid import plan_grid
+    from gloptem.geometry.grid import CellState, Progress, plan_grid
+    from gloptem.pipeline import Stitched
 
     stage = {"x": 0.0, "y": 0.0, "alpha": 0.0, "beta": 0.0}
     wide = Acquisition(
@@ -335,15 +336,37 @@ def test_a_grid_is_planned_over_an_image_and_saved(tmp_path):
             hub.publish(blind)
             hubs.append(hub)
 
-        async with running(tmp_path, source, grid=plan_grid) as address:
+        def cells(records):  # stands in for `progress`, which needs a solved session
+            plans = [r for r in records if r.type == "grid_plan"]
+            here = CellState(
+                row=0, column=0, state="waiting", acquisition_id=None, offset=None, stage=(1e-6, 2e-6)
+            )
+            return Progress(plan_id=plans[-1].id, stage_from="wide", cells=(here,)) if plans else None
+
+        def join(records, session, watched, detector):  # stands in for `stitch_grid`, which needs raw files
+            plans = [r for r in records if r.type == "grid_plan"]
+            if not plans:
+                return "This session has no grid, or nothing placed yet."
+            picture = session / f"grid-{plans[-1].id[:8]}.png"
+            picture.write_bytes(b"\x89PNG picture")
+            corners = ((0.0, -1e-6), (0.0, 0.0), (1e-6, 0.0), (1e-6, -1e-6))
+            file = session / "grid.tif"
+            return Stitched(plans[-1].id, file, picture, corners, 5, 6, ("Cell",), (640, 640))
+
+        async with running(
+            tmp_path, source, session=tmp_path, grid=plan_grid, progress=cells, stitched=join
+        ) as address:
             while not hubs:
                 await asyncio.sleep(0.01)
 
-            def post(body, origin="http://127.0.0.1"):
+            def post(body, origin="http://127.0.0.1", path="/api/grids"):
                 grid = {"parent_id": "wide", "rows": 2, "columns": 3, "overlap": 0.15, "pixels": 2048}
+                sent = (
+                    {"author": "test", **grid, "dwell_time": 2e-6, **body} if path == "/api/grids" else body
+                )
                 request = urllib.request.Request(
-                    f"http://{address}/api/grids",
-                    json.dumps({"author": "test", **grid, "dwell_time": 2e-6, **body}).encode(),
+                    f"http://{address}{path}",
+                    json.dumps(sent).encode(),
                     {"Content-Type": "application/json", "Origin": origin},
                 )
                 try:
@@ -353,6 +376,18 @@ def test_a_grid_is_planned_over_an_image_and_saved(tmp_path):
                     return e.code, json.loads(e.read())["detail"]
 
             send = partial(asyncio.to_thread, post)
+
+            def get(path):
+                try:
+                    with urllib.request.urlopen(f"http://{address}{path}", timeout=5) as response:
+                        return json.loads(response.read())
+                except urllib.error.HTTPError as e:
+                    return e.code
+
+            assert await asyncio.to_thread(get, "/api/grids/progress") == 404  # nothing planned yet
+            stitch = partial(asyncio.to_thread, post, path="/api/grids/stitch")
+            assert await stitch({}) == (422, "This session has no grid, or nothing placed yet.")
+            assert await asyncio.to_thread(get, "/api/grids/stitched") == 404
             assert (await send({}, "http://example.com"))[0] == 403
             assert (await send({"parent_id": "other"}))[0] == 404
             assert (await send({"rows": 50}))[0] == 422  # too many to be meant
@@ -360,6 +395,10 @@ def test_a_grid_is_planned_over_an_image_and_saved(tmp_path):
                 422,
                 "a grid needs an image with a known pixel size",
             )
+            assert await send({"box": [[0, 0], [1e-6, -1e-6]]}) == (
+                422,
+                "that image has no place on the map yet, so a box cannot be drawn on it",
+            )  # nothing is solved in this session
             assert not [r for r in hubs[0].records() if r.type == "grid_plan"]
             status, plan = await send({})
             assert (
@@ -369,5 +408,25 @@ def test_a_grid_is_planned_over_an_image_and_saved(tmp_path):
                 == pytest.approx(4e-9 * 1000 / (2 - 0.15))  # two rows decide the size
             )
             assert [r.id for r in hubs[0].records() if r.type == "grid_plan"] == [plan["id"]]
+            assert await asyncio.to_thread(get, "/api/grids/progress") == {
+                "plan_id": plan["id"],
+                "stage_from": "wide",
+                "cells": [
+                    {"row": 0, "column": 0, "state": "waiting", "acquisition_id": None, "offset": None,
+                     "stage": [1e-6, 2e-6]}
+                ],
+            }  # fmt: skip
+            assert (await stitch({}, "http://example.com"))[0] == 403
+            status, done = await stitch({"detector": "HAADF"})
+            assert status == 200 and done == {
+                "plan_id": plan["id"], "file": "grid.tif", "used": 5, "total": 6, "missing": ["Cell"],
+                "shape": [640, 640], "corners": [[0.0, -1e-6], [0.0, 0.0], [1e-6, 0.0], [1e-6, -1e-6]],
+            }  # fmt: skip
+
+            def picture():
+                with urllib.request.urlopen(f"http://{address}/api/grids/stitched", timeout=5) as response:
+                    return response.headers["Content-Type"], response.read()
+
+            assert await asyncio.to_thread(picture) == ("image/png", b"\x89PNG picture")
 
     asyncio.run(run())

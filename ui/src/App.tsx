@@ -21,7 +21,7 @@ import { Viewer } from "./Viewer";
 import { Icon, type IconName, Keys, MOD } from "./icons";
 import { Menu, type MenuAt, type MenuItem } from "./Menu";
 import { type Command, fit, Palette, Shortcuts } from "./Palette";
-import { decide } from "./session";
+import { decide, gridProgress, type Box, type GridProgress, type Stitched } from "./session";
 import { copy, toast } from "./Toasts";
 
 const SUPPORT: { [S in Placement["support"]]: string } = {
@@ -291,6 +291,18 @@ export function App({settings}: {settings?: ReactNode}) {
   const filterBox = useRef<HTMLInputElement>(null);
   const base = useApi();
   const [tool, setTool] = useState<Tool>();
+  const [area, setArea] = useState<Box>(); // a box drawn on the map for a grid, until it is planned
+  const [progress, setProgress] = useState<GridProgress>();
+  const [stitched, setStitched] = useState<Stitched>(); // the latest grid joined into one image
+  const [showStitched, setShowStitched] = useState(true);
+  useEffect(() => {
+    let live = true;
+    if (!state.grids.length) setProgress(undefined);
+    else void gridProgress(base).then((p) => live && setProgress(p));
+    return () => {
+      live = false;
+    };
+  }, [base, state.grids.length, state.solution?.version, state.acquisitions.length, state.removed.size]);
   const parts = sameScan(state.acquisitions);
   const inParts = new Set([...parts.values()].flat().map((a) => a.id));
   const whole = state.acquisitions.filter((a) => !inParts.has(a.id));
@@ -706,8 +718,11 @@ export function App({settings}: {settings?: ReactNode}) {
         nav={nav}
         tool={tool}
         onTool={setTool}
+        onArea={setArea}
         onMenu={(id, x, y) => (id ? imageMenu(id, x, y) : mapMenu(x, y))}
         grid={state.grids.at(-1)}
+        progress={progress}
+        stitched={showStitched && stitched?.plan_id === state.grids.at(-1)?.id ? stitched : undefined}
       />
       {!viewing && replay && (
         <Replay frames={frames} moments={timeline.map((t) => ({ id: t.id, time: t.time, label: t.type === "note" ? `Note: ${t.text}` : `${t.kind}: ${t.detail}` }))} span={span} onSpan={setSpan} playing={playing} onPlay={setPlaying} onHide={() => showReplay(false)} colourOf={colourOf} />
@@ -951,7 +966,16 @@ export function App({settings}: {settings?: ReactNode}) {
             />
           )}
           {connected && solution && (
-            <Grid image={acquisitions.find((a) => a.id === selected)} plan={state.grids.at(-1)} author={author} />
+            <Grid
+              image={acquisitions.find((a) => a.id === selected)}
+              plan={state.grids.at(-1)}
+              {...{ tool, author, area, progress, stitched, showStitched }}
+              onStitched={setStitched}
+              onShowStitched={setShowStitched}
+              stageFrom={acquisitions.find((a) => a.id === progress?.stage_from)?.name}
+              onTool={setTool}
+              onAreaUsed={() => setArea(undefined)}
+            />
           )}
           <Corrections {...{ acquisitions, placements, colourOf, selected }} onSelect={tap} />
         </div>
