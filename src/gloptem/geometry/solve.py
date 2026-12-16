@@ -651,6 +651,8 @@ def predicted_match(solution: Solution, parent_id: str, child_id: str) -> tuple[
     """Where the child should be in the parent: child-to-parent transform, and the covariance of its centre.
 
     In parent pixels, ready for matching. None if either has no real-space pixels.
+    The covariance is exact when the parent is the solution's reference. Otherwise it adds both images'
+    uncertainty, and counts twice any motion they share, so solve with the parent as reference first.
     """
     placed = {p.acquisition_id: p for p in solution.placements}
     parent, child = placed[parent_id], placed[child_id]

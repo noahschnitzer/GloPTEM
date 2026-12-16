@@ -15,7 +15,8 @@ import numpy as np
 from gloptem.capture.readers import Recording, link
 from gloptem.capture.state import fill
 from gloptem.core import previews
-from gloptem.core.models import AnyRecord, Correlation, Match, Solution, StateSample
+from gloptem.core.models import AnyRecord, Calibration, Correlation, Match, Solution, StateSample
+from gloptem.geometry.model import assumed_calibration
 from gloptem.geometry.solve import predicted_match, solve
 from gloptem.matching.choose import search_area
 from gloptem.matching.match import match, to_record
@@ -50,6 +51,9 @@ class Pipeline:
         self._version = 0  # of the last solution published
         self.recordings: dict[str, Recording] = {}
         self.solution: Solution | None = None
+        self._around: dict[
+            str, Solution | None
+        ] = {}  # solved with each parent as reference, until the next solve
 
     def restore(self, records: list[AnyRecord], recordings: list[Recording]) -> None:
         """Carry on from a saved session. Nothing here is published again."""
@@ -105,6 +109,10 @@ class Pipeline:
             self.recordings[a.id] = r
             fresh.append(r)
         fresh.sort(key=lambda r: r.acquisition.time_start)
+        calibrated = {r.scan_system for r in self._records if isinstance(r, Calibration)}
+        for system in sorted({r.acquisition.scan_system for r in fresh} - calibrated):
+            if (assumed := assumed_calibration(system)) is not None:
+                self._add(assumed)  # until one is measured; it also applies to images saved before
         for r in fresh:
             self._add(r.acquisition)
         for m in regions:
@@ -135,6 +143,7 @@ class Pipeline:
             self._progress("Solving positions", "")
         reference = self.solution.reference_id if self.solution else None
         self.solution = solve(self._records, reference, self._version + 1) or self.solution
+        self._around.clear()
 
     def _match_images(self, new: set[str]) -> bool:
         """Whether anything new was matched."""
@@ -165,9 +174,15 @@ class Pipeline:
     def _match(self, parent: Recording, child: Recording) -> Match | None:
         p, a = parent.acquisition, child.acquisition
         assert self.solution and p.shape and a.shape
-        expected = predicted_match(self.solution, p.id, a.id)
-        area = search_area(p.shape, a.shape, *expected) if expected else None
-        if area is None:
+        # With the parent as reference, motion that both images share is not counted twice.
+        if p.id not in self._around:
+            self._around[p.id] = solve(self._records, p.id)
+        around = self._around[p.id]
+        expected = predicted_match(around, p.id, a.id) if around else None
+        area = search_area(p.shape, a.shape, *expected) if expected else "it has no real-space pixels"
+        if isinstance(area, str):
+            if self._correlation:
+                self._correlation(Correlation(f"{a.name} ↔ {p.name}", "Not compared", 0, 0, None, 0.0, area))
             return None
         if self._progress:
             self._progress("Matching images", f"{a.name} ↔ {p.name}")
