@@ -29,22 +29,25 @@ Open [GloPTEM setup](http://127.0.0.1:8000). Over VS Code Remote SSH, forward po
 8000 in the **Ports** panel and open the forwarded address. **Browse** shows folders
 on the computer running GloPTEM.
 
-1. Keep the suggested session name or enter your own. Operator and specimen are optional.
-2. Choose **Browse** beside **Watch folders**. Use **Add folder** for a second source such as GMS.
-   Each folder includes its subfolders. For files saved earlier, use **Open past experiment**.
-3. Leave **Microscope logging** off for files alone. Only enable it with the responsible operator present.
-   **Advanced settings** contains image matching and clock corrections.
-4. Select **Start session**. In the map, use **Session settings → Stop & edit setup** to change folders.
-   Closing a browser tab leaves monitoring running. Ctrl+C stops the server.
+The start page offers two things:
 
-Use **Resume** to continue a session, **View** to open its map without monitoring, or **Reuse last setup**
-to start another session with the same folders. Each session saves its settings in
+- **Open** a folder or file you already have: microscope files, or an exported `.gloptem.zip`. See
+  [Open a past experiment](#open-a-past-experiment).
+- **Live acquisition** follows the folders where your software saves files, subfolders included. It starts with the folders
+  of the last live session. Choose **Continue** under **Session** to carry on an earlier one. Leave **Microscope logging** off
+  for files alone, and only enable it with the responsible operator present. **Options** holds image matching and clock
+  corrections.
+
+**Recent** reopens a saved map. In the map, **Session settings → Stop & edit setup** changes the folders. Closing a browser
+tab leaves monitoring running. Ctrl+C stops the server.
+
+Each session saves its settings in
 `./sessions/<name>/gloptem.local.json`. Keep that file private as it can contain a microscope address.
 To choose another location or port, run `gloptem setup --sessions ./sessions --port 18443`.
 
 | Command | |
 |---|---|
-| `gloptem` or `gloptem setup` | Choose folders and start, resume or view a session in the browser |
+| `gloptem` or `gloptem setup` | Open files or start a live session in the browser |
 | `gloptem demo` | Play the example records into the map |
 | `gloptem open <session>` | View a saved session, or unpack and view an exported `.gloptem.zip` (into `./sessions/`) |
 | `gloptem live <session> --host <scope-ip> --watch <folder>` | Follow a session as it happens. Read-only, but have the operator present |
@@ -55,10 +58,10 @@ To choose another location or port, run `gloptem setup --sessions ./sessions --p
 
 ## Open a past experiment
 
-Run `gloptem`, choose **Open past experiment**, and pick a folder or one file. GloPTEM looks inside for a registration
+Run `gloptem`, choose **Open**, and pick a folder or one file. GloPTEM looks inside for a registration
 exported before (`.gloptem.zip`) and shows what it found. With one, the saved positions, matches and decisions are used,
-pictures are remade from the raw files, and only files that it does not hold are registered. Choose **Register again** to
-start afresh. The folder may have been moved or renamed. `gloptem import` does the same, and `--register-again` turns it off.
+pictures are remade from the raw files, and only files that it does not hold are registered. Tick **Register everything
+again** to start afresh. The folder may have been moved or renamed. `gloptem import` does the same, and `--register-again` turns it off.
 
 To have it found next time, open **Export** in the header and choose **Save beside the data**. This adds one small file
 to the folder of the raw files, and never changes or replaces a file there.
@@ -69,17 +72,16 @@ Use **Export** in the header to download the session as one `<name>_<date>.glopt
 record, the same format as `examples/session/records.jsonl`), `placements.csv` (the latest position of every acquisition,
 with its uncertainty, for spreadsheets and other programs) and a `manifest.json`. You can include the map
 pictures, which can make it hundreds of MB, or keep only the latest positions. Open it again with `gloptem open <file>.gloptem.zip`: it is unpacked once into
-`./sessions/` as a normal session, which then also appears under **View** in the setup screen.
+`./sessions/` as a normal session, which then also appears under **Recent** on the start page.
 
-In the browser launcher (`gloptem` or `gloptem setup`), **Open file…** does the same from the page: it opens the exported file
-as a saved session in a new tab. Several sessions can be open at once, each in its own tab. **+ New session** starts or
-resumes another, and **×** closes one. A tab that logs the microscope through AutoScript is marked **Live acquisition**, and
+In the browser launcher (`gloptem` or `gloptem setup`), **Open** does the same, in a new tab. Several sessions can be open at once, each in its own tab. **+ Open or start** adds
+another, and **×** closes one. A tab that logs the microscope through AutoScript is marked **Live acquisition**, and
 one that only follows folders is marked **Watching**. Only one tab at a time can log the microscope. Switching tabs redraws the
 map, so the zoom is not kept.
 
 ## Review a recorded dataset
 
-Use **Open past experiment**. Importing into a new session keeps previous results intact. Older previews lack the original intensity
+Use **Open** on the start page. Importing into a new session keeps previous results intact. Older previews lack the original intensity
 range needed for shared contrast, and saved solutions predate magnification series detection.
 
 - **Registration** shows files processed in the current batch, the current operation and the image pair

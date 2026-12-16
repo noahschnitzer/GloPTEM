@@ -12,18 +12,14 @@ main.setup { min-height: 100vh; padding-bottom: 60px; }
 .setup nav, .setup .row, .setup h2, .setup .wordmark, .setup summary, .setup footer,
 .setup button, .app header > button { display: flex; align-items: center; gap: 9px; }
 .setup nav { height: 62px; border-bottom: 1px solid #28323d; padding: 0 max(5vw, 24px); background: #121921; }
-.setup nav span { margin-left: 12px; padding-left: 20px; border-left: 1px solid #384450; color: var(--muted); }
 .setup .wordmark { font-weight: 700; font-size: 18px; letter-spacing: -.5px; }
 .setup .wordmark svg { width: 25px; height: 25px; }
 .setup svg { flex-shrink: 0; }
 .setup h2 svg, .setup .wordmark svg, .setup summary svg, .setup .directories svg { color: var(--mint); }
-.setup-body { width: min(990px, 90%); margin: clamp(24px, 5vh, 58px) auto 0; }
+.setup-body { width: min(680px, 90%); margin: clamp(24px, 5vh, 58px) auto 0; }
 .setup h1 { font-size: clamp(25px, 3vw, 34px); line-height: 1.25; letter-spacing: -1px; }
 .setup h2, .setup summary { font-size: 16px; font-weight: 620; margin: 0; letter-spacing: -.25px; }
 .setup p { margin: 5px 0 0; color: var(--muted); font-size: 13px; }
-.setup-body > p { font-size: 15px; margin-bottom: 26px; }
-.setup .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 304px; align-items: start; gap: 22px; }
-.setup .sections { display: grid; gap: 14px; min-width: 0; }
 .setup section, .setup details, .setup dialog, dialog.active-settings {
   min-width: 0; border-radius: 13px; border: 1px solid var(--line); padding: 20px 23px; background: var(--card);
 }
@@ -32,7 +28,7 @@ main.setup { min-height: 100vh; padding-bottom: 60px; }
 .setup summary::after { content: "⌄"; margin-left: auto; color: var(--muted); }
 .setup details[open] summary::after { transform: rotate(180deg); }
 .setup label { display: block; margin-top: 14px; font-size: 13px; color: #d0dae4; font-weight: 500; }
-.setup label.check { display: flex; gap: 9px; align-items: center; cursor: pointer; }
+.setup label.check { display: flex; gap: 9px; padding: 0; border: 0; align-items: center; cursor: pointer; }
 .setup label.check input { accent-color: var(--mint); margin: 0; width: 16px; height: 16px; }
 .setup .pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
 .setup input:not([type=checkbox]), .setup select { width: 100%; min-width: 0; background: #10161d;
@@ -52,17 +48,9 @@ main.setup { min-height: 100vh; padding-bottom: 60px; }
 .setup button[role=switch] i { width: 16px; height: 16px; border-radius: 50%; background: white; transform: translateX(-9px); }
 .setup button[role=switch][aria-checked=true] { background: var(--mint); }
 .setup button[role=switch][aria-checked=true] i { transform: translateX(9px); background: #14241f; }
-.setup .modes { display: flex; padding: 3px; background: #0f151d; border-radius: 8px; }
-.setup .modes button { padding: 5px 12px; font-size: 13px; border: 0; background: transparent; color: var(--muted); }
-.setup .modes button[aria-pressed=true] { background: #2c3a45; color: var(--mint); }
 .setup .path { margin-top: 12px; }
 .setup .path button[aria-label] { padding: 7px; border: none; background: transparent; }
-.setup .review { position: sticky; top: 20px; background: #17232a; border-color: #30434b; }
-.setup .review dl { display: block; margin: 14px 0 20px; border-top: 1px solid #33424b; }
-.setup .review dt { margin: 14px 0 3px; font-size: 12px; color: var(--muted); }
-.setup .review dd, dialog.active-settings { overflow-wrap: anywhere; }
-.setup .review .primary { width: 100%; justify-content: space-between; padding: 10px 15px; }
-.setup .review p { margin-top: 12px; }
+dialog.active-settings { overflow-wrap: anywhere; }
 .setup p[role=alert] { color: #ffc19d; padding: 10px 12px; background: #392928; border-radius: 6px; margin-bottom: 12px; overflow-wrap: anywhere; }
 .setup dialog, dialog.active-settings { width: min(610px, 94vw); color: #eff5fa; box-shadow: 0 20px 90px #0007; }
 .setup dialog::backdrop, .setup::backdrop { background: #070c11cc; }
@@ -71,10 +59,8 @@ main.setup { min-height: 100vh; padding-bottom: 60px; }
 .directories { height: min(340px, 45vh); overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px; }
 .setup .directories button { border: none; width: 100%; justify-content: flex-start; background: transparent; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 @media (max-width: 790px) {
-  .setup .workspace { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .setup section, .setup details, .setup dialog { padding: 16px; }
-  .setup .review { position: static; }
-  .app header { gap: 10px; flex-wrap: wrap; }
+    .app header { gap: 10px; flex-wrap: wrap; }
 }
 @media (max-width: 470px) {
   .setup .pair { grid-template-columns: minmax(0,1fr); gap: 0; }
@@ -82,5 +68,21 @@ main.setup { min-height: 100vh; padding-bottom: 60px; }
   .setup button { padding-inline: 8px; }
 }
 .setup .found { margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--line); }
-.setup .found label.check { align-items: flex-start; }
-.setup .found small { display: block; color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
+.setup .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 24px 0; }
+.setup .choices button { height: auto; flex-direction: column; align-items: flex-start; gap: 4px; padding: 26px; border-radius: 13px; border-color: var(--line);
+  background: var(--card); white-space: normal; text-align: left; }
+.setup .choices button:hover { border-color: var(--mint); }
+.setup .choices svg { width: 28px; height: 28px; margin-bottom: 10px; color: var(--mint); }
+.setup .choices b { font-size: 19px; }
+.setup .choices span { color: var(--muted); font-weight: 400; }
+.setup .recent button:not(.link) { width: 100%; justify-content: space-between; margin-top: 6px; border-color: transparent; background: transparent; }
+.setup .recent button:not(.link):hover { background: #242e39; }
+.setup .recent small { color: var(--muted); font-weight: 400; }
+.setup form:not(.row) { display: grid; gap: 14px; }
+.setup form:not(.row) > .link { justify-self: start; margin: 0; }
+.setup form:not(.row) > .primary { justify-content: space-between; padding: 10px 18px; }
+.setup .chosen { min-width: 0; overflow-wrap: anywhere; }
+.setup select { height: auto; }
+.setup .found b { color: #eff5fa; }
+.setup .found p { font-size: 14px; }
+@media (max-width: 600px) { .setup .choices { grid-template-columns: minmax(0, 1fr); } }
