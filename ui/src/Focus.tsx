@@ -1,3 +1,4 @@
+import { useApi } from "./api";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
 import { formatLength, formatTime } from "./format";
 import { previewUrl } from "./previews";
@@ -113,6 +114,7 @@ function corners(a: Acquisition, p: Placement): [number, number][] {
 
 /** Where the focus was set, and what to set at a new place. It suggests a number and changes nothing. */
 export function Focus({ session, open, acquisitions, placements, signals, hidden, onSelect }: Props) {
+  const base = useApi();
   const storage = `gloptem-focus-${session}`;
   const [marks, setMarks] = useState(() => load(storage));
   const [specimen, setSpecimen] = useState("lamella");
@@ -158,7 +160,7 @@ export function Focus({ session, open, acquisitions, placements, signals, hidden
     let timer: number;
     async function ask() {
       try {
-        const response = await fetch(`/api/focus?${question}${area}`, { signal: controller.signal, cache: "no-store" });
+        const response = await fetch(`${base}/focus?${question}${area}`, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error();
         const next: View = await response.json();
         if (controller.signal.aborted) return;
@@ -187,7 +189,7 @@ export function Focus({ session, open, acquisitions, placements, signals, hidden
       controller.abort();
       clearTimeout(timer);
     };
-  }, [open, question, left, bottom, width, mapped]);
+  }, [open, question, left, bottom, width, mapped, base]);
 
   const mark = (p: Point, sharp: boolean) => {
     const rest = (ids: string[]) => ids.filter((id) => !p.images.includes(id));
@@ -240,7 +242,7 @@ export function Focus({ session, open, acquisitions, placements, signals, hidden
         const p = placements.get(a.id);
         const signal = signals.get(a.id);
         if (!signal || !p?.pixel_to_specimen || !a.shape || !a.pixel_size || hidden.has(a.id)) return [];
-        return [{ a, url: previewUrl(a.id, signal), affine: p.pixel_to_specimen, outline: corners(a, p), wide: a.shape[0] * a.pixel_size[0] }];
+        return [{ a, url: previewUrl(base, a.id, signal), affine: p.pixel_to_specimen, outline: corners(a, p), wide: a.shape[0] * a.pixel_size[0] }];
       })
     : [];
   const reaches = (outline: [number, number][], [x0, x1, y0, y1]: [number, number, number, number]) => {

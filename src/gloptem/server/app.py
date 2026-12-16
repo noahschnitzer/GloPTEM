@@ -1,6 +1,8 @@
 """Web server: sends the browser every saved record, then new ones as they arrive."""
 
 import asyncio
+import os
+import tempfile
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -13,8 +15,9 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
+from starlette.background import BackgroundTask
 
-from gloptem.core import previews
+from gloptem.core import bundle, previews
 from gloptem.core.models import (
     AnyRecord,
     Correlation,
@@ -244,6 +247,28 @@ def create_app(
         at = None if x is None or y is None else (x, y)
         box = None if left is None or bottom is None or width is None else (left, bottom, width)
         return await asyncio.to_thread(focus, hub.records(), leave_out, confirm, specimen, group, at, box)
+
+    @app.get("/api/export", response_class=FileResponse)
+    async def export(
+        solutions: bundle.Which = "all",
+        with_previews: Annotated[bool, Query(alias="previews")] = True,
+    ) -> FileResponse:
+        """The whole session as one bundle to download (see core/bundle.py). Changes nothing."""
+        records = hub.records()
+        handle, name = tempfile.mkstemp(suffix=".zip")
+        os.close(handle)
+        path = Path(name)
+        try:
+            await asyncio.to_thread(bundle.write, records, path, session, solutions, with_previews)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return FileResponse(
+            path,
+            media_type="application/zip",
+            filename=bundle.file_name(records),
+            background=BackgroundTask(path.unlink, missing_ok=True),
+        )
 
     @app.get("/api/previews")
     def all_previews() -> dict[str, list[str]]:

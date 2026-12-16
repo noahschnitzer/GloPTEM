@@ -475,6 +475,11 @@ never from its pixel size.
 - **A recording is good enough** when someone who was not there can replay it and find the raw data behind
   every item on the map.
 
+**Export bundle.** The header's Export saves one `.gloptem.zip` with `records.jsonl` (all records), `placements.csv`
+(latest positions and uncertainty), previews and a manifest. `gloptem open <bundle>` and the launcher's Open file… rebuild a
+normal session folder from it, so a finished analysis can be reloaded, shared or read by other programs without the raw data.
+Several sessions can be open at once in tabs, with a live one marked as such.
+
 OME-Zarr export can come later for images; spectra and 4D data need separate thought.
 
 ## User interface

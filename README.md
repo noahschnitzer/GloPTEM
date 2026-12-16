@@ -46,12 +46,26 @@ To choose another location or port, run `gloptem setup --sessions ./sessions --p
 |---|---|
 | `gloptem` or `gloptem setup` | Choose folders and start, resume or view a session in the browser |
 | `gloptem demo` | Play the example records into the map |
-| `gloptem open <session>` | View a saved session |
+| `gloptem open <session>` | View a saved session, or unpack and view an exported `.gloptem.zip` (into `./sessions/`) |
 | `gloptem live <session> --host <scope-ip> --watch <folder>` | Follow a session as it happens. Read-only, but have the operator present |
 | `gloptem import <session> <files or folders>` | Make a session from `.emd`, `.dm4`, `.dm3`, `.mrc` and other files |
 | `gloptem simulate <session>` | Save a made-up session with a tilt and a slip, matched and solved. Takes about 30 seconds |
 | `gloptem focus <session>` | List where the focus was set. `--at X Y` predicts the defocus at a stage position in um; `--check` tests the predictions |
 | `gloptem check --host <scope-ip>` | Read the microscope state once. Read-only, but have the operator present |
+
+## Export a session
+
+Use **Export** in the header to download the session as one `<name>_<date>.gloptem.zip`. It holds `records.jsonl` (every
+record, the same format as `examples/session/records.jsonl`), `placements.csv` (the latest position of every acquisition,
+with its uncertainty, for spreadsheets and other programs), the map previews, and a `manifest.json`. You can leave out the
+images, or keep only the latest positions. Open it again with `gloptem open <file>.gloptem.zip`: it is unpacked once into
+`./sessions/` as a normal session, which then also appears under **View** in the setup screen.
+
+In the browser launcher (`gloptem` or `gloptem setup`), **Open file…** does the same from the page: it opens the exported file
+as a saved session in a new tab. Several sessions can be open at once, each in its own tab. **+ New session** starts or
+resumes another, and **×** closes one. A tab that logs the microscope through AutoScript is marked **Live acquisition**, and
+one that only follows folders is marked **Watching**. Only one tab at a time can log the microscope. Switching tabs redraws the
+map, so the zoom is not kept.
 
 ## Review a recorded dataset
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useApi } from "./api";
 
 export type Correlation = {
   pair: string;
@@ -96,6 +97,7 @@ function Correlations({ status }: { status: Progress }) {
 
 /** Live registration status, polled faster while a comparison runs. Null in a saved map or demo: no watcher. */
 export function useRegistration(): Progress | null {
+  const base = useApi();
   const [status, setStatus] = useState<Progress | null>(null);
   const running = !!status?.correlation;
   useEffect(() => {
@@ -103,7 +105,7 @@ export function useRegistration(): Progress | null {
     let timer: number;
     async function poll() {
       try {
-        const response = await fetch("/api/registration", { signal: controller.signal, cache: "no-store" });
+        const response = await fetch(`${base}/registration`, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error();
         const next: Progress | null = await response.json();
         if (!next) return; // no watcher in a saved map or demo
@@ -118,7 +120,7 @@ export function useRegistration(): Progress | null {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [running]);
+  }, [running, base]);
   return status;
 }
 

@@ -5,6 +5,7 @@ import DeckGL from "@deck.gl/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FLAG_COLOUR, type Flag, isIncomplete } from "./flags";
 import { formatLength } from "./format";
+import { useApi } from "./api";
 import { useAutoContrast, visibleRange } from "./autoContrast";
 import { ContrastLayer, useContrast } from "./Contrast";
 
@@ -271,6 +272,7 @@ interface Props {
 }
 
 export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author }: Props) {
+  const base = useApi();
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<OrthographicViewState>();
   const [size, setSize] = useState<Point>([0, 0]);
@@ -430,7 +432,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     setPlacing({ ...placing, at, busy: true, problem: undefined });
     // Nobody points closer than a few pixels on the screen, or than one pixel of the image beneath.
     const sigma = Math.max(4 / scale / UM, pixelSize(host));
-    const problem = await placeByHand(placing.id, placing.host, [at[0] / UM, at[1] / UM], sigma, author);
+    const problem = await placeByHand(base, placing.id, placing.host, [at[0] / UM, at[1] / UM], sigma, author);
     setPlacing(problem ? { ...placing, at, problem } : undefined);
   };
   useEffect(() => {
