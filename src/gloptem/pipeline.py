@@ -37,11 +37,9 @@ COMPLETE = 0.99  # fraction of the rows; a complete scan may still end in a blan
 
 
 def resolve(records: list[AnyRecord]) -> Solution | None:
-    """Place everything again after a decision, when no pipeline is running. Keeps the same reference."""
+    """Place everything again after a decision, when no pipeline is running. The widest image is reference."""
     latest = max((r for r in records if isinstance(r, Solution)), key=lambda s: s.version, default=None)
-    if latest is None:
-        return solve(records)
-    return solve(records, latest.reference_id, latest.version + 1)
+    return solve(records, None, latest.version + 1 if latest else 1)
 
 
 class Pipeline:
@@ -196,11 +194,11 @@ class Pipeline:
             self._publish(self.solution)
 
     def _solve(self) -> None:
-        # The first solution chooses the reference. Keeping it stops the whole map from moving later.
+        # The widest image is the reference, even if it came later: the first image may be a close-up.
+        # A wider one arriving moves the whole map, and the map then shows the new overview.
         if self._progress:
             self._progress("Solving positions", "")
-        reference = self.solution.reference_id if self.solution else None
-        self.solution = solve(self._records, reference, self._version + 1) or self.solution
+        self.solution = solve(self._records, None, self._version + 1) or self.solution
         self._around.clear()
 
     def _match_images(self, new: set[str]) -> bool:
