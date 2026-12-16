@@ -547,7 +547,7 @@ export function App({settings}: {settings?: ReactNode}) {
         </div>
         <div role="tabpanel" id="panel-focus" aria-labelledby="tab-focus" hidden={tab !== "focus"}>
           {connected && session ? (
-            <Focus key={session.id} session={session.id} open={tab === "focus"} onSelect={setSelected} />
+            <Focus key={session.id} session={session.id} open={tab === "focus"} {...{ acquisitions, placements, signals, hidden }} onSelect={setSelected} />
           ) : (
             <section>
               <small className="hint">Focus appears once the session is connected.</small>

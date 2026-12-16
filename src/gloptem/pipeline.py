@@ -7,6 +7,7 @@ from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from time import monotonic
 
@@ -25,7 +26,8 @@ from gloptem.core.models import (
     Solution,
     StateSample,
 )
-from gloptem.geometry.model import assumed_calibration
+from gloptem.focus.view import view
+from gloptem.geometry.model import assumed_calibration, stage_to_map
 from gloptem.geometry.solve import predicted_match, solve
 from gloptem.matching.choose import search_area
 from gloptem.matching.match import match, to_record
@@ -34,6 +36,9 @@ CLOSER = 1.5  # how much narrower an image must be to count as a closer view
 CACHE_BYTES = 96 * 1024**2  # retain recently decoded detector images, including previews
 PARENTS = 3  # how many wider images to try
 COMPLETE = 0.99  # fraction of the rows; a complete scan may still end in a blank line
+
+
+focus_view = partial(view, to_map=stage_to_map)  # for the Focus panel, drawn over the map's images
 
 
 def resolve(records: list[AnyRecord]) -> Solution | None:

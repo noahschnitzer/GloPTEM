@@ -104,3 +104,31 @@ test("focus has its own tab, apart from the image list", async ({ page }) => {
   await page.getByRole("tab", { name: "Focus" }).click();
   await expect(page.getByText("7 of 8 places in focus")).toBeVisible();
 });
+
+test("the plot lies over the overview, and a click on the image asks for that stage position", async ({ page }) => {
+  // The example has no pictures, so serve one for the overview.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==", "base64");
+  await page.route("**/api/previews", (route) => route.fulfill({ json: { overview: ["HAADF"] } }));
+  await page.route("**/api/acquisitions/overview/preview**", (route) => route.fulfill({ body: png, contentType: "image/png" }));
+  await page.reload();
+  await page.getByRole("tab", { name: "Focus" }).click();
+  const focus = page.getByRole("region", { name: "Focus", exact: true });
+  const plot = focus.getByRole("group", { name: /Focus points/ });
+  await expect(plot.locator("image")).toHaveCount(1);
+  await expect(focus).toContainText("Click your target on the image");
+  await focus.getByRole("button", { name: "Overview", exact: true }).click();
+  const [frame, image] = [(await plot.boundingBox())!, (await plot.locator("image").boundingBox())!];
+  expect(Math.abs(image.width - frame.width)).toBeLessThan(3);
+
+  // Midway between places 1 and 3 is stage 0, 0, whichever way the map is turned.
+  const middle = async (name: RegExp) => {
+    const b = (await plot.getByRole("button", { name }).boundingBox())!;
+    return [b.x + b.width / 2, b.y + b.height / 2] as const;
+  };
+  await focus.getByRole("button", { name: "Fit" }).click();
+  const [one, three] = [await middle(/^Place 1,/), await middle(/^Place 3,/)];
+  await page.mouse.click((one[0] + three[0]) / 2, (one[1] + three[1]) / 2);
+  await focus.getByText("Coordinates, conditions and list").click();
+  expect(Math.abs(Number(await focus.getByLabel("Stage x").inputValue()))).toBeLessThan(0.01);
+  expect(Math.abs(Number(await focus.getByLabel("y", { exact: true }).inputValue()))).toBeLessThan(0.01);
+});
