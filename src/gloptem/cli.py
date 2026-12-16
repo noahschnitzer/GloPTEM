@@ -251,7 +251,7 @@ def prepare_live(args: argparse.Namespace):
                 if stop.is_set():
                     raise InterruptedError("Session stopped")
                 if update.outcome:
-                    compared += 1
+                    compared += int(update.phase != "Not compared")
                     accepted += int(update.outcome == "Accepted")
                     recent = (update, *recent[:9])
                 progress("Matching images", update.pair, None if update.outcome else update)

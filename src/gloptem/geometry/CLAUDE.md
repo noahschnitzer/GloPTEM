@@ -9,13 +9,10 @@ Turns what the microscope reported, and the matches, into positions on the speci
 
 ## Using it
 
-`solve(records, reference_id, version)` takes every record of the session so far and places everything again. Keep
-passing the same `reference_id`: a new overview would move the whole map. It took 0.1 s for 20 images and
+`solve(records, reference_id, version)` takes every record of the session so far and places everything again.
+Without `reference_id` the widest image defines the map, and the pipeline relies on that: the first image of a
+session may be a close-up. A wider image arriving later moves the whole map, and the map shows it as the overview. It took 0.1 s for 20 images and
 0.4 s for 120, so run it off the server's event loop.
-
-`solve_with_uncertainty` also returns an `Uncertainty`. Pass it to `predicted_match` when looking for one image in
-another. Adding up how uncertain each is on the map counts the motion they share twice, which once ruled out a pair
-that matched easily.
 
 ## Keep
 
@@ -37,6 +34,9 @@ Every number in `Assumptions` is a guess until the return test on the microscope
 were inside the stated 95% range.
 
 The tilt-axis order, and whether the stage moves along lab axes when tilted, are also assumed. See `model.py`.
+
+Velox axis signs are assumed too: `assumed_calibration` in `model.py`, which the pipeline records once per
+session, as `measured=False`, until a measured `Calibration` replaces it.
 
 ## Not covered yet
 

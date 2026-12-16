@@ -247,16 +247,21 @@ def test_a_restarted_session_carries_on(session, tmp_path):
     assert isinstance(solution, Solution) and solution.version == 3 and solution.reference_id == "overview"
 
 
-def test_an_overview_taken_late_places_what_came_before_without_moving_the_map(session, tmp_path):
-    _, calibration, (overview, close) = session
+def test_an_overview_taken_late_becomes_the_reference(session, tmp_path):
+    made, calibration, (overview, close) = session
     records = []
     pipeline = Pipeline(tmp_path, records.append)
     pipeline.note(calibration)
     pipeline.add([close])
+    assert records[-1].reference_id == "close"  # the only image so far
     pipeline.add([overview])
     assert any(isinstance(r, Match) for r in records)
-    assert records[-1].reference_id == "close"
-    assert all(p.support != "predicted" for p in records[-1].placements)
+    last = records[-1]
+    assert last.reference_id == "overview"  # the widest, though it came second
+    placed = {p.acquisition_id: p for p in last.placements}
+    assert placed["overview"].support == "reference" and placed["close"].support == "matched"
+    # Positions are in the new overview's frame, which here is the specimen's own
+    assert np.hypot(*(np.array(placed["close"].position) - made.centres["close"])) < 5e-9
 
 
 def test_matching_only_checks_three_closest_wider_candidates_the_widest_and_new_pairs(
@@ -325,6 +330,53 @@ def test_image_cache_evicts_old_frames(tmp_path, session, monkeypatch):
     for recording in (a, a, b, a):
         worker._image(recording, "HAADF")
     assert len(loaded) == 3
+
+
+def test_a_pair_is_judged_by_its_own_motion_not_by_the_move_from_the_reference(
+    tmp_path, session, monkeypatch
+):
+    from gloptem import pipeline as module
+
+    _, _, (overview, close) = session
+    stage = overview.acquisition.stage
+
+    def at(source, name, x, minute):
+        when = {
+            "time_start": NOW + timedelta(minutes=minute),
+            "time_end": NOW + timedelta(minutes=minute, seconds=5),
+        }
+        moved = {"id": name, "name": name, "stage": stage.model_copy(update={"x": x}), **when}
+        return Recording(source.acquisition.model_copy(update=moved), source.images)
+
+    compared, correlations = [], []
+    monkeypatch.setattr(module, "match", lambda *args, **kwargs: compared.append(1))
+    worker = Pipeline(
+        tmp_path, lambda r: None, correlation=correlations.append
+    )  # no calibration: any direction
+    worker.add([at(close, "far", 30e-6, 0)])  # the reference, 30 um from the rest
+    worker.add([at(overview, "wide", 0.0, 1)])
+    worker.add([at(close, "detail", 0.0, 2)])  # the stage did not move, so it is surely inside "wide"
+    assert compared == [1]
+    skipped = [c for c in correlations if c.phase == "Not compared"]
+    assert [(c.pair, c.outcome) for c in skipped] == [
+        ("far ↔ wide", "the predicted position is too uncertain to say it is in the wider image")
+    ]
+
+
+def test_velox_images_get_the_assumed_calibration_once(tmp_path, session):
+    _, _, (overview, close) = session
+    velox = [
+        Recording(r.acquisition.model_copy(update={"scan_system": "Velox"}), r.images)
+        for r in (overview, close)
+    ]
+    records = []
+    worker = Pipeline(tmp_path, records.append, compare_images=False)
+    worker.add(velox[:1])
+    worker.add(velox[1:])
+    calibrations = [r for r in records if r.type == "calibration"]
+    assert len(calibrations) == 1 and calibrations[0].scan_system == "Velox" and not calibrations[0].measured
+    # Before the first image, so that every solution uses it
+    assert [r.type for r in records[:2]] == ["calibration", "acquisition"]
 
 
 def test_a_removed_image_is_left_alone_and_matched_once_restored(session, tmp_path):

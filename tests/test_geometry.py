@@ -4,7 +4,7 @@ from tests.test_records import records  # noqa: F401  (fixture)
 
 from gloptem.core.models import Acquisition, Calibration, Event, Match, MatchDecision, Solution, StagePosition
 from gloptem.geometry.model import place, view
-from gloptem.geometry.solve import predicted_match, solve, solve_with_uncertainty
+from gloptem.geometry.solve import predicted_match, solve
 from gloptem.matching.match import match, to_record
 from gloptem.simulate.lamella import Shot, Truth, render, simulate, true_match
 
@@ -185,37 +185,6 @@ def test_a_prediction_is_ready_for_the_matcher():
     whole = [np.vstack([sim.transforms[i], [0, 0, 1]]) for i in ("overview", "a")]
     np.testing.assert_allclose(told, np.linalg.solve(*whole)[:2], atol=1e-6)
     assert np.sqrt(covariance[0, 0]) == pytest.approx(200e-9 / (10e-6 / 2048), rel=0.1)
-
-
-def test_images_after_the_same_move_are_searched_for_by_what_differs_between_them():
-    """Uncertain on the map, yet certain relative to each other. Adding the two once ruled out a pair."""
-    shots = [
-        OVERVIEW,
-        Shot("wide", 2, 5e-6, (3e-6, 0.0), 2048),
-        Shot("same", 4, 1e-6, (3e-6, 0.0)),
-        Shot("back", 6, 1e-6, (1e-6, 0.0)),
-    ]
-    sim = simulate(shots, np.random.default_rng(12), QUIET)
-    uncalibrated = [r for r in sim.records if not isinstance(r, Calibration)]
-    solution, uncertainty = solve_with_uncertainty(uncalibrated)
-
-    def sigma(child, *known):
-        _, covariance = predicted_match(solution, "wide", child, *known)
-        return np.sqrt(covariance[0, 0]) * 5e-6 / 2048
-
-    assert sigma("same") > 4e-6  # both moved 3 um from the reference, in an unknown direction
-    assert sigma("same", uncertainty) < 10e-9
-    assert sigma("back", uncertainty) == pytest.approx(2e-6, rel=0.05)  # only the last move counts
-
-
-def test_relative_uncertainty_keeps_the_doubt_about_a_match():
-    """A jump that only one match implies moves one image and not the other, so it must widen the search."""
-    rng = np.random.default_rng(6)
-    still = [OVERVIEW, Shot("wide", 2, 1e-6, HERE), Shot("jumped", 4, 1e-6, HERE, slip=(6e-7, 0.0))]
-    sim = simulate(still, rng)
-    matches = [true_match(sim, "overview", i, rng) for i in ("wide", "jumped")]
-    _, uncertainty = solve_with_uncertainty([*sim.records, *matches])
-    assert np.sqrt(uncertainty.between("jumped", "wide")[0, 0]) > 100e-9
 
 
 def test_rendered_images_are_matched_and_solved_together():

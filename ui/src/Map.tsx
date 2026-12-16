@@ -3,7 +3,7 @@ import { PathStyleExtension, type PathStyleExtensionProps } from "@deck.gl/exten
 import { IconLayer, LineLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
 import DeckGL from "@deck.gl/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FLAG_COLOUR, type Flag } from "./flags";
+import { FLAG_COLOUR, type Flag, isIncomplete } from "./flags";
 import { formatLength } from "./format";
 import { ContrastLayer, useContrast } from "./Contrast";
 
@@ -153,7 +153,7 @@ const DASH: { [S in Placement["support"]]: [number, number] } = {
   manual: [1.5, 3],
 };
 
-function Legend({ kinds }: { kinds: Kind[] }) {
+function Legend({ kinds, incomplete }: { kinds: Kind[]; incomplete: boolean }) {
   const line = (dash: string, colour = "#ededed") => (
     <svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" stroke={colour} strokeWidth="2" strokeDasharray={dash} /></svg>
   );
@@ -165,6 +165,7 @@ function Legend({ kinds }: { kinds: Kind[] }) {
       <li>{line("1.5 3")}By hand</li>
       <li>{line("1.5 3", "#85858b")}Other position that fits</li>
       <li>{line("", "#85858b")}Match between two images</li>
+      {incomplete && <li>{line("", `rgb(${FLAG_COLOUR})`)}Incomplete scan</li>}
       <li><svg width="26" height="14" aria-hidden="true"><circle cx="13" cy="7" r="5.5" fill="none" stroke={`rgb(${FLAG_COLOUR})`} strokeWidth="2" /></svg>Flagged</li>
     </ul>
   );
@@ -178,6 +179,31 @@ function fit(outline: Point[], width: number, height: number): OrthographicViewS
   return { target: [(x0 + x1) / 2, (y0 + y1) / 2, 0], zoom: Math.log2(scale), minZoom: -4, maxZoom: 24 };
 }
 
+/** Says what is happening to the image being registered, above it, kept on screen. */
+function RegisteringLabel({ registering: r, items, project, size }: { registering?: Registering; items: Item[]; project: (p: Point) => Point; size: Point }) {
+  const child = items.find((i) => i.acquisition.id === r?.child);
+  const parent = items.find((i) => i.acquisition.id === r?.parent);
+  if (!r || !child) return null;
+  const corners = (child.outline ?? [child.centre]).map(project);
+  const x = Math.min(Math.max((Math.min(...corners.map((c) => c[0])) + Math.max(...corners.map((c) => c[0]))) / 2, 120), size[0] - 120);
+  const y = Math.min(Math.max(Math.min(...corners.map((c) => c[1])) - 8, 56), size[1] - 8);
+  const parentName = parent?.acquisition.name ?? "the wider image";
+  const matched = r.outcome === "Accepted";
+  return (
+    <div className={`registering ${r.outcome ? (matched ? "matched" : "unmatched") : "working"}`} style={{ left: x, top: y }} role="status">
+      {r.outcome ? (
+        <strong>{matched ? `Matched to ${parentName}` : `Not matched: ${r.outcome}`}</strong>
+      ) : (
+        <>
+          <strong>Registering</strong>
+          <small>{r.phase} · with {parentName}</small>
+          {!!r.total && r.total > 1 && <progress max={r.total} value={r.done} aria-label="Comparison progress" />}
+        </>
+      )}
+    </div>
+  );
+}
+
 function ScaleBar({ zoom }: { zoom: number }) {
   const metresPerPixel = 1 / (2 ** zoom * UM);
   const longest = 140 * metresPerPixel;
@@ -188,6 +214,30 @@ function ScaleBar({ zoom }: { zoom: number }) {
       {formatLength(length)}
     </div>
   );
+}
+
+/** The image being registered and the one it is compared with; `outcome` once the comparison has finished. */
+export interface Registering {
+  child: string;
+  parent: string;
+  phase?: string;
+  done?: number;
+  total?: number;
+  outcome?: string;
+}
+
+/** 0 to 1 and back about once a second while `active`, for something that is still working. */
+function usePulse(active: boolean): number {
+  const [value, setValue] = useState(0);
+  useEffect(() => {
+    if (!active || matchMedia("(prefers-reduced-motion: reduce)").matches) return setValue(0);
+    let frame = requestAnimationFrame(function step(t) {
+      setValue((1 - Math.cos((t / 1200) * 2 * Math.PI)) / 2);
+      frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active]);
+  return value;
 }
 
 interface Props {
@@ -210,9 +260,10 @@ interface Props {
   onSelect: (id?: string) => void;
   /** Signal to draw for each acquisition that has a preview */
   signals: Map<string, string>;
+  registering?: Registering;
 }
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade }: Props) {
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<OrthographicViewState>();
   const [size, setSize] = useState<Point>([0, 0]);
@@ -269,7 +320,13 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     const field = a.shape && a.pixel_size ? a.shape[0] * a.pixel_size[0] * UM : 0;
     return { id: a.id, centre: i.centre, field, acquisition: a, placement: i.placement };
   });
-  const packs = view ? pack(members, scale, new Set(selected ? [selected] : [])) : [];
+  // The selected image, and images being registered, always stay out of circles.
+  const loose = new Set([selected, registering?.child, registering?.parent].filter((id): id is string => !!id));
+  const packs = view ? pack(members, scale, loose) : [];
+  const working = registering && !registering.outcome ? registering.child : undefined;
+  const pulse = usePulse(!!working);
+  const isChild = (i: Item) => i.acquisition.id === registering?.child;
+  const isParent = (i: Item) => i.acquisition.id === registering?.parent;
   const packed = new Set(packs.flatMap((p) => p.members.map((m) => m.id)));
   const motion = usePackMotion(packs, new Set(visible.map((i) => i.acquisition.id)), !!view);
   const out = (i: Item) => motion.out(i.acquisition.id);
@@ -337,7 +394,10 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
           image: image(i)!.bitmap,
           ...transform(path(i)!),
           bounds: [bottomLeft, topLeft, topRight, bottomRight],
-          opacity: out(i) * (i.acquisition.id === selected ? fade : 1),
+          opacity:
+            out(i) *
+            (i.acquisition.id === selected ? fade : 1) *
+            (i.acquisition.id === working ? 0.35 + 0.5 * pulse : 1),
         });
       }),
     new PolygonLayer<Item, PathStyleExtensionProps<Item>>({
@@ -345,12 +405,18 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       data: footprints,
       getPolygon: (i) => i.outline ?? [],
       filled: false,
-      getLineColor: (i) => [...(i.acquisition.id === selected ? [255, 255, 255] : colour(i)), 255 * out(i)] as [number, number, number, number],
-      getLineWidth: (i) => (i.acquisition.id === selected ? 3 : i.placement.support === "reference" ? 2.5 : 1.5),
+      // Registering: the image pulses in white, the one it is compared with gets a dashed white outline.
+      getLineColor: (i) =>
+        [
+          ...(i.acquisition.id === selected || isChild(i) || isParent(i) ? [255, 255, 255] : isIncomplete(i.acquisition) ? FLAG_COLOUR : colour(i)),
+          255 * out(i) * (i.acquisition.id === working ? 0.4 + 0.6 * pulse : 1),
+        ] as [number, number, number, number],
+      getLineWidth: (i) =>
+        i.acquisition.id === selected || isChild(i) ? 3 : isParent(i) ? 2 : i.placement.support === "reference" || isIncomplete(i.acquisition) ? 2.5 : 1.5,
       lineWidthUnits: "pixels",
-      getDashArray: (i) => DASH[i.placement.support],
+      getDashArray: (i) => (isParent(i) ? [6, 4] : DASH[i.placement.support]),
       extensions: [new PathStyleExtension({ dash: true })],
-      updateTriggers: { getLineColor: [selected, tick], getLineWidth: selected },
+      updateTriggers: { getLineColor: [selected, tick, registering, pulse], getLineWidth: [selected, registering], getDashArray: registering },
     }),
     new PolygonLayer<{ item: Item; outline: Quad }, PathStyleExtensionProps>({
       id: "alternatives",
@@ -447,8 +513,9 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             flagged={new Set(flags.keys())}
             onOpen={setOpen}
           />
+          <RegisteringLabel registering={registering} items={shown} project={project} size={size} />
           <ScaleBar zoom={view.zoom as number} />
-          <Legend kinds={[...new Set(visible.map((i) => kindOf(i.acquisition)))].sort()} />
+          <Legend kinds={[...new Set(visible.map((i) => kindOf(i.acquisition)))].sort()} incomplete={visible.some((i) => isIncomplete(i.acquisition))} />
           <div className="map-buttons">
             <button type="button" onClick={() => show(reference)}>Overview</button>
             <button type="button" onClick={() => show(selected)} disabled={!selected}>Zoom to selected</button>

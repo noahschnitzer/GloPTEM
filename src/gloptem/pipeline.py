@@ -16,8 +16,17 @@ from gloptem.capture.readers import Recording, link
 from gloptem.capture.state import fill
 from gloptem.core import previews
 from gloptem.core.decisions import removed
-from gloptem.core.models import AnyRecord, Correlation, ImageDecision, Match, Solution, StateSample
-from gloptem.geometry.solve import Uncertainty, predicted_match, solve, solve_with_uncertainty
+from gloptem.core.models import (
+    AnyRecord,
+    Calibration,
+    Correlation,
+    ImageDecision,
+    Match,
+    Solution,
+    StateSample,
+)
+from gloptem.geometry.model import assumed_calibration
+from gloptem.geometry.solve import predicted_match, solve
 from gloptem.matching.choose import chance_inside, search_area
 from gloptem.matching.match import match, to_record
 
@@ -28,11 +37,9 @@ COMPLETE = 0.99  # fraction of the rows; a complete scan may still end in a blan
 
 
 def resolve(records: list[AnyRecord]) -> Solution | None:
-    """Place everything again after a decision, when no pipeline is running. Keeps the same reference."""
+    """Place everything again after a decision, when no pipeline is running. The widest image is reference."""
     latest = max((r for r in records if isinstance(r, Solution)), key=lambda s: s.version, default=None)
-    if latest is None:
-        return solve(records)
-    return solve(records, latest.reference_id, latest.version + 1)
+    return solve(records, None, latest.version + 1 if latest else 1)
 
 
 class Pipeline:
@@ -65,7 +72,9 @@ class Pipeline:
         self._version = 0  # of the last solution published
         self.recordings: dict[str, Recording] = {}
         self.solution: Solution | None = None
-        self._uncertainty: Uncertainty | None = None  # of the solution. None until something is solved here
+        self._around: dict[
+            str, Solution | None
+        ] = {}  # solved with each parent as reference, until the next solve
 
     def restore(self, records: list[AnyRecord], recordings: list[Recording]) -> None:
         """Carry on from a saved session. Nothing here is published again."""
@@ -139,6 +148,10 @@ class Pipeline:
             self.recordings[a.id] = r
             fresh.append(r)
         fresh.sort(key=lambda r: r.acquisition.time_start)
+        calibrated = {r.scan_system for r in self._records if isinstance(r, Calibration)}
+        for system in sorted({r.acquisition.scan_system for r in fresh} - calibrated):
+            if (assumed := assumed_calibration(system)) is not None:
+                self._add(assumed)  # until one is measured; it also applies to images saved before
         for r in fresh:
             self._add(r.acquisition)
         short = {r.acquisition.id for r in fresh if (r.acquisition.scanned or 1) < COMPLETE}
@@ -181,13 +194,12 @@ class Pipeline:
             self._publish(self.solution)
 
     def _solve(self) -> None:
-        # The first solution chooses the reference. Keeping it stops the whole map from moving later.
+        # The widest image is the reference, even if it came later: the first image may be a close-up.
+        # A wider one arriving moves the whole map, and the map then shows the new overview.
         if self._progress:
             self._progress("Solving positions", "")
-        reference = self.solution.reference_id if self.solution else None
-        solved = solve_with_uncertainty(self._records, reference, self._version + 1)
-        if solved:
-            self.solution, self._uncertainty = solved
+        self.solution = solve(self._records, None, self._version + 1) or self.solution
+        self._around.clear()
 
     def _match_images(self, new: set[str]) -> bool:
         """Whether anything new was matched."""
@@ -234,20 +246,33 @@ class Pipeline:
         likely: list[tuple[float, int]] = []
         for n, parent in enumerate(wider):
             p = parent.acquisition
-            assert self.solution and p.shape and a.shape
-            expected = predicted_match(self.solution, p.id, a.id, self._uncertainty)
-            if expected and search_area(p.shape, a.shape, *expected) is not None:
+            assert p.shape and a.shape
+            expected = self._expected(parent, child)
+            if expected and not isinstance(search_area(p.shape, a.shape, *expected), str):
                 # Rounded, so that of several that surely contain it, the closest in size are chosen.
                 likely.append((-round(chance_inside(p.shape, a.shape, *expected), 1), n))
-        chosen = {n for _, n in sorted(likely)[:PARENTS]} | {n for _, n in likely[-1:]}
+        if not likely:
+            return wider[:PARENTS]  # `_match` reports why each is not compared
+        chosen = {n for _, n in sorted(likely)[:PARENTS]} | {likely[-1][1]}
         return [wider[n] for n in sorted(chosen)]
+
+    def _expected(self, parent: Recording, child: Recording) -> tuple[np.ndarray, np.ndarray] | None:
+        """Where the child should be in the parent, from `predicted_match`."""
+        p, a = parent.acquisition, child.acquisition
+        # With the parent as reference, motion that both images share is not counted twice.
+        if p.id not in self._around:
+            self._around[p.id] = solve(self._records, p.id)
+        around = self._around[p.id]
+        return predicted_match(around, p.id, a.id) if around else None
 
     def _match(self, parent: Recording, child: Recording) -> Match | None:
         p, a = parent.acquisition, child.acquisition
         assert self.solution and p.shape and a.shape
-        expected = predicted_match(self.solution, p.id, a.id, self._uncertainty)
-        area = search_area(p.shape, a.shape, *expected) if expected else None
-        if area is None:
+        expected = self._expected(parent, child)
+        area = search_area(p.shape, a.shape, *expected) if expected else "it has no real-space pixels"
+        if isinstance(area, str):
+            if self._correlation:
+                self._correlation(Correlation(f"{a.name} ↔ {p.name}", "Not compared", 0, 0, None, 0.0, area))
             return None
         if self._progress:
             self._progress("Matching images", f"{a.name} ↔ {p.name}")

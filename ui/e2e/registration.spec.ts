@@ -4,6 +4,7 @@ test("file progress stays visible through matching and reports failed files", as
   const status = { phase: "Matching images", detail: "Detail ↔ Survey", compare: true, done: 2, total: 3, failed: 0 };
   await page.route("**/api/registration", route => route.fulfill({ json: status }));
   await page.goto("/");
+  await page.getByRole("tab", { name: /Registration/ }).click();
   const region = page.getByRole("region", { name: "Registration" });
   await expect(region).toContainText("Matching images");
   await expect(region).toContainText("Detail ↔ Survey");
@@ -21,9 +22,9 @@ test("optional registration pane follows the active correlation and retains resu
     done: 2, total: 4, failed: 0, correlation };
   await page.route("**/api/registration", route => route.fulfill({ json: status }));
   await page.goto("/");
+  await page.getByRole("tab", { name: /Registration/ }).click();
   const button = page.getByRole("button", { name: "Registration" });
-  await expect(button).toHaveAttribute("aria-expanded", "false");
-  await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true"); // open by default in its own tab
   const pane = page.locator("#correlation-details");
   await expect(pane).toContainText("Peak 0.824");
   await expect(pane.getByRole("progressbar")).toHaveAttribute("value", "15");
@@ -34,4 +35,20 @@ test("optional registration pane follows the active correlation and retains resu
   await button.click();
   await expect(pane).toBeHidden();
   await expect(page.getByRole("progressbar", { name: "Files processed" })).toBeVisible();
+});
+
+test("the map marks the image being registered, then says how it went", async ({ page }) => {
+  const correlation = { pair: "Not matched yet ↔ Overview", phase: "Rotation and scale", done: 3, total: 10,
+    seconds: 0.4, score: null, outcome: "" };
+  const status: Record<string, unknown> = { phase: "Matching images", detail: correlation.pair, compare: true,
+    done: 0, total: 1, failed: 0, correlation, recent: [] };
+  await page.route("**/api/registration", route => route.fulfill({ json: status }));
+  await page.goto("/");
+  const label = page.locator(".map").getByRole("status");
+  await expect(label).toContainText("Registering");
+  await expect(label).toContainText("Rotation and scale · with Overview");
+  await expect(label.getByRole("progressbar")).toHaveAttribute("value", "3");
+  Object.assign(status, { correlation: null, recent: [{ ...correlation, phase: "Finished", done: 1, total: 1, outcome: "Accepted" }] });
+  await expect(label).toContainText("Matched to Overview");
+  await expect(label).toBeHidden({ timeout: 6000 });
 });
