@@ -44,6 +44,25 @@ The files are written by `core/previews.py`, from `cli.py`.
 `GET /api/focus` runs the function passed to `create_app` in a thread, on `Hub.records()`. It saves nothing. The answer
 is `View` in `focus/view.py`, in metres. `left`, `bottom` and `width` are in map coordinates if it has `to_map`.
 
+## Export
+
+`POST /api/export/beside` saves the same file, without pictures, in the folder of the raw files. It checks `Origin` and never
+replaces a file. `POST /api/setup/inspect?path=` says what a file or folder holds (`capture/past.py`, passed in as `past`), and
+`registration` in `/api/setup/start` is the export a new session starts from.
+
+`GET /api/export` builds one `.gloptem.zip` of the whole session with `core/bundle.py`, in a thread, and deletes its temporary
+file after sending. `?previews=true` adds the pictures and `?solutions=latest` leaves out the older solutions. It saves nothing.
+
+## Several sessions at once (`setup.py`)
+
+The launcher keeps every open session, each with its own `create_app`. `/api/s/<key>/x` reaches `/api/x` of that session, for
+HTTP and WebSocket alike. With exactly one session open, `/api/x` still reaches it. `GET /api/setup` lists the sessions with
+their `key`, `kind` (`live` if it logs the microscope through AutoScript, `watching`, or `saved`) and settings. `POST
+/api/setup/import` takes an exported bundle as the request body and opens it as a saved session. These all check `Origin`.
+
+- Only one session may log the microscope, and opening a folder that is already open returns its tab.
+- Keep the session folder private to its `Opened`: closing a tab closes its store and watcher, nothing else.
+
 ## Adding a route
 
 - Put it under `/api/`; the development server forwards nothing else.

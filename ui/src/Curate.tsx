@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useApi } from "./api";
 import { isIncomplete, scannedPercent } from "./flags";
 import type { Acquisition, Match, Placement } from "./records";
 import { decide } from "./session";
@@ -6,12 +7,13 @@ import "./curate.css";
 
 /** Runs a decision, and keeps what went wrong until the next one. */
 function useDecide(author: string) {
+  const base = useApi();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const run = async (...decisions: Parameters<typeof decide>[0][]) => {
+  const run = async (...decisions: Parameters<typeof decide>[1][]) => {
     setBusy(true);
     let failed: string | undefined;
-    for (const d of decisions) failed ??= await decide(d, author);
+    for (const d of decisions) failed ??= await decide(base, d, author);
     setProblem(failed);
     setBusy(false);
     return !failed;

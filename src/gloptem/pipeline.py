@@ -96,6 +96,15 @@ class Pipeline:
         )
         self._version = self.solution.version if self.solution else 0
 
+    def without_previews(self) -> list[Recording]:
+        """Images whose raw file was found again but whose pictures were not saved, as in an export."""
+        saved = previews.available(self._session)
+        return [r for r in self.recordings.values() if r.images and not saved.get(r.acquisition.id)]
+
+    def save_previews(self, r: Recording) -> None:
+        images = {d: self._image(r, d) for d in r.images}
+        previews.save(self._session, r.acquisition.id, images, r.detector_settings)
+
     def note(self, record: AnyRecord) -> None:
         """Tell the solver about a record that came from elsewhere, such as an event."""
         self._records.append(record)

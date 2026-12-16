@@ -31,7 +31,7 @@ on the computer running GloPTEM.
 
 1. Keep the suggested session name or enter your own. Operator and specimen are optional.
 2. Choose **Browse** beside **Watch folders**. Use **Add folder** for a second source such as GMS.
-   Each folder includes its subfolders. For an existing dataset, tick **Include files saved before this session**.
+   Each folder includes its subfolders. For files saved earlier, use **Open past experiment**.
 3. Leave **Microscope logging** off for files alone. Only enable it with the responsible operator present.
    **Advanced settings** contains image matching and clock corrections.
 4. Select **Start session**. In the map, use **Session settings → Stop & edit setup** to change folders.
@@ -46,17 +46,40 @@ To choose another location or port, run `gloptem setup --sessions ./sessions --p
 |---|---|
 | `gloptem` or `gloptem setup` | Choose folders and start, resume or view a session in the browser |
 | `gloptem demo` | Play the example records into the map |
-| `gloptem open <session>` | View a saved session |
+| `gloptem open <session>` | View a saved session, or unpack and view an exported `.gloptem.zip` (into `./sessions/`) |
 | `gloptem live <session> --host <scope-ip> --watch <folder>` | Follow a session as it happens. Read-only, but have the operator present |
 | `gloptem import <session> <files or folders>` | Make a session from `.emd`, `.dm4`, `.dm3`, `.mrc` and other files |
 | `gloptem simulate <session>` | Save a made-up session with a tilt and a slip, matched and solved. Takes about 30 seconds |
 | `gloptem focus <session>` | List where the focus was set. `--at X Y` predicts the defocus at a stage position in um; `--check` tests the predictions |
 | `gloptem check --host <scope-ip>` | Read the microscope state once. Read-only, but have the operator present |
 
+## Open a past experiment
+
+Run `gloptem`, choose **Open past experiment**, and pick a folder or one file. GloPTEM looks inside for a registration
+exported before (`.gloptem.zip`) and shows what it found. With one, the saved positions, matches and decisions are used,
+pictures are remade from the raw files, and only files that it does not hold are registered. Choose **Register again** to
+start afresh. The folder may have been moved or renamed. `gloptem import` does the same, and `--register-again` turns it off.
+
+To have it found next time, open **Export** in the header and choose **Save beside the data**. This adds one small file
+to the folder of the raw files, and never changes or replaces a file there.
+
+## Export a session
+
+Use **Export** in the header to download the session as one `<name>_<date>.gloptem.zip`. It holds `records.jsonl` (every
+record, the same format as `examples/session/records.jsonl`), `placements.csv` (the latest position of every acquisition,
+with its uncertainty, for spreadsheets and other programs) and a `manifest.json`. You can include the map
+pictures, which can make it hundreds of MB, or keep only the latest positions. Open it again with `gloptem open <file>.gloptem.zip`: it is unpacked once into
+`./sessions/` as a normal session, which then also appears under **View** in the setup screen.
+
+In the browser launcher (`gloptem` or `gloptem setup`), **Open file…** does the same from the page: it opens the exported file
+as a saved session in a new tab. Several sessions can be open at once, each in its own tab. **+ New session** starts or
+resumes another, and **×** closes one. A tab that logs the microscope through AutoScript is marked **Live acquisition**, and
+one that only follows folders is marked **Watching**. Only one tab at a time can log the microscope. Switching tabs redraws the
+map, so the zoom is not kept.
+
 ## Review a recorded dataset
 
-Start a new session with **Include files saved before this session** checked. Leave **Microscope logging**
-off. Importing into a new session keeps previous results intact. Older previews lack the original intensity
+Use **Open past experiment**. Importing into a new session keeps previous results intact. Older previews lack the original intensity
 range needed for shared contrast, and saved solutions predate magnification series detection.
 
 - **Registration** shows files processed in the current batch, the current operation and the image pair
