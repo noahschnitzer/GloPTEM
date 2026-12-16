@@ -19,6 +19,7 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/Thumbnail.tsx` | A preview turned the way the map draws it |
 | `src/Curate.tsx` | Removing, restoring and grouping images, and checking placements |
 | `src/Focus.tsx` | The Focus panel. Plots stage coordinates, not the map's |
+| `src/Corrections.tsx` | How far matching moved each image from the stage reading, over time |
 | `e2e/` | Browser tests, on `examples/u2/records.jsonl` and `examples/focus/records.jsonl`. `curate.spec.ts` changes its session, so it has its own server |
 
 ## Keep
