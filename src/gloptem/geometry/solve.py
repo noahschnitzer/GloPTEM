@@ -68,8 +68,8 @@ def solve(
 ) -> Solution | None:
     """Place every acquisition. None if there is no image to act as the reference.
 
-    reference_id: the overview that defines the map. Keep passing the same one, or the whole map moves.
-        By default, the widest image.
+    reference_id: the overview that defines the map. Changing it moves the whole map.
+        By default, the widest image, which is what the pipeline uses.
     """
     records = list(records)
     gone = removed(records)

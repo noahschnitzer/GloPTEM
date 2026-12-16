@@ -9,8 +9,9 @@ Turns what the microscope reported, and the matches, into positions on the speci
 
 ## Using it
 
-`solve(records, reference_id, version)` takes every record of the session so far and places everything again. Keep
-passing the same `reference_id`: a new overview would move the whole map. It took 0.1 s for 20 images and
+`solve(records, reference_id, version)` takes every record of the session so far and places everything again.
+Without `reference_id` the widest image defines the map, and the pipeline relies on that: the first image of a
+session may be a close-up. A wider image arriving later moves the whole map, and the map shows it as the overview. It took 0.1 s for 20 images and
 0.4 s for 120, so run it off the server's event loop.
 
 ## Keep

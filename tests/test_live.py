@@ -247,16 +247,21 @@ def test_a_restarted_session_carries_on(session, tmp_path):
     assert isinstance(solution, Solution) and solution.version == 3 and solution.reference_id == "overview"
 
 
-def test_an_overview_taken_late_places_what_came_before_without_moving_the_map(session, tmp_path):
-    _, calibration, (overview, close) = session
+def test_an_overview_taken_late_becomes_the_reference(session, tmp_path):
+    made, calibration, (overview, close) = session
     records = []
     pipeline = Pipeline(tmp_path, records.append)
     pipeline.note(calibration)
     pipeline.add([close])
+    assert records[-1].reference_id == "close"  # the only image so far
     pipeline.add([overview])
     assert any(isinstance(r, Match) for r in records)
-    assert records[-1].reference_id == "close"
-    assert all(p.support != "predicted" for p in records[-1].placements)
+    last = records[-1]
+    assert last.reference_id == "overview"  # the widest, though it came second
+    placed = {p.acquisition_id: p for p in last.placements}
+    assert placed["overview"].support == "reference" and placed["close"].support == "matched"
+    # Positions are in the new overview's frame, which here is the specimen's own
+    assert np.hypot(*(np.array(placed["close"].position) - made.centres["close"])) < 5e-9
 
 
 def test_matching_only_checks_three_closest_wider_candidates_and_new_pairs(tmp_path, session, monkeypatch):
