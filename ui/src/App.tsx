@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { type CSSProperties, type ReactNode, useMemo, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { FLAG_COLOUR, FLAG_TEXT, type Flag, placementFlags } from "./flags";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
@@ -23,6 +23,51 @@ function Ring() {
   );
 }
 
+/**
+ * Spectra recorded in the same scan as an image, by image id. A Velox EDS scan arrives as two records: the image,
+ * and the spectrum with the image as its survey, the same start and the same shape. They are shown as one.
+ */
+function sameScan(all: Acquisition[]): Map<string, Acquisition[]> {
+  const byId = new Map(all.map((a) => [a.id, a]));
+  const parts = new Map<string, Acquisition[]>();
+  for (const a of all) {
+    const image = a.survey_id ? byId.get(a.survey_id) : undefined;
+    if (image && a.time_start === image.time_start && String(a.shape) === String(image.shape)) {
+      parts.set(image.id, [...(parts.get(image.id) ?? []), a]);
+    }
+  }
+  return parts;
+}
+
+const SIDE_MIN = 280; // px; the details' labels and values still fit
+
+/** The edge between the map and the side panel: drag it, or focus it and use the arrow keys. */
+function Resizer({ width, onWidth }: { width: number; onWidth: (width: number) => void }) {
+  const most = Math.round(window.innerWidth * 0.6);
+  const clamp = (w: number) => Math.round(Math.min(Math.max(w, SIDE_MIN), most));
+  return (
+    <div
+      className="resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Side panel width"
+      aria-valuenow={width}
+      aria-valuemin={SIDE_MIN}
+      aria-valuemax={most}
+      tabIndex={0}
+      onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && onWidth(clamp(window.innerWidth - e.clientX))}
+      onKeyDown={(e) => {
+        const step = e.key === "ArrowLeft" ? 16 : e.key === "ArrowRight" ? -16 : 0;
+        if (step) {
+          e.preventDefault();
+          onWidth(clamp(width + step));
+        }
+      }}
+    />
+  );
+}
+
 interface DetailsProps {
   acquisition: Acquisition;
   placement?: Placement;
@@ -30,9 +75,10 @@ interface DetailsProps {
   signal?: string;
   onSignal: (signal: string) => void;
   flags: Flag[];
+  parts: Acquisition[];
 }
 
-function Details({ acquisition: a, placement: p, signals, signal, onSignal, flags }: DetailsProps) {
+function Details({ acquisition: a, placement: p, signals, signal, onSignal, flags, parts }: DetailsProps) {
   const moved = p?.stage_position && Math.hypot(p.position[0] - p.stage_position[0], p.position[1] - p.stage_position[1]);
   const alpha = a.stage.alpha;
   return (
@@ -55,7 +101,7 @@ function Details({ acquisition: a, placement: p, signals, signal, onSignal, flag
         </fieldset>
       )}
       <dl>
-        <dt>Type</dt><dd>{MODALITY_NAMES[a.modality]}</dd>
+        <dt>Type</dt><dd>{[a, ...parts].map((x) => MODALITY_NAMES[x.modality]).join(" with ")}</dd>
         <dt>Taken</dt><dd>{formatTime(a.time_start)}</dd>
         <dt>Pixel size</dt><dd>{a.pixel_size ? formatLength(a.pixel_size[0]) : "none"}</dd>
         <dt>Alpha tilt</dt><dd>{alpha === null ? "unknown" : `${((alpha * 180) / Math.PI).toFixed(1)}°`}</dd>
@@ -84,7 +130,13 @@ export function App({settings}: {settings?: ReactNode}) {
   const [selected, setSelected] = useState<string>();
   const [hidden, setHidden] = useState(new Set<string>());
   const [circles, setCircles] = useState(true);
-  const { session, acquisitions, solution, timeline } = state;
+  const [side, setSide] = useState(384);
+  const { session, solution, timeline } = state;
+  const parts = sameScan(state.acquisitions);
+  const inParts = new Set([...parts.values()].flat().map((a) => a.id));
+  const acquisitions = state.acquisitions.filter((a) => !inParts.has(a.id));
+  // An image recorded with a spectrum takes the spectrum's colour, so EDS scans stand apart from plain images.
+  const colourOf = (a: Acquisition) => COLOURS[parts.get(a.id)?.[0]?.modality ?? a.modality];
   const placements = new Map(solution?.placements.map((p) => [p.acquisition_id, p]));
   const current = acquisitions.find((a) => a.id === selected);
   const flags = placementFlags(acquisitions, placements, timeline);
@@ -109,7 +161,7 @@ export function App({settings}: {settings?: ReactNode}) {
   );
 
   return (
-    <div className="app">
+    <div className="app" style={{ "--side": `${side}px` } as CSSProperties}>
       <header>
         <h1>{session?.name ?? "GloPTEM"}</h1>
         <fieldset>
@@ -140,7 +192,8 @@ export function App({settings}: {settings?: ReactNode}) {
           {connected ? "Connected" : "Connection lost, retrying"}
         </span>
       </header>
-      <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags }} onSelect={setSelected} />
+      <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf }} onSelect={setSelected} />
+      <Resizer width={side} onWidth={setSide} />
       <aside>
         <section>
           <div className="section-head">
@@ -170,7 +223,7 @@ export function App({settings}: {settings?: ReactNode}) {
                     }
                   />
                   <button type="button" aria-pressed={a.id === selected} onClick={() => setSelected(a.id)}>
-                    <i style={{ background: `rgb(${COLOURS[a.modality]})` }} />
+                    <i style={{ background: `rgb(${colourOf(a)})` }} />
                     <span className="name" title={a.name}>{a.name}</span>
                     {flags.has(a.id) && (
                       <span className="flag" title={flags.get(a.id)!.map((f) => FLAG_TEXT[f]).join("; ")}>
@@ -193,6 +246,7 @@ export function App({settings}: {settings?: ReactNode}) {
             signal={signals.get(current.id)}
             onSignal={(s) => setPicked((m) => new Map(m).set(current.id, s))}
             flags={flags.get(current.id) ?? []}
+            parts={parts.get(current.id) ?? []}
           />
         )}
         <section>

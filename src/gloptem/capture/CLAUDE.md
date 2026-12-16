@@ -26,6 +26,9 @@ A `Recording` holds the `Acquisition` record, functions that load its images, th
 - **Anything missing or assumed goes in `warnings`.** Never fill in a stage position or pixel size.
 - **Velox `.emd` is read with h5py.** RosettaSciIO rounds its stage positions to 1 um, and needs another package to open
   any file with EDS in it.
+- **EDS element maps are images of their scan,** listed after what the detectors recorded, so matching uses the
+  recorded image. Velox names each map only in `Displays/ImageDisplay`. Other calculated images are kept only when
+  nothing was recorded.
 - **Load lazily.** Real 4D-STEM files reach 35 GB. Opening one must read only its header.
 - **Identifiers come from the file,** so importing it twice, or a copy of it, gives the same acquisition.
 - **Tests build their own files.** Do not commit real data.

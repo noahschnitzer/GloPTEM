@@ -33,3 +33,28 @@ test("the map has a key and the stage toggle leaves no errors", async ({ page })
   await page.waitForTimeout(700);
   expect(errors).toEqual([]);
 });
+
+test("a spectrum from the same scan is shown with its image, not on its own", async ({ page }) => {
+  await expect(page.getByRole("button", { name: /^Matched to the overview EDS/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Matched to the overview/ }).click();
+  await expect(page.locator("aside section").nth(1)).toContainText("STEM image with EDS");
+});
+
+test("an image recorded with EDS takes the EDS colour", async ({ page }) => {
+  const dot = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) }).locator("xpath=..").locator("i");
+  await expect(dot("Matched to the overview")).toHaveCSS("background-color", "rgb(0, 158, 115)");
+  await expect(dot("Not matched yet")).toHaveCSS("background-color", "rgb(86, 180, 233)");
+});
+
+test("the side panel is resized by dragging its edge, or with the arrow keys", async ({ page }) => {
+  const aside = page.locator("aside");
+  const before = (await aside.boundingBox())!.width;
+  const edge = (await page.getByRole("separator", { name: "Side panel width" }).boundingBox())!;
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + edge.width / 2 - 100, edge.y + 100, { steps: 5 });
+  await page.mouse.up();
+  expect((await aside.boundingBox())!.width).toBeCloseTo(before + 100, -1);
+  await page.getByRole("separator").press("ArrowRight");
+  expect((await aside.boundingBox())!.width).toBeCloseTo(before + 84, -1);
+});
