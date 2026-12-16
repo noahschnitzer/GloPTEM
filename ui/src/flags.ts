@@ -2,12 +2,18 @@ import { largestSigma } from "./format";
 import type { Acquisition, Note, Placement, Event as SessionEvent } from "./records";
 
 /** Placement flags. The solver decides placements; these only read what its records already say. */
-export type Flag = "slip" | "conflict" | "uncertain" | "series";
+export type Flag = "incomplete" | "slip" | "conflict" | "uncertain" | "series";
 
 /** The ring that marks a flag, on the map and beside text. Same as --flag in style.css. */
 export const FLAG_COLOUR: [number, number, number] = [232, 121, 58];
 
+const COMPLETE = 0.99; // as in pipeline.py
+export const isIncomplete = (a: Acquisition) => a.scanned != null && a.scanned < COMPLETE;
+/** Whole percent of the rows that were scanned. Never rounds an incomplete scan up to 100. */
+export const scannedPercent = (a: Acquisition) => Math.floor((a.scanned ?? 1) * 100);
+
 export const FLAG_TEXT: { [F in Flag]: string } = {
+  incomplete: "Incomplete scan, stopped before the last row",
   series: "Possible magnification series. Drift may shift the centre.",
   slip: "Slip suspected just before this image",
   conflict: "Its matches disagree",
@@ -31,6 +37,7 @@ export function placementFlags(
     if (next) add(next.id, "slip");
   }
   for (const a of acquisitions) {
+    if (isIncomplete(a)) add(a.id, "incomplete");
     const p = placements.get(a.id);
     if (p?.series_anchor_id) add(a.id, "series");
     if (!p || p.support === "reference") continue;

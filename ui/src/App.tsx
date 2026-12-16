@@ -1,9 +1,9 @@
-import { Check, Groups, isIncomplete, Removed, Selection, Verdict } from "./Curate";
+import { Check, Groups, Incomplete, Removed, Selection, Verdict } from "./Curate";
 import { Focus } from "./Focus";
 import { Registration } from "./Registration";
 import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
-import { FLAG_COLOUR, FLAG_TEXT, type Flag, placementFlags } from "./flags";
+import { FLAG_COLOUR, FLAG_TEXT, type Flag, isIncomplete, placementFlags, scannedPercent } from "./flags";
 import { descendants, type Layer, layers } from "./layers";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
 import { SpecimenMap } from "./Map";
@@ -142,7 +142,7 @@ function Details(props: DetailsProps) {
       <dl>
         <dt>Type</dt><dd>{typeLabel(a, parts)}</dd>
         {group && <><dt>Group</dt><dd>{group}</dd></>}
-        {isIncomplete(a) && <><dt>Incomplete</dt><dd>{Math.round(a.scanned! * 100)}% of the rows were scanned</dd></>}
+        {isIncomplete(a) && <><dt>Incomplete</dt><dd>{scannedPercent(a)}% of the rows were scanned</dd></>}
         <dt>Taken</dt><dd>{formatTime(a.time_start)}</dd>
         <dt>Pixel size</dt><dd>{a.pixel_size ? formatLength(a.pixel_size[0]) : "none"}</dd>
         <dt>Alpha tilt</dt><dd>{alpha === null ? "unknown" : `${((alpha * 180) / Math.PI).toFixed(1)}°`}</dd>
@@ -377,6 +377,7 @@ export function App({settings}: {settings?: ReactNode}) {
               </button>
             </div>
           </div>
+          <Incomplete {...{ acquisitions, withParts, author }} reference={solution?.reference_id} onChoose={choose} />
           {chosen.length > 0 && (
             <Selection
               ids={withParts(chosen)}
@@ -435,7 +436,11 @@ export function App({settings}: {settings?: ReactNode}) {
                         <span className="visually-hidden">{flags.get(a.id)!.map((f) => FLAG_TEXT[f]).join("; ")}</span>
                       </span>
                     )}
-                    <small>{p ? supportLabel(p) : "Not placed"}</small>
+                    {isIncomplete(a) ? (
+                      <small className="stopped">Incomplete, {scannedPercent(a)}%</small>
+                    ) : (
+                      <small>{p ? supportLabel(p) : "Not placed"}</small>
+                    )}
                     {!open && <small className="count">+{inner.length}</small>}
                   </button>
                 </li>,

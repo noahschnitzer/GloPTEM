@@ -24,3 +24,8 @@
 .list .verdict button { flex: none; width: 28px; justify-content: center; padding: 0; color: var(--muted); }
 .list .verdict button[aria-pressed="true"] { color: var(--text); }
 .list li.rejected .name { text-decoration: line-through; color: var(--muted); }
+
+.incomplete { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border: 1px solid var(--flag); border-radius: 6px; }
+.incomplete strong { flex: 1; font-weight: 500; color: var(--flag); }
+.incomplete p { width: 100%; margin: 0; color: var(--flag); }
+.stopped { color: var(--flag); }

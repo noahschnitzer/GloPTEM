@@ -1,10 +1,8 @@
 import { useState } from "react";
+import { isIncomplete, scannedPercent } from "./flags";
 import type { Acquisition, Match, Placement } from "./records";
 import { decide } from "./session";
 import "./curate.css";
-
-export const COMPLETE = 0.99; // as in pipeline.py
-export const isIncomplete = (a: Acquisition) => a.scanned !== null && a.scanned < COMPLETE;
 
 /** Runs a decision, and keeps what went wrong until the next one. */
 function useDecide(author: string) {
@@ -108,6 +106,7 @@ export function Removed({ images, withParts, author }: { images: Acquisition[]; 
         {images.map((a) => (
           <li key={a.id}>
             <span className="name" title={a.name}>{a.name}</span>
+            {isIncomplete(a) && <small className="stopped">{scannedPercent(a)}% scanned</small>}
             <button type="button" disabled={busy} aria-label={`Restore ${a.name}`} onClick={() => restore([a.id])}>Restore</button>
           </li>
         ))}
@@ -153,15 +152,40 @@ function doubts(props: CheckProps): { image: Acquisition; why: string; own: Matc
   return found.sort((a, b) => a.rank - b.rank || a.image.time_start.localeCompare(b.image.time_start));
 }
 
-/** Go through doubtful placements one at a time, and find images that are incomplete or placed by the stage alone. */
+interface IncompleteProps {
+  acquisitions: Acquisition[];
+  reference?: string;
+  withParts: (ids: string[]) => string[];
+  onChoose: (ids: string[]) => void;
+  author: string;
+}
+
+/** Says how many scans were stopped early, and removes them all in one click. */
+export function Incomplete({ acquisitions, reference, withParts, onChoose, author }: IncompleteProps) {
+  const { busy, problem, run } = useDecide(author);
+  // The reference defines the map, so it cannot be removed. Its own row still says that it is incomplete.
+  const ids = acquisitions.filter((a) => isIncomplete(a) && a.id !== reference).map((a) => a.id);
+  if (!ids.length) return null;
+  return (
+    <div className="incomplete" role="group" aria-label="Incomplete scans">
+      <strong>{ids.length} incomplete {ids.length === 1 ? "scan" : "scans"}</strong>
+      <button type="button" onClick={() => onChoose(ids)}>Select</button>
+      <button type="button" disabled={busy} onClick={() => run({ type: "image_decision", acquisition_ids: withParts(ids), removed: true })}>
+        {ids.length === 1 ? "Remove" : "Remove all"}
+      </button>
+      {problem && <p role="alert">{problem}</p>}
+    </div>
+  );
+}
+
+/** Go through doubtful placements one at a time, and find images placed by the stage alone. */
 export function Check(props: CheckProps) {
-  const { acquisitions, placements, reference, selected, fade, onFade, onShow, onChoose, author } = props;
+  const { acquisitions, placements, selected, fade, onFade, onShow, onChoose, author } = props;
   const [open, setOpen] = useState(false);
   const { busy, problem, run } = useDecide(author);
   const list = open ? doubts(props) : [];
   const at = list.findIndex((d) => d.image.id === selected);
   const current = list[at];
-  const incomplete = acquisitions.filter((a) => isIncomplete(a) && a.id !== reference);
   const stageOnly = acquisitions.filter((a) => placements.get(a.id)?.support === "predicted");
   const next = list[at + 1] ?? list.find((d) => d.image.id !== selected);
 
@@ -216,12 +240,6 @@ export function Check(props: CheckProps) {
           )}
           {problem && <p role="alert">{problem}</p>}
           <ul className="finds">
-            {incomplete.length > 0 && (
-              <li>
-                {incomplete.length} incomplete {incomplete.length === 1 ? "scan" : "scans"}
-                <button type="button" onClick={() => onChoose(incomplete.map((a) => a.id))}>Select</button>
-              </li>
-            )}
             {stageOnly.length > 0 && (
               <li>
                 {stageOnly.length} placed by the stage only

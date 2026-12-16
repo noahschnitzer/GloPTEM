@@ -3,7 +3,7 @@ import { PathStyleExtension, type PathStyleExtensionProps } from "@deck.gl/exten
 import { IconLayer, LineLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
 import DeckGL from "@deck.gl/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FLAG_COLOUR, type Flag } from "./flags";
+import { FLAG_COLOUR, type Flag, isIncomplete } from "./flags";
 import { formatLength } from "./format";
 import { ContrastLayer, useContrast } from "./Contrast";
 
@@ -153,7 +153,7 @@ const DASH: { [S in Placement["support"]]: [number, number] } = {
   manual: [1.5, 3],
 };
 
-function Legend({ kinds }: { kinds: Kind[] }) {
+function Legend({ kinds, incomplete }: { kinds: Kind[]; incomplete: boolean }) {
   const line = (dash: string, colour = "#ededed") => (
     <svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" stroke={colour} strokeWidth="2" strokeDasharray={dash} /></svg>
   );
@@ -165,6 +165,7 @@ function Legend({ kinds }: { kinds: Kind[] }) {
       <li>{line("1.5 3")}By hand</li>
       <li>{line("1.5 3", "#85858b")}Other position that fits</li>
       <li>{line("", "#85858b")}Match between two images</li>
+      {incomplete && <li>{line("", `rgb(${FLAG_COLOUR})`)}Incomplete scan</li>}
       <li><svg width="26" height="14" aria-hidden="true"><circle cx="13" cy="7" r="5.5" fill="none" stroke={`rgb(${FLAG_COLOUR})`} strokeWidth="2" /></svg>Flagged</li>
     </ul>
   );
@@ -345,8 +346,8 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       data: footprints,
       getPolygon: (i) => i.outline ?? [],
       filled: false,
-      getLineColor: (i) => [...(i.acquisition.id === selected ? [255, 255, 255] : colour(i)), 255 * out(i)] as [number, number, number, number],
-      getLineWidth: (i) => (i.acquisition.id === selected ? 3 : i.placement.support === "reference" ? 2.5 : 1.5),
+      getLineColor: (i) => [...(i.acquisition.id === selected ? [255, 255, 255] : isIncomplete(i.acquisition) ? FLAG_COLOUR : colour(i)), 255 * out(i)] as [number, number, number, number],
+      getLineWidth: (i) => (i.acquisition.id === selected ? 3 : i.placement.support === "reference" || isIncomplete(i.acquisition) ? 2.5 : 1.5),
       lineWidthUnits: "pixels",
       getDashArray: (i) => DASH[i.placement.support],
       extensions: [new PathStyleExtension({ dash: true })],
@@ -448,7 +449,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             onOpen={setOpen}
           />
           <ScaleBar zoom={view.zoom as number} />
-          <Legend kinds={[...new Set(visible.map((i) => kindOf(i.acquisition)))].sort()} />
+          <Legend kinds={[...new Set(visible.map((i) => kindOf(i.acquisition)))].sort()} incomplete={visible.some((i) => isIncomplete(i.acquisition))} />
           <div className="map-buttons">
             <button type="button" onClick={() => show(reference)}>Overview</button>
             <button type="button" onClick={() => show(selected)} disabled={!selected}>Zoom to selected</button>
