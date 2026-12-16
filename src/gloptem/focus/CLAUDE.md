@@ -6,16 +6,19 @@ Says which STEM defocus to use at a fresh place, from places already focused on.
 |---|---|
 | `points.py` | `collect` turns saved images into focus points. `target_at` describes the place to predict. `register` corrects slips |
 | `predict.py` | `predict` gives the defocus, its uncertainty, warnings or a refusal |
+| `view.py` | `view` gives everything the panel and `--at` show. `cli.py` and `dev.py` pass it to the server for `GET /api/focus` |
 | `check.py` | Measures the predictions on a session, against copying the nearest point and leaving the focus alone |
 
 `gloptem focus <session>` lists the points, `--at X Y` predicts, and `--check` measures. It works on a copy, so it is
-safe while `gloptem live` is recording.
+safe while `gloptem live` is recording. Try the panel with `gloptem demo examples/focus/records.jsonl`.
 
 ## Keep
 
 - **STEM scans only.** The Velox reader also labels TEM images `stem_image`; they have no dwell time or scan rotation.
 - **Moving without refocusing is not a focus point.** The defocus is only what was left from the last place. If it was
   in focus anyway, the operator says so with `--confirm`.
+- **A left-out image still counts as where the focus was left**, or the next place would seem to be refocused.
+- **Shading means `predict` gives no warning about the place.**
 - **Never mix tilts, heights, convergence angles, voltages or sources of defocus.** Whether Velox's `Defocus` is the
   same sum as the live reading is unconfirmed.
 - **Do not use `Placement.absolute` as the position error.** It covers the whole map and can be very large, while
@@ -40,6 +43,7 @@ convergence angle and camera length, and without resetting defocus or running th
 
 ## Not covered yet
 
-- Predictions on the map, live suggestions, and recording them in the session
+- Points on the map itself: it uses specimen coordinates, and the stage calibration is not measured
+- Saving predictions, or which images were in focus, in the session. The browser remembers the latter
 - `--check` uses stage readings only
 - Applying the value. Nothing may change the microscope in version 1

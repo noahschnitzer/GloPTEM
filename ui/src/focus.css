@@ -1,0 +1,43 @@
+.focus { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border-bottom: 1px solid var(--line); }
+.focus p { margin: 0; color: var(--text-2); }
+.focus .section-head button { padding: 0 6px; margin-left: -6px; background: none; border-color: transparent; font-weight: 500; }
+.focus .section-head button span { margin-left: 4px; color: var(--text-2); }
+.focus-options { display: grid; gap: 8px; }
+.focus-options label { display: grid; grid-template-columns: 80px minmax(0, 1fr); color: var(--text-2); }
+.focus-options select { min-width: 0; color: var(--text); }
+
+.focus-plot { position: relative; background: var(--deep); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.focus-plot > svg { display: block; width: 100%; aspect-ratio: 1; cursor: crosshair; touch-action: none; user-select: none; }
+.focus-plot .scale-bar { bottom: 10px; left: 10px; font-size: 12px; }
+.focus-zoom { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
+.focus-zoom button { min-width: 28px; padding: 0 8px; }
+.focus .covered rect, .focus .covered-key { fill: #2f3a36; shape-rendering: crispEdges; }
+.focus .point { cursor: pointer; outline: none; }
+.focus .point circle { stroke: var(--deep); stroke-width: 2; }
+.focus .point .picked { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.focus .point:focus-visible circle { stroke: var(--text); }
+.focus circle.unused { fill: var(--deep); stroke: var(--muted); stroke-width: 1.5; }
+.focus .cross { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.focus .target { fill: none; stroke: var(--text); stroke-width: 2; pointer-events: none; }
+.focus .stage-now { fill: none; stroke: var(--text-2); stroke-width: 1.5; }
+
+.focus-key { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-2); font-size: 12px; line-height: 16px; }
+.focus-key li { display: flex; align-items: center; gap: 6px; }
+.focus-key .ramp { flex-basis: 100%; font-variant-numeric: tabular-nums; }
+.focus-key .ramp span { flex: 1; height: 8px; border-radius: 4px; }
+
+.focus-box { display: grid; gap: 6px; padding: 12px; background: var(--hover); border: 1px solid var(--line); border-radius: 6px; font-variant-numeric: tabular-nums; }
+.focus-box h3 { overflow-wrap: anywhere; }
+.focus-box strong { font-size: 24px; line-height: 32px; font-weight: 500; }
+.focus-box strong span { font-size: 14px; color: var(--text-2); }
+.focus-buttons { display: flex; gap: 8px; }
+.focus-place { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
+.focus-place label { min-width: 0; white-space: nowrap; }
+.focus-place input { font: inherit; width: 84px; min-width: 0; height: 28px; padding: 0 8px; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
+.focus-place button { color: var(--text); }
+.focus-warnings { display: grid; gap: 4px; }
+.focus-warnings li { padding-left: 10px; border-left: 2px solid var(--flag); }
+.focus details { color: var(--text-2); font-size: 12px; }
+.focus table { width: 100%; margin-top: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.focus th { text-align: left; font-weight: 500; }
+.focus td, .focus th { padding: 2px 8px 2px 0; }

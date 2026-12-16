@@ -20,7 +20,8 @@ from gloptem.core.models import (
 from gloptem.core.store import Store
 from gloptem.focus.check import hide_each_site, replay, summary
 from gloptem.focus.points import collect, groups, register, target_at
-from gloptem.focus.predict import depth_of_focus, predict
+from gloptem.focus.predict import depth_of_focus, is_covered, predict
+from gloptem.focus.view import CELLS, view
 
 START = datetime(2026, 1, 1, 12, tzinfo=UTC)
 CORNERS = [(-0.4, -0.4), (0.4, -0.4), (0.4, 0.4), (-0.4, 0.4)]
@@ -129,10 +130,10 @@ def test_moving_without_refocusing_is_not_a_focus_point():
     assert [p.confirmed for p in points] == [True, False, True]
     assert points[2].defocus == pytest.approx(35e-9)  # the last one set there
     assert points[2].arrived == pytest.approx(10e-9)
-    assert points[2].images == ("image 2", "image 3")
+    assert points[2].images == ("image-2", "image-3")
     assert "image 1" not in ask(records, 1, 0, points).used
     assert collect(records, confirm=["image 1"])[0][1].confirmed
-    assert collect(records, leave_out=["image 0"])[1] == {"image 0": "left out by the operator"}
+    assert collect(records, leave_out=["image 0"])[0][0].left_out
 
 
 def test_what_is_not_a_focus_point():
@@ -289,3 +290,52 @@ def test_command(tmp_path, monkeypatch, capsys):
         assert expected in capsys.readouterr().out
     assert (tmp_path / "session.sqlite").read_bytes() == before
     assert [p.name for p in tmp_path.iterdir()] == ["session.sqlite"]
+
+
+def test_leaving_an_image_out():
+    """The next place must still be compared with the setting it was reached with."""
+    records = [image(0, 0, 0, 10), image(1, 1, 0, 20), image(2, 2, 0, 20)]
+    assert [p.confirmed for p in collect(records)[0]] == [True, True, False]
+    points, _ = collect(records, leave_out=["image-1"])
+    assert [(p.confirmed, p.left_out) for p in points] == [(True, False), (False, True), (False, False)]
+    again = [image(0, 0, 0, 10), image(1, 0, 0, 60), image(2, 1, 0, 60)]
+    points, _ = collect(again, leave_out=["image-1"])
+    assert points[0].confirmed and points[0].defocus == pytest.approx(10e-9)  # the earlier image here
+    assert points[1].arrived == pytest.approx(60e-9) and not points[1].confirmed
+
+
+def test_covered_means_no_warning_about_place():
+    points = confirmed(surface(lambda x, y: 0, [*CORNERS, (0.0, 0.0)]))
+    for x in np.linspace(-1.2, 1.2, 13):
+        for y in (0.0, 0.3, 0.7):
+            found = predict(points, target_at([], points, x * 1e-6, y * 1e-6))
+            complaint = found.refused or any("within 1 um" in w for w in found.warnings)
+            assert is_covered(points, x * 1e-6, y * 1e-6) == (not complaint)
+
+
+def test_view():
+    tilted = [image(n + 10, x, y, 50 * x + 10 + n, alpha=0.1) for n, (x, y) in enumerate(CORNERS)]
+    records = [*surface(lambda x, y: 20 * x + y), *tilted]
+    found = view(records, at=(0.0, 0.0), box=(-1e-6, -1e-6, 2e-6))
+    assert (found.group, found.latest_group, [c.points for c in found.conditions]) == (1, 1, [4, 4])
+    assert [p.name for p in found.points] == [r.name for r in tilted]
+    assert found.prediction and found.prediction.used == tuple(r.name for r in tilted)
+    assert len(found.covered) == CELLS and found.covered[CELLS // 2][CELLS // 2]
+    assert not found.covered[0][0]
+
+    earlier = view(records, group=0, at=(0.0, 0.0))
+    assert earlier.prediction and earlier.prediction.used == tuple(f"image {n}" for n in range(4))
+    assert earlier.time == records[3].time_start and earlier.stage is None
+
+    left = view(records, leave_out=["image-10"], at=(0.0, 0.0))
+    assert left.points[0].status == "left out" and left.prediction
+    assert "image 10" not in left.prediction.used
+    state = StateSample(
+        time=START + timedelta(minutes=30),
+        stage=StagePosition(x=1e-6, y=2e-6, z=0.0, alpha=0.2, beta=0.0),
+        optics=tilted[0].optics,
+    )
+    moved = view([*records, state], at=(0.0, 0.0))
+    assert moved.group is None and not moved.points and moved.prediction
+    assert "alpha" in moved.prediction.refused[0]
+    assert view([]).points == ()

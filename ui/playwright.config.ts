@@ -4,9 +4,16 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "e2e",
   use: { baseURL: "http://127.0.0.1:8123", channel: "chrome" },
-  webServer: {
-    command: "npm run build && ../.venv/bin/gloptem demo ../examples/u2/records.jsonl --delay 0 --port 8123",
-    url: "http://127.0.0.1:8123",
-    reuseExistingServer: false,
-  },
+  webServer: [
+    {
+      command: "npm run build && ../.venv/bin/gloptem demo ../examples/u2/records.jsonl --delay 0 --port 8123",
+      url: "http://127.0.0.1:8123",
+      reuseExistingServer: false,
+    },
+    {
+      command: "../.venv/bin/gloptem demo ../examples/focus/records.jsonl --delay 0 --port 8124",
+      url: "http://127.0.0.1:8124/api/setup",
+      reuseExistingServer: false,
+    },
+  ],
 });

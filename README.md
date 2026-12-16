@@ -93,6 +93,18 @@ Run `python examples/benchmark_registration.py --images 200` to time map growth 
 It uses a 256 × 256 overview and repeated 64 × 64 crops in a temporary folder. Larger images and broad
 searches can take considerably longer. No microscope connection or recorded dataset is needed.
 
+## Predict the focus at a new place
+
+Open **Focus** at the top of the side panel, in any live or saved session. It suggests a defocus; you set it yourself.
+
+1. Focus and save a STEM image at 5 or more places around the target, about 0.3 um apart, at one tilt and height.
+2. Grey rings were reached without changing the defocus. Click one and choose **In focus** if it was.
+   Choose **Not in focus** for any image that was not.
+3. Click the target, or enter its stage position. Shaded places have enough points around them.
+
+Try it with `gloptem demo examples/focus/records.jsonl`. The uncertainty has not been tested on the microscope yet, so
+confirm a prediction on a nearby place first.
+
 ## Preview changes with fake data
 
 ```bash

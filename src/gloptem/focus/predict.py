@@ -36,7 +36,7 @@ MOVE = 3.0  # nm, unreported height change at each stage move
 JUMP = 100.0  # nm, allowed at a move where the points show that the height jumped
 
 # LIMITS
-ENOUGH = 4  # points
+ENOUGH = 4  # points within FAR
 OLD = 30.0  # minutes
 FAR = 1.0  # um; points further away than this say little about a place
 SURPRISE = 3.0  # standard deviations that count as a jump
@@ -90,8 +90,9 @@ def predict(points: Sequence[Point], target: Target, surface: Surface = SURFACES
 
 def _warnings(points: list[Point], target: Target, surrounded: bool, jumps: list[int]) -> list[str]:
     found = []
-    if len(points) < ENOUGH:
-        found.append(f"Only {len(points)} focus points. Use at least {ENOUGH}, around the target")
+    near = len(_nearby(points, target.x, target.y))
+    if near < ENOUGH:
+        found.append(f"Only {near} focus points within {FAR:g} um. Use at least {ENOUGH}, around the target")
     if not surrounded:
         found.append(f"The target is not surrounded by focus points within {FAR:g} um")
     age = (target.time - points[-1].time).total_seconds() / 60
@@ -130,14 +131,24 @@ def depth_of_focus(target: Point | Target) -> float | None:
 
 def is_surrounded(points: Sequence[Point], x: float, y: float) -> bool:
     """False if some straight line through the place has every nearby point on one side."""
-    away = np.array([(p.x - x, p.y - y) for p in points])
-    away = away[np.hypot(*away.T) <= FAR * 1e-6]
+    away = _nearby(points, x, y)
     if not len(away):
         return False
     if np.hypot(*away.T).min() <= SAME_PLACE:
         return True
     angles = np.sort(np.arctan2(away[:, 1], away[:, 0]))
     return bool(np.diff(angles, append=angles[0] + 2 * np.pi).max() < np.pi)
+
+
+def is_covered(points: Sequence[Point], x: float, y: float) -> bool:
+    """Whether there are enough points around a place, so that predicting there gives no warning about it."""
+    return len(_nearby(points, x, y)) >= ENOUGH and is_surrounded(points, x, y)
+
+
+def _nearby(points: Sequence[Point], x: float, y: float) -> np.ndarray:
+    """Steps from a place to the points within FAR of it."""
+    away = np.array([(p.x - x, p.y - y) for p in points])
+    return away[np.hypot(*away.T) <= FAR * 1e-6]
 
 
 def find_jumps(points: Sequence[Point], surface: Surface) -> list[int]:

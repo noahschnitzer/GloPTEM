@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import urllib.error
+import urllib.request
 from contextlib import asynccontextmanager
 
 import pytest
@@ -19,9 +21,10 @@ def note(text):
 
 
 @asynccontextmanager
-async def running(folder, source=None, session=None):
+async def running(folder, source=None, session=None, focus=None):
     store = Store(folder, create=True)
-    server = uvicorn.Server(uvicorn.Config(create_app(store, source, session), port=0, log_level="warning"))
+    app = create_app(store, source, session, focus)
+    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
     task = asyncio.create_task(server.serve())
     while not server.started:
         await asyncio.sleep(0.01)
@@ -107,3 +110,35 @@ def test_dev_session_has_matched_images_and_previews(tmp_path):
     assert previews.available(tmp_path) == {key: ["Simulated"] for key in ids}
     assert {p.acquisition_id for p in records[-1].placements} == ids
     assert any(p.support == "matched" for p in records[-1].placements)
+
+
+def test_focus_view(tmp_path):
+    def focus(records, leave_out, confirm, specimen, group, at, box):
+        return {"notes": len(records), "leave_out": leave_out, "group": group, "at": at, "box": box}
+
+    def get(url):
+        with urllib.request.urlopen(url, timeout=5) as response:
+            return json.load(response)
+
+    async def run():
+        hubs = []
+
+        async def source(hub):
+            hub.publish(note("saved"))
+            hubs.append(hub)
+
+        async with running(tmp_path, source, focus=focus) as address, asyncio.timeout(10):
+            url = f"http://{address}/api/focus"
+            found = await asyncio.to_thread(
+                get, f"{url}?leave_out=a&leave_out=b&x=1e-6&y=-2e-6&left=0&bottom=0&width=1e-6"
+            )
+            assert found == {
+                "notes": 1, "leave_out": ["a", "b"], "group": None, "at": [1e-6, -2e-6], "box": [0, 0, 1e-6],
+            }  # fmt: skip
+            hubs[0].publish(note("live"))
+            assert (await asyncio.to_thread(get, url))["notes"] == 2
+            for bad in ("x=nan&y=0", "width=0&left=0&bottom=0", "specimen=other"):
+                with pytest.raises(urllib.error.HTTPError, match="422"):
+                    await asyncio.to_thread(get, f"{url}?{bad}")
+
+    asyncio.run(run())

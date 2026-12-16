@@ -13,12 +13,13 @@ from gloptem.core.store import Store
 def serve(store: Store, port: int, source=None, session: Path | None = None) -> None:
     import uvicorn
 
+    from gloptem.focus.view import view
     from gloptem.server.app import STATIC, create_app
 
     if not STATIC.is_dir():
         print("The interface is not built. Run `npm install && npm run build` in ui/.", file=sys.stderr)
     print(f"GloPTEM: http://127.0.0.1:{port}")
-    uvicorn.run(create_app(store, source, session), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(create_app(store, source, session, view), host="127.0.0.1", port=port, log_level="warning")
 
 
 def demo(args: argparse.Namespace) -> None:
@@ -332,8 +333,9 @@ def focus(args: argparse.Namespace) -> None:
     from contextlib import closing
 
     from gloptem.focus.check import hide_each_site, replay, summary
-    from gloptem.focus.points import collect, comparable, groups, register, target_at
-    from gloptem.focus.predict import SURFACES, predict
+    from gloptem.focus.points import collect, groups
+    from gloptem.focus.predict import SURFACES
+    from gloptem.focus.view import view
 
     original = args.session / "session.sqlite"
     if not original.exists():
@@ -361,10 +363,9 @@ def focus(args: argparse.Namespace) -> None:
 
     if args.at:
         x, y = (v * 1e-6 for v in args.at)
-        target = target_at(records, points, x, y)
-        used = [p for p in points if p.confirmed and comparable(p, target)]
-        corrected, positions = register(used, records)
-        p = predict(corrected or points, target, surface)
+        found = view(records, args.leave_out, args.confirm, args.specimen, at=(x, y))
+        p = found.prediction
+        assert p is not None
         for why in p.refused:
             print(f"No prediction. {why}")
         if p.defocus is not None and p.sigma is not None:
@@ -375,7 +376,7 @@ def focus(args: argparse.Namespace) -> None:
                 print(f"Change by {p.change * 1e9:+.1f} nm from the latest known defocus")
             if p.depth_of_focus:
                 print(f"Depth of focus is about {p.depth_of_focus * 1e9:.1f} nm")
-            print(f"From {len(p.used)} focus points, placed by {positions}: {', '.join(p.used)}")
+            print(f"From {len(p.used)} focus points, placed by {found.positions}: {', '.join(p.used)}")
         for warning in p.warnings:
             print(f"Warning: {warning}")
         if p.defocus is not None:
@@ -397,7 +398,7 @@ def focus(args: argparse.Namespace) -> None:
                     f"{n:5}  {p.time:%H:%M:%S}  {p.x * 1e6:10.3f} {p.y * 1e6:10.3f}  "
                     f"{p.defocus * 1e9:12.1f}  "
                     f"{f'{angle * 1e3:.1f}' if angle else '?':>4}  "
-                    f"{'yes' if p.confirmed else 'not confirmed':13}  {p.name}"
+                    f"{'yes' if p.confirmed else 'left out' if p.left_out else 'not confirmed':13}  {p.name}"
                 )
         for name, why in skipped.items():
             print(f"Not used: {name}: {why}")
@@ -406,6 +407,7 @@ def focus(args: argparse.Namespace) -> None:
 def setup(args: argparse.Namespace) -> None:
     import uvicorn
 
+    from gloptem.focus.view import view
     from gloptem.server.app import STATIC
     from gloptem.server.setup import create_setup_app
 
@@ -413,7 +415,10 @@ def setup(args: argparse.Namespace) -> None:
         print("Build the interface with npm ci && npm run build in ui/.", file=sys.stderr)
     print(f"GloPTEM setup at http://127.0.0.1:{args.port}")
     uvicorn.run(
-        create_setup_app(args.sessions, prepare_live), host="127.0.0.1", port=args.port, log_level="warning"
+        create_setup_app(args.sessions, prepare_live, view),
+        host="127.0.0.1",
+        port=args.port,
+        log_level="warning",
     )
 
 

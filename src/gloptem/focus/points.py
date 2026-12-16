@@ -39,14 +39,16 @@ class Point:
 
     id: str  # of the last image
     name: str
-    images: tuple[str, ...]  # names
+    images: tuple[str, ...]  # ids
     time: datetime
     order: int  # counts every stay, so the difference is the number of stage moves
     x: float
     y: float
     defocus: float  # the last one set here
     arrived: float | None  # defocus on arrival, which is what leaving the focus alone would give
-    confirmed: bool  # False if the operator moved here and did not refocus
+    confirmed: bool  # False if the operator moved here and did not refocus, or said it was not in focus
+    left_out: bool  # the operator said so
+    leaving: float  # defocus of the last image here, in focus or not
     stage: StagePosition
     optics: Optics
     source: str  # defocus readings from different sources may not mean the same
@@ -75,14 +77,13 @@ def collect(
     """
     records = list(records)
     samples = sorted((r for r in records if isinstance(r, StateSample)), key=lambda s: s.time)
+    times = [s.time for s in samples]
     points: list[Point] = []
     busy = None  # until when the scans so far were running
     skipped: dict[str, str] = {}
     images = sorted((r for r in records if isinstance(r, Acquisition)), key=lambda a: a.time_start)
     for a in images:
-        reason = _unusable(a, samples)
-        if reason is None and {a.id, a.name} & set(leave_out):
-            reason = "left out by the operator"
+        reason = _unusable(a, samples, times)
         if reason is not None:
             skipped[a.name] = reason
             continue
@@ -91,7 +92,7 @@ def collect(
         new = Point(
             id=a.id,
             name=a.name,
-            images=(a.name,),
+            images=(a.id,),
             time=a.time_start,
             order=0,
             x=a.stage.x,
@@ -99,6 +100,8 @@ def collect(
             defocus=a.optics.defocus,
             arrived=None,
             confirmed=True,
+            left_out=bool({a.id, a.name} & set(leave_out)),
+            leaving=a.optics.defocus,
             stage=a.stage,
             optics=a.optics,
             source=source,
@@ -112,24 +115,35 @@ def collect(
         told = bool({a.id, a.name} & set(confirm))
         last = points[-1] if points else None
         if last is None:
-            points.append(new)
+            points.append(replace(new, confirmed=not new.left_out))
         elif comparable(last, new) and hypot(new.x - last.x, new.y - last.y) <= SAME_PLACE:
-            refocused = abs(new.defocus - last.defocus) > SAME_DEFOCUS
+            images_here = (*last.images, a.id)
+            if new.left_out and not last.left_out:  # an earlier image here may still show the focus
+                points[-1] = replace(last, images=images_here, leaving=new.leaving)
+                continue
+            refocused = abs(new.defocus - last.leaving) > SAME_DEFOCUS
             points[-1] = replace(
                 new,
-                images=(*last.images, a.name),
+                images=images_here,
                 order=last.order,
                 arrived=last.arrived,
-                confirmed=last.confirmed or refocused or told,
+                confirmed=not new.left_out and (last.confirmed or refocused or told),
             )
         else:
-            arrived = last.defocus if last.source == source else None
+            arrived = last.leaving if last.source == source else None
             refocused = arrived is None or abs(new.defocus - arrived) > SAME_DEFOCUS
-            points.append(replace(new, order=last.order + 1, arrived=arrived, confirmed=refocused or told))
+            points.append(
+                replace(
+                    new,
+                    order=last.order + 1,
+                    arrived=arrived,
+                    confirmed=not new.left_out and (refocused or told),
+                )
+            )
     return points, skipped
 
 
-def _unusable(a: Acquisition, samples: list[StateSample]) -> str | None:
+def _unusable(a: Acquisition, samples: list[StateSample], times: list[datetime]) -> str | None:
     if a.modality == "diffraction":
         return "a diffraction pattern"
     if a.survey_id is not None:
@@ -138,7 +152,6 @@ def _unusable(a: Acquisition, samples: list[StateSample]) -> str | None:
     if a.dwell_time is None and a.scan_rotation is None:
         return "not a STEM scan"
     if samples:
-        times = [s.time for s in samples]
         k = bisect_left(times, a.time_start)
         nearest = min(samples[max(k - 1, 0) : k + 1], key=lambda s: abs(s.time - a.time_start))
         mode = nearest.optical_mode
@@ -182,7 +195,8 @@ def groups(points: Sequence[Point]) -> list[list[Point]]:
 def target_at(records: Iterable[AnyRecord], points: Sequence[Point], x: float, y: float) -> Target:
     """Stage position x, y, with everything else as it was last known. Needs at least one point."""
     last = points[-1]
-    time, stage, optics = last.time, last.stage, last.optics
+    time, stage = last.time, last.stage
+    optics = last.optics.model_copy(update={"defocus": last.leaving})
     states = [r for r in records if isinstance(r, StateSample) and r.time > time]
     newest = max(states, key=lambda s: s.time, default=None)
     if newest is not None:

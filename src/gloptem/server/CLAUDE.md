@@ -28,6 +28,11 @@ none; show the image they were taken with.
 
 The files are written by `core/previews.py`, from `cli.py`.
 
+## Focus
+
+`GET /api/focus` runs the function passed to `create_app` in a thread, on `Hub.records()`. It saves nothing. The answer
+is `View` in `focus/view.py`, in metres.
+
 ## Adding a route
 
 - Put it under `/api/`; the development server forwards nothing else.
