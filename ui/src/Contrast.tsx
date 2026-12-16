@@ -31,6 +31,15 @@ export class ContrastLayer extends BitmapLayer<{ slope: number; offset: number }
   }
 }
 
+/** What ContrastLayer needs to show `low` as black and `high` as white, before gain and brightness (in percent). */
+export function shade({ minimum, maximum }: { minimum: number; maximum: number }, low: number, high: number, gain: number, brightness: number) {
+  const width = high > low ? high - low : 1;
+  return {
+    slope: ((maximum - minimum) * gain) / width,
+    offset: ((minimum - low) / width - 0.5) * gain + 0.5 + brightness / 100,
+  };
+}
+
 type Mode = "auto" | "detector" | "global";
 type Adjustment = { gain: number; brightness: number };
 const neutral = { gain: 1, brightness: 0 };
@@ -68,17 +77,12 @@ export function useContrast(paths: string[], images: Map<string, Preview>, selec
     ranges.set(key, { low: Math.min(previous.low, levels.low), high: Math.max(previous.high, levels.high) });
   }
   function transform(path: string) {
-    const { minimum, maximum } = images.get(path)?.levels ?? { minimum: 0, maximum: 1 };
     // An older preview has shades of its own, so it can neither give nor take a shared range.
     const followed = follow && (follow.shared ? levelsOf(path) : follow.path === path) ? follow : undefined;
     const { low, high } = followed ?? ranges.get(group(path)) ?? { low: 0, high: 1 };
-    const width = high > low ? high - low : 1;
     const detail = local.get(path) ?? neutral;
-    const gain = all.gain * detail.gain;
-    return {
-      slope: (maximum - minimum) * gain / width,
-      offset: ((minimum - low) / width - 0.5) * gain + 0.5 + (all.brightness * detail.gain + detail.brightness) / 100,
-    };
+    const range = images.get(path)?.levels ?? { minimum: 0, maximum: 1 };
+    return shade(range, low, high, all.gain * detail.gain, all.brightness * detail.gain + detail.brightness);
   }
 
   const controls = (

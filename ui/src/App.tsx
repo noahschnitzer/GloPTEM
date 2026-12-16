@@ -12,10 +12,11 @@ import { descendants, type Layer, layers } from "./layers";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
 import { type Registering, SpecimenMap } from "./Map";
 import { detectorName, previewUrl, signalLabel, usePreviewList } from "./previews";
-import type { Acquisition, Placement } from "./records";
+import type { Acquisition, Note, Placement } from "./records";
 import { useSession } from "./session";
 import { type Kind, Shape } from "./symbols";
 import { Thumbnail } from "./Thumbnail";
+import { Viewer } from "./Viewer";
 
 const SUPPORT: { [S in Placement["support"]]: string } = {
   reference: "Reference",
@@ -96,28 +97,34 @@ interface DetailsProps {
   flags: Flag[];
   parts: Acquisition[];
   group?: string;
+  onOpen: () => void;
 }
 
 function Details(props: DetailsProps) {
   const base = useApi();
-  const { acquisition: a, placement: p, anchor, signals, signal, onSignal, flags, parts, group } = props;
+  const { acquisition: a, placement: p, anchor, signals, signal, onSignal, flags, parts, group, onOpen } = props;
   const moved = p?.stage_position && Math.hypot(p.position[0] - p.stage_position[0], p.position[1] - p.stage_position[1]);
   const alpha = a.stage.alpha;
   return (
     <section>
-      <h2>{a.name}</h2>
+      <div className="section-head">
+        <h2 title={a.name}>{a.name}</h2>
+        <button type="button" title="Its picture, FFT, metadata and comments. Double-clicking the image does the same" onClick={onOpen}>Open</button>
+      </div>
       {flags.length > 0 && (
         <ul className="flags">
           {flags.map((f) => <li key={f} className="flag"><Ring />{FLAG_TEXT[f]}</li>)}
         </ul>
       )}
       {signal && a.shape && (
-        <Thumbnail
-          url={previewUrl(base, a.id, signal)}
-          shape={a.shape}
-          affine={p?.pixel_to_specimen ?? p?.stage_pixel_to_specimen}
-          label={`${a.name}, ${signalLabel(signal)}, turned as on the map`}
-        />
+        <div onDoubleClick={onOpen}>
+          <Thumbnail
+            url={previewUrl(base, a.id, signal)}
+            shape={a.shape}
+            affine={p?.pixel_to_specimen ?? p?.stage_pixel_to_specimen}
+            label={`${a.name}, ${signalLabel(signal)}, turned as on the map`}
+          />
+        </div>
       )}
       {signals.length > 1 && (
         <fieldset className="signals">
@@ -186,6 +193,29 @@ export function App({settings}: {settings?: ReactNode}) {
     setExtra(new Set());
     setFade(1);
   };
+  // A second click soon after, at the same place, opens the image that the first one chose. The browser's own double
+  // click cannot be used: choosing an image moves things, so that the second click lands on something else. That click
+  // is taken here before it arrives, as what it lands on may be the Remove button.
+  const [viewing, setViewing] = useState(false);
+  const press = useRef({ count: 0, time: 0, at: [0, 0] as [number, number] }); // the time it was made, not noticed
+  const tapped = useRef<{ id: string; press: typeof press.current }>(undefined);
+  const opened = useRef(0); // the press that opened an image; the map may report it as well
+  const second = () => {
+    const [first, now] = [tapped.current, press.current];
+    if (!first || now.count !== first.press.count + 1 || now.time - first.press.time > 500) return false;
+    if (Math.hypot(now.at[0] - first.press.at[0], now.at[1] - first.press.at[1]) > 8) return false;
+    tapped.current = undefined;
+    opened.current = now.count;
+    getSelection()?.removeAllRanges(); // the browser selects the word it thinks was double-clicked
+    setSelected(first.id);
+    setViewing(true);
+    return true;
+  };
+  const tap = (id?: string) => {
+    if (second() || opened.current === press.current.count) return;
+    tapped.current = id ? { id, press: press.current } : undefined;
+    setSelected(id);
+  };
   const [hidden, setHidden] = useState(new Set<string>());
   const [circles, setCircles] = useState(true);
   const [side, setSide] = useState(384);
@@ -204,6 +234,7 @@ export function App({settings}: {settings?: ReactNode}) {
   const removed = whole.filter((a) => state.removed.has(a.id));
   const withParts = (ids: string[]) => ids.flatMap((id) => [id, ...(parts.get(id) ?? []).map((a) => a.id)]);
   const present = new Set(acquisitions.map((a) => a.id));
+  const shownName = new Map(acquisitions.map((a) => [a.id, a.name]));
   const matches = state.matches.filter((m) => present.has(m.parent_id) && present.has(m.child_id));
   const groups = new Map<string, string[]>();
   for (const a of acquisitions) {
@@ -220,6 +251,9 @@ export function App({settings}: {settings?: ReactNode}) {
   const colourOf = (a: Acquisition) => COLOURS[kindOf(a)];
   const placements = new Map(solution?.placements.map((p) => [p.acquisition_id, p]));
   const current = acquisitions.find((a) => a.id === selected);
+  useEffect(() => {
+    if (viewing && !current) setViewing(false);
+  }, [viewing, !current]);
   const flags = placementFlags(acquisitions, placements, timeline);
 
   // The image being registered, and the one it is compared with. A finished result stays up for a few seconds.
@@ -296,7 +330,7 @@ export function App({settings}: {settings?: ReactNode}) {
         if (!next.delete(id)) next.add(id);
         setExtra(next);
       }
-    } else setSelected(id);
+    } else tap(id);
   };
 
   // Linked images (simultaneous detectors) show HAADF, or their first signal, until switched in the details.
@@ -317,7 +351,19 @@ export function App({settings}: {settings?: ReactNode}) {
   );
 
   return (
-    <div className="app" style={{ "--side": `${side}px` } as CSSProperties}>
+    <div
+      className="app"
+      style={{ "--side": `${side}px` } as CSSProperties}
+      onPointerDownCapture={(e) => {
+        press.current = { count: press.current.count + 1, time: e.timeStamp, at: [e.clientX, e.clientY] };
+      }}
+      onClickCapture={(e) => {
+        if (e.detail && second()) e.stopPropagation();
+      }}
+      onMouseDownCapture={(e) => {
+        if (e.detail > 1 && tapped.current) e.preventDefault(); // nor focus or select what has moved there
+      }}
+    >
       <header>
         <h1>{session?.name ?? "GloPTEM"}</h1>
         <fieldset>
@@ -352,9 +398,22 @@ export function App({settings}: {settings?: ReactNode}) {
         matches={matches.filter((m) => verdicts.get(m.id) !== false)}
         registering={registering}
         onSelect={setSelected}
+        onTap={tap}
         tool={tool}
         onTool={setTool}
       />
+      {viewing && current && (
+        <Viewer
+          acquisition={current}
+          type={typeLabel(current, parts.get(current.id))}
+          signals={previewList.get(current.id) ?? []}
+          signal={signals.get(current.id)}
+          onSignal={(s) => setPicked((m) => new Map(m).set(current.id, s))}
+          notes={timeline.filter((t) => t.type === "note" && t.acquisition_id === current.id) as Note[]}
+          author={author}
+          onClose={() => setViewing(false)}
+        />
+      )}
       <Resizer width={side} onWidth={setSide} />
       <aside>
         <div className="tabs" role="tablist" aria-label="Side panel">
@@ -461,7 +520,7 @@ export function App({settings}: {settings?: ReactNode}) {
                     }}
                     onChange={() => toggleShown(branch, shownCount < branch.length)}
                   />
-                  <button type="button" aria-pressed={a.id === selected} className={extra.has(a.id) ? "chosen" : undefined} title="Ctrl or Cmd click adds to the selection, Shift click a range" onClick={(e) => pick(e, a.id)}>
+                  <button type="button" aria-pressed={a.id === selected} className={extra.has(a.id) ? "chosen" : undefined} title="Double-click opens it. Ctrl or Cmd click adds to the selection, Shift click a range" onClick={(e) => pick(e, a.id)}>
                     <span className="name" title={a.name}>{a.name}</span>
                     <Shape kind={kindOf(a)} colour={colourOf(a)} label={typeLabel(a, parts.get(a.id))} />
                     {flags.has(a.id) && (
@@ -497,6 +556,7 @@ export function App({settings}: {settings?: ReactNode}) {
             flags={flags.get(current.id) ?? []}
             parts={parts.get(current.id) ?? []}
             group={state.groups.get(current.id)}
+            onOpen={() => setViewing(true)}
           />
         )}
         <section>
@@ -504,7 +564,12 @@ export function App({settings}: {settings?: ReactNode}) {
           <ul className="timeline">
             {timeline.toSorted((a, b) => a.time.localeCompare(b.time)).map((t) => (
               <li key={t.id}>
-                <small>{formatTime(t.time)} · {t.type === "note" ? t.author : t.kind}</small>
+                <small>
+                  {formatTime(t.time)} · {t.type === "note" ? t.author : t.kind}
+                  {t.type === "note" && t.acquisition_id && present.has(t.acquisition_id) && (
+                    <> · <button type="button" onClick={() => setSelected(t.acquisition_id!)}>{shownName.get(t.acquisition_id)}</button></>
+                  )}
+                </small>
                 {t.type === "note" ? t.text : t.detail}
               </li>
             ))}
@@ -527,11 +592,11 @@ export function App({settings}: {settings?: ReactNode}) {
               onTool={setTool}
             />
           )}
-          <Corrections {...{ acquisitions, placements, colourOf, selected }} onSelect={setSelected} />
+          <Corrections {...{ acquisitions, placements, colourOf, selected }} onSelect={tap} />
         </div>
         <div role="tabpanel" id="panel-focus" aria-labelledby="tab-focus" hidden={tab !== "focus"}>
           {connected && session ? (
-            <Focus key={session.id} session={session.id} open={tab === "focus"} {...{ acquisitions, placements, signals, hidden }} onSelect={setSelected} />
+            <Focus key={session.id} session={session.id} open={tab === "focus"} {...{ acquisitions, placements, signals, hidden }} onSelect={tap} />
           ) : (
             <section>
               <small className="hint">Focus appears once the session is connected.</small>
@@ -539,7 +604,7 @@ export function App({settings}: {settings?: ReactNode}) {
           )}
         </div>
         <div role="tabpanel" id="panel-log" aria-labelledby="tab-log" hidden={tab !== "log"}>
-          <Log open={tab === "log"} registration={connected ? registration : null} known={present} onSelect={setSelected} />
+          <Log open={tab === "log"} registration={connected ? registration : null} known={present} onSelect={tap} />
         </div>
       </aside>
     </div>

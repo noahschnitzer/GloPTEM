@@ -8,6 +8,9 @@ export function formatLength(metres: number): string {
 export const formatPoint = (p: [number, number] | null): string =>
   p ? `${formatLength(p[0])}, ${formatLength(p[1])}` : "unknown";
 
+/** The same with its day, for what may be read long afterwards. */
+export const formatDate = (time: string): string => `${time.slice(0, 10)} ${formatTime(time)}`;
+
 export const formatTime = (time: string): string => `${time.slice(11, 19)} UTC`;
 
 /** Largest one-sigma uncertainty in any direction. */

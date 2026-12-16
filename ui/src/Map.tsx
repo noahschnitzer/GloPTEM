@@ -210,14 +210,14 @@ function RegisteringLabel({ registering: r, items, project, size }: { registerin
   );
 }
 
-function ScaleBar({ zoom }: { zoom: number }) {
-  const metresPerPixel = 1 / (2 ** zoom * UM);
-  const longest = 260 * metresPerPixel;
+/** perPixel: what one pixel on the screen spans, in the unit that `format` takes. */
+export function ScaleBar({ perPixel, most = 260, format = formatLength }: { perPixel: number; most?: number; format?: (length: number) => string }) {
+  const longest = most * perPixel;
   const power = 10 ** Math.floor(Math.log10(longest));
   const length = [5, 2, 1].map((n) => n * power).find((l) => l <= longest) ?? power;
   return (
-    <div className="scale-bar" style={{ width: length / metresPerPixel }}>
-      {formatLength(length)}
+    <div className="scale-bar" style={{ width: length / perPixel }}>
+      {format(length)}
     </div>
   );
 }
@@ -264,6 +264,8 @@ interface Props {
   /** Opacity of the selected image, to compare it with what lies beneath */
   fade: number;
   onSelect: (id?: string) => void;
+  /** The same for an image that was clicked: clicking twice opens it */
+  onTap: (id?: string) => void;
   /** Signal to draw for each acquisition that has a preview */
   signals: Map<string, string>;
   registering?: Registering;
@@ -275,7 +277,7 @@ interface Props {
   onTool: (tool?: Tool) => void;
 }
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author, tool, onTool }: Props) {
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, onTap, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author, tool, onTool }: Props) {
   const base = useApi();
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<OrthographicViewState>();
@@ -494,7 +496,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
           .map((i) => i.acquisition.id)
       : [];
     setOpen(undefined);
-    onSelect(marker ?? here[0]);
+    onTap(marker ?? here[0]);
   };
 
   const layers = [
@@ -694,7 +696,8 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             getCursor={({ isHovering }) => (placing || boxing ? "crosshair" : isHovering ? "pointer" : "grab")}
           />
           <Packs
-            {...{ packs, project, open, spread, selected, onSelect, matches, signals, colourOf }}
+            {...{ packs, project, open, spread, selected, matches, signals, colourOf }}
+            onSelect={onTap}
             flagged={new Set(flags.keys())}
             onOpen={setOpen}
           />
@@ -709,7 +712,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             }}
           />
           <RegisteringLabel registering={registering} items={shown} project={project} size={size} />
-          <ScaleBar zoom={view.zoom as number} />
+          <ScaleBar perPixel={1 / (2 ** (view.zoom as number) * UM)} />
           <Legend kinds={[...new Set(visible.map((i) => kindOf(i.acquisition)))].sort()} incomplete={visible.some((i) => isIncomplete(i.acquisition))} />
           <div className="map-buttons">
             <button type="button" onClick={() => show(reference)}>Overview</button>
@@ -730,6 +733,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
               onMargin={setMargin}
               focus={byHand}
               onFront={onSelect}
+              onTap={onTap}
               onPlace={() => {
                 show(openHost);
                 setPlacing({ id: selected!, host: openHost });

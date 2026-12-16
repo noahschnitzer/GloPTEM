@@ -48,13 +48,15 @@ interface FanProps {
   onMargin: (metres: number) => void;
   /** Take the keyboard, because the person opened it from the map */
   focus: boolean;
+  /** Clicked: twice opens it */
+  onTap: (id: string) => void;
   onFront: (id: string) => void;
   onPlace: () => void;
   onClose: () => void;
 }
 
 /** The images of one stack, fanned out like cards in a Rolodex. The wheel or the arrow keys turn it. */
-export function Fan({ members, front, hostName, images, signals, margin, onMargin, focus, onFront, onPlace, onClose }: FanProps) {
+export function Fan({ members, front, hostName, images, signals, margin, onMargin, focus, onTap, onFront, onPlace, onClose }: FanProps) {
   const base = useApi();
   const box = useRef<HTMLDivElement>(null);
   const turned = useRef(0);
@@ -109,7 +111,7 @@ export function Fan({ members, front, hostName, images, signals, margin, onMargi
               aria-current={away === 0}
               aria-label={acquisition.name}
               tabIndex={away === 0 ? -1 : 0}
-              onClick={() => onFront(m.id)}
+              onClick={() => onTap(m.id)}
             >
               {signal && acquisition.shape ? (
                 <Thumbnail url={previewUrl(base, m.id, signal)} shape={acquisition.shape} affine={placement.pixel_to_specimen} fit="slice" label="" />
