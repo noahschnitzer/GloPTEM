@@ -141,7 +141,9 @@ def test_dates_that_read_two_ways_are_reported(tmp_path):
     assert _clock("25/06/2025", "5:27:14 PM", path, []) == datetime(2025, 6, 25, 17, 27, 14)
 
 
-def velox_image(f, key, data, area=(0, 0, 1, 1), detector="HAADF", start=1709189884, **stage):
+def velox_image(
+    f, key, data, area=(0, 0, 1, 1), detector="HAADF", start=1709189884, analytical=None, **stage
+):
     group = f.create_group(f"Data/Image/{key}")
     group["Data"] = data
     position = {"x": "-9.3709862e-006", "y": "0.00014370586066", "z": "2.88e-005"} | stage
@@ -160,6 +162,8 @@ def velox_image(f, key, data, area=(0, 0, 1, 1), detector="HAADF", start=1709189
         "Optics": {"AccelerationVoltage": "300000", "Defocus": "-2e-8", "OperatingMode": "2"},
         "Acquisition": {"AcquisitionStartDatetime": {"DateTime": str(start)}},
     }
+    if analytical:  # the EDS detector the file names, e.g. SuperX1 for a "SuperX" map
+        meta["Detectors"] = {"Detector-1": {"DetectorType": "AnalyticalDetector", "DetectorName": analytical}}
     text = np.frombuffer(json.dumps(meta).encode() + b"\0" * 10, np.uint8)
     group["Metadata"] = np.tile(text[:, None], data.shape[2])
 
@@ -191,6 +195,21 @@ def test_velox_eds_is_placed_with_the_scan_it_came_from(tmp_path):
     np.testing.assert_allclose(np.array(m.child_to_parent) @ [8, 8, 1], [40, 72])
     placed = {p.acquisition_id: p for p in solve([*(r.acquisition for r in recordings), m]).placements}
     np.testing.assert_allclose(placed["velox-part-eds"].position, placed["velox-part"].position, atol=1e-12)
+
+
+def test_velox_eds_element_maps_are_images_of_their_scan(tmp_path):
+    with h5py.File(tmp_path / "si.emd", "w") as f:
+        velox_image(f, "haadf", np.zeros((16, 16, 2), np.uint16))
+        velox_image(f, "map", np.full((16, 16, 1), 3, np.float32), detector="SuperX", analytical="SuperX1")
+        f["SharedProperties/ImageSeriesDataReference/r"] = [json.dumps({"dataPath": "/Data/Image/map"})]
+        f["Displays/ImageDisplay/d"] = [
+            json.dumps({"id": "Si", "data": "/SharedProperties/ImageSeriesDataReference/r"})
+        ]
+        f["Data/SpectrumImage/s"] = 1
+    image, eds = read(tmp_path / "si.emd")
+    assert list(image.images) == ["HAADF", "Si"]  # the recorded image first, so matching uses it
+    assert (image.images["Si"]() == 3).all()
+    assert eds.acquisition.modality == "eds" and eds.acquisition.survey_id == image.acquisition.id
 
 
 def test_velox_4d_stem_admits_what_it_does_not_know(tmp_path):

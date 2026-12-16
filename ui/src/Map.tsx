@@ -3,7 +3,6 @@ import { PathStyleExtension, type PathStyleExtensionProps } from "@deck.gl/exten
 import { BitmapLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
 import DeckGL from "@deck.gl/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { COLOURS } from "./colours";
 import { FLAG_COLOUR, type Flag } from "./flags";
 import { formatLength } from "./format";
 import { usePreviewImages } from "./previews";
@@ -135,12 +134,13 @@ interface Props {
   hidden: Set<string>;
   circles: boolean;
   flags: Map<string, Flag[]>;
+  colourOf: (a: Acquisition) => [number, number, number];
   onSelect: (id?: string) => void;
   /** Signal to draw for each acquisition that has a preview */
   signals: Map<string, string>;
 }
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags }: Props) {
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<OrthographicViewState>();
 
@@ -174,7 +174,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   const image = (i: Item) => images.get(path(i) ?? "");
   const pixelSize = (i: Item) => i.acquisition.pixel_size?.[0] ?? 0;
 
-  const colour = (i: Item) => COLOURS[i.acquisition.modality];
+  const colour = (i: Item) => colourOf(i.acquisition);
   const shown = items.filter((i) => !hidden.has(i.acquisition.id)); // hidden ones stay zoomable
   const footprints = shown.filter((i) => i.outline);
   const layers = [

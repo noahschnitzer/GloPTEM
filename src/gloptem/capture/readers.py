@@ -303,18 +303,26 @@ def _velox(path: Path) -> list[Recording]:
             if not size:
                 continue  # fitted element maps, which repeat a scan that is already here
             area = tuple(sorted((meta.get("Scan", {}).get("ScanArea") or {}).items()))
-            one = scans.setdefault((data.shape[:2], area), {"meta": meta, "measured": {}, "calculated": {}})
+            one = scans.setdefault(
+                (data.shape[:2], area), {"meta": meta, "measured": {}, "calculated": {}, "maps": []}
+            )
             kind = "measured" if np.issubdtype(data.dtype, np.integer) else "calculated"
             if kind == "measured" and not one["measured"]:
                 one["meta"] = meta
             detector = names.get(key) or meta["BinaryResult"].get("Detector") or "image"
-            one[kind][_free(detector, one[kind])] = key
+            name = _free(detector, one["measured"] | one["calculated"])
+            one[kind][name] = key
+            if kind == "calculated" and _is_element_map(meta):
+                one["maps"].append(name)
         spectra = {"eds": bool(f.get("Data/SpectrumImage")), "eels": bool(f.get("Data/EelsSpectrumImage"))}
 
     found = []
     for (shape, *_), one in scans.items():
-        # What a detector recorded, not maps calculated from it, unless there is nothing else.
-        recording = _velox_scan(path, one["meta"], shape, one["measured"] or one["calculated"])
+        # What a detector recorded, then its EDS maps; other calculated images only if there is nothing else.
+        maps = {d: one["calculated"][d] for d in one["maps"]}
+        recording = _velox_scan(
+            path, one["meta"], shape, one["measured"] | maps if one["measured"] else one["calculated"]
+        )
         found.append(recording)
         mapped = recording.region is not None or len(scans) == 1
         for modality in (m for m, present in spectra.items() if present and mapped):
@@ -408,7 +416,24 @@ def _velox_names(f: Any) -> dict[str, str]:
             key = str(told.get("dataPath", "")).rsplit("/", 1)[-1]
             if key and told.get(title):
                 names[key] = told[title]
+    for item in f.get("Displays/ImageDisplay", {}).values():  # element maps are named only here, e.g. "Si"
+        told = json.loads(item[0]) if item.shape else {}
+        reference = f.get(told.get("data") or "")
+        key = str(json.loads(reference[0]).get("dataPath", "") if reference is not None else "").rsplit(
+            "/", 1
+        )[-1]
+        if key and told.get("id"):
+            names.setdefault(key, told["id"])
     return names
+
+
+def _is_element_map(meta: dict) -> bool:
+    """An EDS map names an analytical detector, e.g. "DualX" for DualX1 and DualX2, not a scanning one."""
+    name = (meta.get("BinaryResult") or {}).get("Detector") or ""
+    return bool(name) and any(
+        d.get("DetectorType") == "AnalyticalDetector" and str(d.get("DetectorName", "")).startswith(name)
+        for d in (meta.get("Detectors") or {}).values()
+    )
 
 
 def _velox_4d(path: Path) -> list[Recording]:
