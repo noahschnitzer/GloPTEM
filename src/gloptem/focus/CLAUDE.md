@@ -15,8 +15,12 @@ safe while `gloptem live` is recording. Try the panel with `gloptem demo example
 The panel follows what the operator does: click the target, set the number, save an image, see how far off it was. The
 plot stays above the answer so that it never moves under the pointer. `next_place` suggests where to focus next.
 
+It is drawn like the map, over the same images. `View.to_map` takes stage readings there. It comes from `stage_to_map` in
+`geometry/model.py`, which `pipeline.py` passes in as `focus_view`, and goes through the latest point's solved position.
+
 ## Keep
 
+- **Predictions stay in stage coordinates.** Only the drawing, and the box whose coverage is asked for, use the map's.
 - **STEM scans only.** The Velox reader also labels TEM images `stem_image`; they have no dwell time or scan rotation.
 - **Moving without refocusing is not a focus point.** The defocus is only what was left from the last place. If it was
   in focus anyway, the operator says so with `--confirm`.
@@ -46,7 +50,8 @@ convergence angle and camera length, and without resetting defocus or running th
 
 ## Not covered yet
 
-- Points on the map itself: it uses specimen coordinates, and the stage calibration is not measured
+- Points on the main map. The panel draws the map's images beneath its own plot instead. The Velox stage axes are
+  assumed, not measured, so check that a known feature lies where the panel shows it
 - Saving predictions, or which images were in focus, in the session. The browser remembers the latter
 - `--check` uses stage readings only
 - Applying the value. Nothing may change the microscope in version 1

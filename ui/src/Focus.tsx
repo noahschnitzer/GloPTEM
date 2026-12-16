@@ -1,8 +1,10 @@
 import { type PointerEvent, useEffect, useRef, useState } from "react";
 import { formatLength, formatTime } from "./format";
+import { previewUrl } from "./previews";
+import type { Acquisition, Placement } from "./records";
 import "./focus.css";
 
-// What GET /api/focus sends: `View` in focus/view.py. Metres, in stage coordinates.
+// What GET /api/focus sends: `View` in focus/view.py. Metres, in stage coordinates unless it says otherwise.
 interface Point {
   id: string;
   name: string;
@@ -35,7 +37,10 @@ interface View {
   prediction: Prediction | null;
   next_place: [number, number] | null;
   skipped: number;
+  /** Stage to map. With it, the plot is drawn like the map, over the same images */
+  to_map: [[number, number, number], [number, number, number]] | null;
 }
+/** Part of the plot: map coordinates if the view has `to_map`, otherwise stage coordinates */
 interface Box {
   left: number;
   bottom: number;
@@ -62,12 +67,12 @@ function colour(value: number, low: number, high: number): string {
   return `color-mix(in oklab, ${RAMP[n]}, ${RAMP[n + 1]} ${(at - n) * 100}%)`;
 }
 
-function fit(points: Point[]): Box | undefined {
-  if (!points.length) return undefined;
-  const xs = points.map((p) => p.x);
-  const ys = points.map((p) => p.y);
+function fit(places: [number, number][], margin = 1.3): Box | undefined {
+  if (!places.length) return undefined;
+  const xs = places.map((p) => p[0]);
+  const ys = places.map((p) => p[1]);
   const [left, right, bottom, top] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const width = Math.max(right - left, top - bottom, 0.4e-6) * 1.3;
+  const width = Math.max(right - left, top - bottom, 0.4e-6) * margin;
   return { left: (left + right - width) / 2, bottom: (bottom + top - width) / 2, width };
 }
 
@@ -87,8 +92,25 @@ function scaleBar(width: number): number {
   return (width / 3 / power >= 5 ? 5 : width / 3 / power >= 2 ? 2 : 1) * power;
 }
 
+interface Props {
+  session: string;
+  acquisitions: Acquisition[];
+  placements: Map<string, Placement>;
+  /** Signal to draw for each acquisition that has a preview, as on the map */
+  signals: Map<string, string>;
+  hidden: Set<string>;
+  onSelect: (id: string) => void;
+}
+
+/** Corners of an image on the map. */
+function corners(a: Acquisition, p: Placement): [number, number][] {
+  const [[m, n, x], [q, r, y]] = p.pixel_to_specimen!;
+  const [w, h] = a.shape!;
+  return [[0, 0], [w, 0], [w, h], [0, h]].map(([i, j]) => [m * i! + n * j! + x, q * i! + r * j! + y]);
+}
+
 /** Where the focus was set, and what to set at a new place. It suggests a number and changes nothing. */
-export function Focus({ session, onSelect }: { session: string; onSelect: (id: string) => void }) {
+export function Focus({ session, acquisitions, placements, signals, hidden, onSelect }: Props) {
   const storage = `gloptem-focus-${session}`;
   const [open, setOpen] = useState(false);
   const [marks, setMarks] = useState(() => load(storage));
@@ -98,7 +120,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
   const [typed, setTyped] = useState({ x: "", y: "" });
   const [picked, setPicked] = useState<string>();
   const [moved, setMoved] = useState<Box>(); // undefined shows every point
-  const [answer, setAnswer] = useState<{ view: View; question: string; box?: Box }>();
+  const [answer, setAnswer] = useState<{ view: View; question: string; box?: Box; mapped: boolean }>();
   const [problem, setProblem] = useState("");
   // The last answer for the target, and the places known when it was given.
   const [given, setGiven] = useState<{ at: [number, number]; defocus: number; known: Set<string> }>();
@@ -114,7 +136,17 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
   }
   const question = query.toString();
   const view = answer?.view;
-  const box = moved ?? fit(view?.points ?? []);
+  const chart = view?.to_map;
+  const mapped = !!chart;
+  const toPlot = (x: number, y: number): [number, number] =>
+    chart ? [chart[0][0] * x + chart[0][1] * y + chart[0][2], chart[1][0] * x + chart[1][1] * y + chart[1][2]] : [x, y];
+  const toStage = (x: number, y: number): [number, number] => {
+    if (!chart) return [x, y];
+    const [[a, b, e], [c, d, f]] = chart;
+    const det = a * d - b * c;
+    return [(d * (x - e) - b * (y - f)) / det, (a * (y - f) - c * (x - e)) / det];
+  };
+  const box = moved ?? fit(view?.points.map((p) => toPlot(p.x, p.y)) ?? []);
   const { left, bottom, width } = box ?? {};
 
   useEffect(() => {
@@ -129,7 +161,10 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
         if (!response.ok) throw new Error();
         const next: View = await response.json();
         if (controller.signal.aborted) return;
-        setAnswer({ view: next, question, box: asked });
+        // A box sent before the server knew how to reach the map was in the other coordinates.
+        const same = !!next.to_map === mapped;
+        if (!same) setMoved(undefined);
+        setAnswer({ view: next, question, box: same ? asked : undefined, mapped: !!next.to_map });
         const told = next.prediction?.defocus;
         if (at && told != null) {
           // Keep the first answer until the target changes, so a new image there is judged against what was said before it.
@@ -151,7 +186,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
       controller.abort();
       clearTimeout(timer);
     };
-  }, [open, question, left, bottom, width]);
+  }, [open, question, left, bottom, width, mapped]);
 
   const mark = (p: Point, sharp: boolean) => {
     const rest = (ids: string[]) => ids.filter((id) => !p.images.includes(id));
@@ -172,8 +207,9 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
   };
   const zoom = (by: number) => {
     if (!box) return;
-    const inside = at && at[0] > box.left && at[0] < box.left + box.width && at[1] > box.bottom && at[1] < box.bottom + box.width;
-    const [x, y] = inside ? at : [box.left + box.width / 2, box.bottom + box.width / 2];
+    const [ax, ay] = at ? toPlot(...at) : [NaN, NaN];
+    const inside = ax > box.left && ax < box.left + box.width && ay > box.bottom && ay < box.bottom + box.width;
+    const [x, y] = inside ? [ax, ay] : [box.left + box.width / 2, box.bottom + box.width / 2];
     const next = Math.min(Math.max(box.width * by, 20e-9), 1e-3);
     setMoved({ left: x - next / 2, bottom: y - next / 2, width: next });
   };
@@ -191,6 +227,35 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
   const current = points.find((p) => p.id === picked);
   const across = (x: number) => (box ? ((x - box.left) / box.width) * SIZE : 0);
   const up = (y: number) => (box ? SIZE - ((y - box.bottom) / box.width) * SIZE : 0);
+  /** Stage position to plot units */
+  const spot = (x: number, y: number): [number, number] => {
+    const [px, py] = toPlot(x, y);
+    return [across(px), up(py)];
+  };
+
+  // The images beneath, widest first. Ones too small to see in the plot are left out.
+  const placed = mapped
+    ? acquisitions.flatMap((a) => {
+        const p = placements.get(a.id);
+        const signal = signals.get(a.id);
+        if (!signal || !p?.pixel_to_specimen || !a.shape || !a.pixel_size || hidden.has(a.id)) return [];
+        return [{ a, url: previewUrl(a.id, signal), affine: p.pixel_to_specimen, outline: corners(a, p), wide: a.shape[0] * a.pixel_size[0] }];
+      })
+    : [];
+  const reaches = (outline: [number, number][], [x0, x1, y0, y1]: [number, number, number, number]) => {
+    const [xs, ys] = [outline.map((c) => c[0]), outline.map((c) => c[1])];
+    return Math.max(...xs) >= x0 && Math.min(...xs) <= x1 && Math.max(...ys) >= y0 && Math.min(...ys) <= y1;
+  };
+  const beneath = box
+    ? placed
+        .filter((i) => i.wide >= box.width / 15 && reaches(i.outline, [box.left, box.left + box.width, box.bottom, box.bottom + box.width]))
+        .sort((a, b) => b.wide - a.wide)
+        .slice(0, 60)
+    : [];
+  // The widest image around the latest point, to choose a target from.
+  const lately = view?.points.at(-1);
+  const [lx, ly] = lately ? toPlot(lately.x, lately.y) : [NaN, NaN];
+  const overview = placed.filter((i) => reaches(i.outline, [lx, lx, ly, ly])).sort((a, b) => b.wide - a.wide)[0];
 
   const place = (e: PointerEvent<SVGSVGElement>): [number, number] => {
     const edge = e.currentTarget.getBoundingClientRect();
@@ -211,11 +276,11 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
     if (!from || from.moved || !box) return;
     const [x, y] = place(e);
     const near = points
-      .map((p) => ({ p, away: Math.hypot(across(p.x) - x, up(p.y) - y) }))
+      .map((p) => ({ p, away: Math.hypot(spot(p.x, p.y)[0] - x, spot(p.x, p.y)[1] - y) }))
       .filter(({ away }) => away <= HIT)
       .sort((a, b) => a.away - b.away)[0];
     if (near) pick(near.p);
-    else predictAt(box.left + (x / SIZE) * box.width, box.bottom + ((SIZE - y) / SIZE) * box.width);
+    else predictAt(...toStage(box.left + (x / SIZE) * box.width, box.bottom + ((SIZE - y) / SIZE) * box.width));
   };
 
   const typedPlace = [typed.x, typed.y].map((v) => (v.trim() ? Number(v) * 1e-6 : NaN));
@@ -226,12 +291,13 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
   // Asked as soon as it happens, while the operator still remembers.
   const unsure = points.at(-1)?.status === "not confirmed" ? points.at(-1) : undefined;
   const next = fresh && at ? view?.next_place : undefined;
-  const hidden = next && box && !(across(next[0]) > 0 && across(next[0]) < SIZE && up(next[1]) > 0 && up(next[1]) < SIZE);
+  const offPlot = next && spot(...next).some((v) => v < 0 || v > SIZE);
   const showNext = () => {
     if (!next || !box) return;
-    const [left, bottom] = [Math.min(box.left, next[0]), Math.min(box.bottom, next[1])];
-    const width = Math.max(box.left + box.width, next[0]) - left;
-    const height = Math.max(box.bottom + box.width, next[1]) - bottom;
+    const [x, y] = toPlot(...next);
+    const [left, bottom] = [Math.min(box.left, x), Math.min(box.bottom, y)];
+    const width = Math.max(box.left + box.width, x) - left;
+    const height = Math.max(box.bottom + box.width, y) - bottom;
     const wide = Math.max(width, height) * 1.2;
     setMoved({ left: left + width / 2 - wide / 2, bottom: bottom + height / 2 - wide / 2, width: wide });
   };
@@ -252,7 +318,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
                 <svg
                   viewBox={`0 0 ${SIZE} ${SIZE}`}
                   role="group"
-                  aria-label="Focus points by stage position. Click a place to predict its focus"
+                  aria-label="Focus points on the specimen. Click a place to predict its focus"
                   onPointerDown={(e) => {
                     if (e.button !== 0) return;
                     e.currentTarget.setPointerCapture(e.pointerId);
@@ -263,7 +329,21 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
                   onPointerUp={onPointerUp}
                   onPointerCancel={() => (drag.current = undefined)}
                 >
-                  {fresh && answer.box && (
+                  {beneath.map((i) => {
+                    const [[a, b, e], [c, d, f]] = i.affine;
+                    const s = SIZE / box.width;
+                    return (
+                      <image
+                        key={i.a.id}
+                        href={i.url}
+                        width={i.a.shape![0]}
+                        height={i.a.shape![1]}
+                        preserveAspectRatio="none"
+                        transform={`matrix(${a * s} ${-c * s} ${b * s} ${-d * s} ${across(e)} ${up(f)})`}
+                      />
+                    );
+                  })}
+                  {fresh && answer.box && answer.mapped === mapped && (
                     <g className="covered">
                       {view.covered.flatMap((row, j) =>
                         row.map((yes, i) => {
@@ -283,7 +363,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
                     </g>
                   )}
                   {view.stage && (
-                    <path className="stage-now" d={`M${across(view.stage[0])} ${up(view.stage[1])}m0-11 11 11-11 11-11-11z`}>
+                    <path className="stage-now" d={`M${spot(...view.stage).join(" ")}m0-11 11 11-11 11-11-11z`}>
                       <title>Latest stage reading</title>
                     </path>
                   )}
@@ -295,7 +375,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
                       tabIndex={0}
                       aria-pressed={p.id === picked}
                       aria-label={`${p.name}, ${signed(p.defocus)}, ${p.status}`}
-                      transform={`translate(${across(p.x)} ${up(p.y)})`}
+                      transform={`translate(${spot(p.x, p.y).join(" ")})`}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
@@ -313,15 +393,16 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
                       {p.status === "left out" && <path className="cross" d="M-3-3 3 3M3-3-3 3" />}
                     </g>
                   ))}
-                  {next && <circle className="next" cx={across(next[0])} cy={up(next[1])} r="9"><title>Focus here next</title></circle>}
+                  {next && <circle className="next" cx={spot(...next)[0]} cy={spot(...next)[1]} r="9"><title>Focus here next</title></circle>}
                   {at && (
-                    <path className="target" d={`M${across(at[0])} ${up(at[1])}m-12 0h8m8 0h8m-12-12v8m0 8v8`} />
+                    <path className="target" d={`M${spot(...at).join(" ")}m-12 0h8m8 0h8m-12-12v8m0 8v8`} />
                   )}
                 </svg>
                 <div className="focus-zoom">
                   <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoom(0.5)}>+</button>
                   <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoom(2)}>−</button>
-                  <button type="button" onClick={() => setMoved(undefined)}>Fit</button>
+                  <button type="button" title="Show every focus point" onClick={() => setMoved(undefined)}>Fit</button>
+                  {overview && <button type="button" title={`Show all of ${overview.a.name}`} onClick={() => setMoved(fit(overview.outline, 1))}>Overview</button>}
                 </div>
                 <div className="scale-bar" style={{ width: `${(bar / box.width) * 100}%` }}>{formatLength(bar)}</div>
               </div>
@@ -331,7 +412,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
           <div className="focus-answer" role="status" aria-label="Predicted focus">
             {!at ? (
               <>
-                <span className="focus-step">{points.length ? "Click your target on the plot" : "Focus near your target and save a STEM image"}</span>
+                <span className="focus-step">{points.length ? beneath.length ? "Click your target on the image" : "Click your target on the plot" : "Focus near your target and save a STEM image"}</span>
                 <small>
                   {points.length
                     ? "You get the defocus to set there before the beam reaches it."
@@ -366,7 +447,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
               <span className="focus-next">
                 <i aria-hidden="true" />
                 <span>Focus next at the dashed ring, {um(next[0])}, {um(next[1])} µm</span>
-                {hidden && <button type="button" onClick={showNext}>Show</button>}
+                {offPlot && <button type="button" onClick={showNext}>Show</button>}
               </span>
             )}
             {result && given && (

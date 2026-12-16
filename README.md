@@ -114,7 +114,7 @@ Nothing here deletes a file or a record, and everything can be undone.
 Open **Focus** at the top of the side panel, in any live or saved session. It suggests a defocus; you set it yourself.
 
 1. Focus and save a STEM image at 5 or more places around the target, about 0.3 µm apart, at one tilt and height.
-2. Click the target on the plot and set the defocus shown. If a dashed ring appears, focus there first.
+2. Click the target on the image and set the defocus shown. **Overview** shows the widest image around the latest point. If a dashed ring appears, focus there first.
 3. If you moved without changing the defocus, the panel asks whether that place was in focus. Click any other point to
    mark it as not in focus.
 4. Save an image at the target. The panel then says how far off the prediction was.

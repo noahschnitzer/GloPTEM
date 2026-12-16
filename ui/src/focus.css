@@ -11,13 +11,14 @@
 .focus-plot .scale-bar { bottom: 10px; left: 10px; font-size: 12px; }
 .focus-zoom { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
 .focus-zoom button { min-width: 28px; padding: 0 8px; }
-.focus .covered rect, .focus .covered-key { fill: #2f3a36; shape-rendering: crispEdges; }
+.focus .covered rect, .focus .covered-key { fill: rgb(96 200 150 / 22%); shape-rendering: crispEdges; }
 .focus .point { cursor: pointer; outline: none; }
 .focus .point circle { stroke: var(--deep); stroke-width: 2; }
 .focus .point .picked { fill: none; stroke: var(--text); stroke-width: 1.5; }
 .focus .point:focus-visible circle { stroke: var(--text); }
 .focus circle.unused { fill: var(--deep); stroke: var(--muted); stroke-width: 1.5; }
 .focus .cross { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.focus .target, .focus .next, .focus .stage-now { filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000); }
 .focus .target { fill: none; stroke: var(--text); stroke-width: 2; pointer-events: none; }
 .focus .stage-now { fill: none; stroke: var(--text-2); stroke-width: 1.5; }
 
