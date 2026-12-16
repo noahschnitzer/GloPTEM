@@ -99,6 +99,7 @@ function useBlend(target: number, duration = 500): number {
   return value;
 }
 
+const SMALLEST = 6; // px; a picture drawn smaller than this shows nothing
 const MOVE = 300; // ms for an image to leave or join a circle
 
 /** An image on its way out of a circle (or into one, when `joining`), from or to the circle's centre. */
@@ -251,13 +252,17 @@ interface Props {
   matches: Match[];
   links: boolean;
   coverage: boolean;
+  /** Zoom to this image, each time a new object is given */
+  goTo?: { id: string };
+  /** Opacity of the selected image, to compare it with what lies beneath */
+  fade: number;
   onSelect: (id?: string) => void;
   /** Signal to draw for each acquisition that has a preview */
   signals: Map<string, string>;
   registering?: Registering;
 }
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, registering }: Props) {
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<OrthographicViewState>();
   const [size, setSize] = useState<Point>([0, 0]);
@@ -291,14 +296,15 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     if (ready) show(reference);
   }, [ready, reference]);
 
+  useEffect(() => {
+    if (goTo) show(goTo.id);
+  }, [goTo]);
+
   const path = (i: Item) => {
     const signal = signals.get(i.acquisition.id);
     return signal && `${i.acquisition.id}/${signal}`;
   };
   const paths = items.flatMap((i) => (i.outline && path(i)) || []);
-  const images = usePreviewImages(paths);
-  const { controls, transform } = useContrast(paths, images, selected && `${selected}/${signals.get(selected)}`);
-  const image = (i: Item) => images.get(path(i) ?? "");
   const pixelSize = (i: Item) => i.acquisition.pixel_size?.[0] ?? 0;
 
   const colour = (i: Item) => colourOf(i.acquisition);
@@ -335,6 +341,19 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
 
   const shown = visible.filter((i) => !packed.has(i.acquisition.id) || motion.moving.get(i.acquisition.id)?.joining);
   const footprints = shown.filter((i) => i.outline);
+
+  // Fetch only pictures that can be seen: a long session has gigabytes of them. A shared contrast scale needs all.
+  const [shared, setShared] = useState(false);
+  const inView = (i: Item) => {
+    const corners = i.outline!.map(project);
+    const [xs, ys] = [corners.map((c) => c[0]), corners.map((c) => c[1])];
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    return x1 > 0 && y1 > 0 && x0 < size[0] && y0 < size[1] && Math.max(x1 - x0, y1 - y0) >= SMALLEST;
+  };
+  const wanted = shared ? paths : view ? footprints.filter((i) => i.acquisition.id === selected || inView(i)).flatMap((i) => path(i) ?? []) : [];
+  const images = usePreviewImages(wanted);
+  const { controls, transform } = useContrast(paths, images, selected && `${selected}/${signals.get(selected)}`, setShared);
+  const image = (i: Item) => images.get(path(i) ?? "");
   const centres = new Map(shown.map((i) => [i.acquisition.id, at(i)]));
   const conflicting = new Set(solution?.placements.flatMap((p) => p.conflicting_match_ids));
   const touches = (m: Match) => m.parent_id === selected || m.child_id === selected;
@@ -374,7 +393,10 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
           image: image(i)!.bitmap,
           ...transform(path(i)!),
           bounds: [bottomLeft, topLeft, topRight, bottomRight],
-          opacity: out(i) * (i.acquisition.id === working ? 0.35 + 0.5 * pulse : 1),
+          opacity:
+            out(i) *
+            (i.acquisition.id === selected ? fade : 1) *
+            (i.acquisition.id === working ? 0.35 + 0.5 * pulse : 1),
         });
       }),
     new PolygonLayer<Item, PathStyleExtensionProps<Item>>({

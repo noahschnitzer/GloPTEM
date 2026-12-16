@@ -13,6 +13,7 @@ import numpy as np
 from scipy.sparse import csc_matrix
 from scipy.sparse.linalg import splu
 
+from gloptem.core.decisions import removed
 from gloptem.core.models import (
     Acquisition,
     Affine,
@@ -71,7 +72,8 @@ def solve(
         By default, the widest image.
     """
     records = list(records)
-    acquisitions = {r.id: r for r in records if isinstance(r, Acquisition)}
+    gone = removed(records)
+    acquisitions = {r.id: r for r in records if isinstance(r, Acquisition) and r.id not in gone}
     calibrations = {r.scan_system: r for r in records if isinstance(r, Calibration)}  # the latest applies
     views = {i: view(a, calibrations.get(a.scan_system)) for i, a in acquisitions.items()}
     imaged = {i: v for i, v in views.items() if v.pixel is not None}

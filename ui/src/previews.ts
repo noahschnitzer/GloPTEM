@@ -34,11 +34,15 @@ export interface Preview {
 export const previewUrl = (id: string, detector: string): string =>
   `/api/acquisitions/${encodeURIComponent(id)}/preview?detector=${encodeURIComponent(detector)}`;
 
-/** Loaded images by "id/detector", each fetched once (server/CLAUDE.md, Previews). */
+const KEEP = 150; // pictures; each can take 4 MB of graphics memory
+
+/** Loaded images by "id/detector" (server/CLAUDE.md, Previews). The oldest ones no longer wanted are dropped. */
 export function usePreviewImages(wanted: string[]): Map<string, Preview> {
   const [images, setImages] = useState(new Map<string, Preview>());
   const requested = useRef(new Set<string>());
   const key = wanted.join(" ");
+  const needed = useRef(new Set<string>());
+  needed.current = new Set(wanted);
   useEffect(() => {
     for (const path of wanted) {
       if (requested.current.has(path)) continue;
@@ -50,7 +54,16 @@ export function usePreviewImages(wanted: string[]): Map<string, Preview> {
           const header = r.headers.get("X-Levels");
           const levels: Levels | undefined = header ? JSON.parse(header) : undefined;
           const bitmap = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none" });
-          setImages((m) => new Map(m).set(path, { bitmap, levels }));
+          setImages((m) => {
+            const next = new Map(m).set(path, { bitmap, levels });
+            for (const old of m.keys()) {
+              if (next.size <= KEEP) break;
+              if (needed.current.has(old)) continue;
+              next.delete(old);
+              requested.current.delete(old);
+            }
+            return next;
+          });
         })
         .catch(() => requested.current.delete(path)); // try again on the next change
     }

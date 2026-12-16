@@ -14,12 +14,15 @@ def serve(store: Store, port: int, source=None, session: Path | None = None) -> 
     import uvicorn
 
     from gloptem.focus.view import view
+    from gloptem.pipeline import resolve
     from gloptem.server.app import STATIC, create_app
 
     if not STATIC.is_dir():
         print("The interface is not built. Run `npm install && npm run build` in ui/.", file=sys.stderr)
     print(f"GloPTEM: http://127.0.0.1:{port}")
-    uvicorn.run(create_app(store, source, session, view), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(
+        create_app(store, source, session, view, resolve), host="127.0.0.1", port=port, log_level="warning"
+    )
 
 
 def demo(args: argparse.Namespace) -> None:
@@ -135,7 +138,13 @@ def import_files(args: argparse.Namespace) -> None:
         def progress(phase: str, detail: str) -> None:
             print(f"{phase} {detail}".rstrip(), file=sys.stderr, flush=True)
 
-        pipeline = Pipeline(args.session, publish, compare_images=args.match, progress=progress)
+        pipeline = Pipeline(
+            args.session,
+            publish,
+            compare_images=args.match,
+            progress=progress,
+            remove_incomplete=args.remove_incomplete,
+        )
         added = pipeline.add(recordings)
     finally:
         store.close()
@@ -158,6 +167,7 @@ def report(pipeline, added) -> list[str]:
 
 def prepare_live(args: argparse.Namespace):
     """Follow a session as it happens: log the microscope, and place each file as it is saved."""
+    import queue
     import threading
     from datetime import UTC, datetime
 
@@ -201,12 +211,18 @@ def prepare_live(args: argparse.Namespace):
             print(text, file=sys.stderr)
             publish(Event(time=datetime.now(UTC), kind="error", source="detected", detail=text))
 
+        inbox: queue.SimpleQueue = queue.SimpleQueue()
+
+        def decisions() -> list:
+            return [inbox.get_nowait() for _ in range(inbox.qsize())]
+
         log = StateLog(lambda: connect(args.host, args.microscope_port), publish, args.interval)
         log.samples += [r for r in saved if r.type == "state"]
 
         compare = getattr(args, "match", True)
         if args.watch:
             hub.update_registration(Registration(compare))
+            hub.on_decision = inbox.put
 
         def follow() -> None:
             done = pending = failed = 0
@@ -258,6 +274,8 @@ def prepare_live(args: argparse.Namespace):
                 compare_images=compare,
                 progress=progress,
                 correlation=correlation,
+                remove_incomplete=getattr(args, "remove_incomplete", False),
+                decisions=decisions,
             )
             again = []
             for path in {r.source_path for r in saved if isinstance(r, Acquisition) and r.source_path}:
@@ -267,7 +285,17 @@ def prepare_live(args: argparse.Namespace):
                 except ReadError as e:
                     print(f"Could not reopen {e}", file=sys.stderr)
             pipeline.restore(saved, again)
-            for recordings in Watcher(args.watch, began, problem, progress=watching).run(stop):
+
+            def catch_up() -> None:
+                try:
+                    pipeline.catch_up()
+                except Exception as e:  # nor must one decision
+                    if not stop.is_set():
+                        problem(f"Could not apply a decision: {type(e).__name__}: {e}")
+
+            catch_up()
+            watcher = Watcher(args.watch, began, problem, progress=watching)
+            for recordings in watcher.run(stop, between=catch_up):
                 progress("Preparing previews")
                 try:
                     for line in report(pipeline, pipeline.add(recordings)):
@@ -285,6 +313,7 @@ def prepare_live(args: argparse.Namespace):
                 follow()
             except Exception as e:
                 if not stop.is_set():
+                    loop.call_soon_threadsafe(setattr, hub, "on_decision", None)  # the server solves instead
                     loop.call_soon_threadsafe(
                         hub.update_registration, Registration(compare, "Stopped", str(e), failed=1)
                     )
@@ -408,6 +437,7 @@ def setup(args: argparse.Namespace) -> None:
     import uvicorn
 
     from gloptem.focus.view import view
+    from gloptem.pipeline import resolve
     from gloptem.server.app import STATIC
     from gloptem.server.setup import create_setup_app
 
@@ -415,7 +445,7 @@ def setup(args: argparse.Namespace) -> None:
         print("Build the interface with npm ci && npm run build in ui/.", file=sys.stderr)
     print(f"GloPTEM setup at http://127.0.0.1:{args.port}")
     uvicorn.run(
-        create_setup_app(args.sessions, prepare_live, view),
+        create_setup_app(args.sessions, prepare_live, view, resolve),
         host="127.0.0.1",
         port=args.port,
         log_level="warning",
@@ -458,6 +488,7 @@ def main() -> None:
     p.add_argument("--operator", default="")
     p.add_argument("--specimen", default="")
     p.add_argument("--no-match", dest="match", action="store_false", help="place by stage and region only")
+    p.add_argument("--remove-incomplete", action="store_true", help="leave out scans stopped early")
     p.set_defaults(run=import_files)
 
     p = commands.add_parser("live", help="log the microscope and place files as they are saved; read-only")
@@ -477,6 +508,7 @@ def main() -> None:
     p.add_argument("--operator", default="")
     p.add_argument("--specimen", default="")
     p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--remove-incomplete", action="store_true", help="leave out scans stopped early")
     p.set_defaults(run=live)
 
     p = commands.add_parser("simulate", help="save a made-up session with known true positions")

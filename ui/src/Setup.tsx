@@ -6,7 +6,7 @@ type Mode = "new" | "resume" | "view";
 type Settings = {
   name: string; mode: Mode; operator: string; specimen: string; watch: string[];
   host: string; microscope_port: number; interval: number; velox_clock: number; gms_clock: number;
-  include_existing: boolean; match: boolean;
+  include_existing: boolean; match: boolean; remove_incomplete: boolean;
 };
 type Status = { enabled: boolean; key: string; active: Settings | null };
 type Choices = { root: string; cwd: string; today: string; sessions: Settings[] };
@@ -107,7 +107,7 @@ function fresh(choices: Choices): Settings {
   const name = () => choices.today + "_" + String(i).padStart(2, "0");
   while (choices.sessions.some(s => s.name === name())) i++;
   return { name: name(), mode: "new", watch: [""], operator: "", specimen: "", host: "",
-    microscope_port: 7521, interval: 1, velox_clock: 0, gms_clock: 0, include_existing: false, match: true };
+    microscope_port: 7521, interval: 1, velox_clock: 0, gms_clock: 0, include_existing: false, match: true, remove_incomplete: false };
 }
 
 function Configure({choices, resume, started}: {
@@ -219,6 +219,8 @@ function Configure({choices, resume, started}: {
             <details><summary><Icon name="sliders" />Advanced settings</summary>
               <label className="check"><input type="checkbox" checked={form.match}
                 onChange={e => change({match:e.target.checked})} />Match overlapping images automatically</label>
+              <label className="check"><input type="checkbox" checked={form.remove_incomplete}
+                onChange={e => change({remove_incomplete:e.target.checked})} />Remove incomplete images (scans stopped early)</label>
               <p>Seconds to add to each acquisition clock to match this computer.</p>
               <div className="pair">{number("velox_clock","Velox offset (s)")}{number("gms_clock","GMS offset (s)")}</div>
             </details>

@@ -34,9 +34,14 @@ class Watcher:
         self._done: dict[Path, tuple] = {}
         self._missing: set[Path] = set()
 
-    def run(self, stop: threading.Event, interval: float = 1.0) -> Iterator[list[Recording]]:
+    def run(
+        self, stop: threading.Event, interval: float = 1.0, between: Callable[[], None] | None = None
+    ) -> Iterator[list[Recording]]:
+        """between: called after each look, for other work on this thread."""
         while not stop.is_set():
             yield from self.look()
+            if between:
+                between()
             stop.wait(interval)
 
     def look(self) -> Iterator[list[Recording]]:

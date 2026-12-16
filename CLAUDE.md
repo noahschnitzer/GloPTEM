@@ -56,8 +56,8 @@ positions.
 - [~] Timeline: events and notes are listed. Still needed: tracks for tilt, unreported motion and in situ events
 - [x] Images drawn on the map from previews, not just outlines, with a choice of detector for each image
 - [ ] Dragging an image, and picking matching points in two images
-- [~] Accepting and rejecting matches, and showing which matches support a placement: matches are drawn and
-      listed in the details, accepting and rejecting is not built
+- [x] Accepting and rejecting matches, and showing which matches support a placement
+- [x] Removing, restoring and grouping images, and going through doubtful placements one at a time
 - [~] Line style for predicted, matched and manual placements, and relative uncertainty: line styles and
       alternatives are drawn, relative uncertainty is not
 - [x] Warnings: suspected slip, conflicting matches, uncertainty larger than the field of view. A slip shows once
@@ -97,6 +97,7 @@ Gets files into a session safely, and makes a session possible to replay elsewhe
 - [~] Velox 4D-STEM (`.mrc` and `.xml`): read, but the files hold no stage position or scan size
 - [~] Folder watcher that waits until a file is complete, and survives a bad one
 - [~] Matching each file to the state log by time, with clock offsets and `state_match`, when the file has no position
+- [x] Finding scans stopped early, and removing them if wanted
 - [~] Previews, and the server route that sends them. No tiles yet, so deep zoom into a large image is blurred
 - [ ] Session folder: `session.json`, `raw/`, `previews/`, and resuming after a crash
 - [ ] `gloptem close`: copy linked files in and write checksums
@@ -188,6 +189,8 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 | A record, type, unit or coordinate convention | `src/gloptem/core/models.py` |
 | Saving and loading a session | `Store` in `core/store.py` |
 | The picture of an acquisition | `core/previews.py`, and `/api/acquisitions/{id}/preview` (see `server/CLAUDE.md`) |
+| Which images are removed | `removed` in `core/decisions.py` |
+| Saving what a person decided | `POST /api/decisions`, or `decide` in `ui/src/session.ts` |
 | Sending a record to the browser | `Hub.publish` in `server/app.py` |
 | Reading the microscope | `connect` and `read_state` in `microscope/autoscript.py` |
 | Focus points, and the focus expected at a place | `collect` in `focus/points.py`, `predict` in `focus/predict.py`, both together with `view` in `focus/view.py` |
@@ -210,7 +213,8 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 Other areas rely on these. Changing one needs the team's agreement, not just passing tests.
 
 - The records and conventions in `core/models.py`
-- The `/api/events` messages: one `StoredRecord` as JSON each, saved ones first, then live ones
+- The `/api/events` messages: one `StoredRecord` as JSON each, saved ones first, then live ones. Superseded solutions
+  are left out of the saved ones
 - `Store` is append-only
 - Only `microscope/autoscript.py` imports AutoScript, and nothing changes the microscope
 

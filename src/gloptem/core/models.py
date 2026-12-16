@@ -165,6 +165,9 @@ class Acquisition(Record):
     )
     stage: StagePosition
     optics: Optics
+    scanned: float | None = Field(
+        default=None, ge=0, le=1, description="Fraction of the rows that the scan reached. None if unknown"
+    )
     state_match: Literal["embedded", "exact", "nearest", "uncertain"] = Field(
         description="'embedded' if read from the file itself, otherwise how well the state log fits"
     )
@@ -221,6 +224,20 @@ class MatchDecision(Record):
     match_id: str
     accepted: bool
     author: str
+
+
+class ImageDecision(Record):
+    """Someone removes, restores or groups images. Files and earlier records are never touched.
+
+    For each image, the latest decision that says something applies. None leaves that part as it was.
+    """
+
+    type: Literal["image_decision"] = "image_decision"
+    acquisition_ids: tuple[str, ...] = Field(min_length=1)
+    removed: bool | None = Field(default=None, description="Removed images are not placed, matched or drawn")
+    group: str | None = Field(default=None, max_length=80, description="Name of a group. Empty for none")
+    author: str
+    reason: str = ""
 
 
 class Surface(Model):
@@ -287,6 +304,7 @@ AnyRecord = Annotated[
     | Note
     | Match
     | MatchDecision
+    | ImageDecision
     | Solution,
     Field(discriminator="type"),
 ]
