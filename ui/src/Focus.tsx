@@ -33,6 +33,7 @@ interface View {
   points: Point[];
   covered: boolean[][];
   prediction: Prediction | null;
+  next_place: [number, number] | null;
   skipped: number;
 }
 interface Box {
@@ -47,6 +48,7 @@ interface Marks {
 
 const SIZE = 320; // of the plot's own units
 const REFRESH = 2000; // ms
+const SAME = 50e-9; // metres; an image this close to the target shows how good the prediction was
 const HIT = 12; // plot units; larger than a point, so it is easy to click
 // One hue, dark to light, for low to high defocus on the dark background.
 const RAMP = ["#1757ac", "#257de0", "#519ced", "#84b9f3", "#cce3fd"];
@@ -98,6 +100,8 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
   const [moved, setMoved] = useState<Box>(); // undefined shows every point
   const [answer, setAnswer] = useState<{ view: View; question: string; box?: Box }>();
   const [problem, setProblem] = useState("");
+  // The last answer for the target, and the places known when it was given.
+  const [given, setGiven] = useState<{ at: [number, number]; defocus: number; known: Set<string> }>();
   const drag = useRef<{ x: number; y: number; box: Box; moved: boolean }>(undefined);
 
   const query = new URLSearchParams({ specimen });
@@ -126,6 +130,15 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
         const next: View = await response.json();
         if (controller.signal.aborted) return;
         setAnswer({ view: next, question, box: asked });
+        const told = next.prediction?.defocus;
+        if (at && told != null) {
+          // Keep the first answer until the target changes, so a new image there is judged against what was said before it.
+          setGiven((g) =>
+            g && g.at === at && next.points.some((p) => !g.known.has(p.id) && Math.hypot(p.x - at[0], p.y - at[1]) <= SAME)
+              ? g
+              : { at, defocus: told, known: new Set(next.points.map((p) => p.id)) },
+          );
+        }
         setProblem("");
       } catch {
         if (controller.signal.aborted) return;
@@ -208,6 +221,20 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
   const typedPlace = [typed.x, typed.y].map((v) => (v.trim() ? Number(v) * 1e-6 : NaN));
   const fresh = answer?.question === question && !problem;
   const bar = box && scaleBar(box.width);
+  const found = fresh ? view?.prediction : undefined;
+  const result = at && given?.at === at ? points.findLast((p) => !given.known.has(p.id) && Math.hypot(p.x - at[0], p.y - at[1]) <= SAME) : undefined;
+  // Asked as soon as it happens, while the operator still remembers.
+  const unsure = points.at(-1)?.status === "not confirmed" ? points.at(-1) : undefined;
+  const next = fresh && at ? view?.next_place : undefined;
+  const hidden = next && box && !(across(next[0]) > 0 && across(next[0]) < SIZE && up(next[1]) > 0 && up(next[1]) < SIZE);
+  const showNext = () => {
+    if (!next || !box) return;
+    const [left, bottom] = [Math.min(box.left, next[0]), Math.min(box.bottom, next[1])];
+    const width = Math.max(box.left + box.width, next[0]) - left;
+    const height = Math.max(box.bottom + box.width, next[1]) - bottom;
+    const wide = Math.max(width, height) * 1.2;
+    setMoved({ left: left + width / 2 - wide / 2, bottom: bottom + height / 2 - wide / 2, width: wide });
+  };
 
   return (
     <div className="focus" role="region" aria-label="Focus">
@@ -220,34 +247,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
       {open && problem && <p role="alert">{problem}</p>}
       {open && view && (
         <>
-          <div className="focus-options">
-            <label>
-              Conditions
-              <select value={group ?? "latest"} onChange={(e) => changeGroup(e.target.value)}>
-                <option value="latest">Latest{view.latest ? `: ${view.latest}` : ""}</option>
-                {view.conditions.filter((c) => c.group !== view.latest_group).map((c) => (
-                  <option key={c.group} value={c.group}>{c.label} ({c.points} {c.points === 1 ? "place" : "places"})</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Specimen
-              <select value={specimen} onChange={(e) => setSpecimen(e.target.value)}>
-                <option value="lamella">Lamella</option>
-                <option value="membrane">Membrane</option>
-              </select>
-            </label>
-          </div>
-
-          {!box && (
-            <p>
-              {view.conditions.length
-                ? "Nothing was focused on under the latest conditions. Focus and save a STEM image, or choose earlier conditions."
-                : "No focus points yet. Focus and save a STEM image at a few places around your target."}
-            </p>
-          )}
           {box && bar && (
-            <>
               <div className="focus-plot">
                 <svg
                   viewBox={`0 0 ${SIZE} ${SIZE}`}
@@ -313,6 +313,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
                       {p.status === "left out" && <path className="cross" d="M-3-3 3 3M3-3-3 3" />}
                     </g>
                   ))}
+                  {next && <circle className="next" cx={across(next[0])} cy={up(next[1])} r="9"><title>Focus here next</title></circle>}
                   {at && (
                     <path className="target" d={`M${across(at[0])} ${up(at[1])}m-12 0h8m8 0h8m-12-12v8m0 8v8`} />
                   )}
@@ -324,6 +325,82 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
                 </div>
                 <div className="scale-bar" style={{ width: `${(bar / box.width) * 100}%` }}>{formatLength(bar)}</div>
               </div>
+          )}
+
+          {/* Below the plot, so that the plot never moves under the pointer */}
+          <div className="focus-answer" role="status" aria-label="Predicted focus">
+            {!at ? (
+              <>
+                <span className="focus-step">{points.length ? "Click your target on the plot" : "Focus near your target and save a STEM image"}</span>
+                <small>
+                  {points.length
+                    ? "You get the defocus to set there before the beam reaches it."
+                    : view.conditions.length
+                      ? "Nothing was focused on since the tilt, height or optics changed."
+                      : "Each saved image becomes a point here."}
+                </small>
+              </>
+            ) : !found ? (
+              <span className="focus-step">{problem ? "No prediction" : "Working it out"}</span>
+            ) : found.defocus === null || found.sigma === null ? (
+              <>
+                <span className="focus-step">No prediction yet</span>
+                {found.refused.map((why) => <small key={why}>{why}</small>)}
+              </>
+            ) : (
+              <>
+                <small>Set defocus to</small>
+                <strong>{signed(found.defocus)}</strong>
+                <span className="focus-change">
+                  {found.change !== null && <b>{found.change < 0 ? "▼" : "▲"} {signed(found.change)} from the last focus</b>}
+                  <span>± {(found.sigma * 1e9).toFixed(0)} nm</span>
+                </span>
+                {found.warnings.length > 0 && (
+                  <ul className="focus-warnings" aria-label="Warnings">
+                    {found.warnings.map((w) => <li key={w}>{w}</li>)}
+                  </ul>
+                )}
+              </>
+            )}
+            {next && (
+              <span className="focus-next">
+                <i aria-hidden="true" />
+                <span>Focus next at the dashed ring, {um(next[0])}, {um(next[1])} µm</span>
+                {hidden && <button type="button" onClick={showNext}>Show</button>}
+              </span>
+            )}
+            {result && given && (
+              <span className="focus-result">You set {signed(result.defocus)} here. The prediction was {Math.abs((given.defocus - result.defocus) * 1e9).toFixed(1)} nm off.</span>
+            )}
+          </div>
+
+          {unsure && unsure.id !== picked && (
+            <div className="focus-ask">
+              <span>You moved without changing the defocus. Is this place in focus?</span>
+              <div className="focus-buttons">
+                <button type="button" onClick={() => mark(unsure, true)}>Yes</button>
+                <button type="button" onClick={() => mark(unsure, false)}>No</button>
+              </div>
+            </div>
+          )}
+
+          {current && (
+            <div className="focus-ask">
+              <span className="name" title={current.name}>{current.name}</span>
+              <small>
+                {signed(current.defocus)} at {formatTime(current.time)}
+                {current.images.length > 1 && `, ${current.images.length} images`}
+                {current.status === "not confirmed" && ". The stage moved here but the defocus was not changed"}
+              </small>
+              <div className="focus-buttons" role="group" aria-label="Was it in focus?">
+                <button type="button" aria-pressed={current.status === "in focus"} onClick={() => mark(current, true)}>In focus</button>
+                <button type="button" aria-pressed={current.status === "left out"} onClick={() => mark(current, false)}>Not in focus</button>
+                <button type="button" className="plain" onClick={() => setPicked(undefined)}>Close</button>
+              </div>
+            </div>
+          )}
+
+          {box && (
               <ul className="focus-key" aria-label="Focus key">
                 {inFocus.length > 0 && (
                   <li className="ramp">
@@ -332,87 +409,64 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
                     {signed(high)}
                   </li>
                 )}
-                <li><svg width="12" height="12" viewBox="-6 -6 12 12"><circle className="unused" r="4.5" /></svg>Not confirmed</li>
-                <li>
+                {points.some((p) => p.status === "not confirmed") && (
+                  <li><svg width="12" height="12" viewBox="-6 -6 12 12"><circle className="unused" r="4.5" /></svg>Not confirmed</li>
+                )}
+                {points.some((p) => p.status === "left out") && <li>
                   <svg width="12" height="12" viewBox="-6 -6 12 12"><circle className="unused" r="4.5" /><path className="cross" d="M-3-3 3 3M3-3-3 3" /></svg>
                   Left out
-                </li>
+                </li>}
                 <li><svg width="12" height="12"><rect className="covered-key" width="12" height="12" /></svg>Enough points around</li>
                 {view.stage && (
                   <li><svg width="14" height="14" viewBox="-7 -7 14 14"><path className="stage-now" d="M0-6 6 0 0 6-6 0z" /></svg>Stage</li>
                 )}
               </ul>
-            </>
           )}
 
-          {current && (
-            <div className="focus-box">
-              <h3>{current.name}</h3>
-              <span>
-                {signed(current.defocus)} at {formatTime(current.time)}, {current.status}
-                {current.images.length > 1 && `, ${current.images.length} images`}
-              </span>
-              <div className="focus-buttons">
-                <button type="button" disabled={current.status === "in focus"} onClick={() => mark(current, true)}>In focus</button>
-                <button type="button" disabled={current.status === "left out"} onClick={() => mark(current, false)}>Not in focus</button>
-              </div>
-              {current.status === "not confirmed" && <small>The stage moved here but the defocus was not changed. Was it in focus?</small>}
+          <details className="focus-more">
+            <summary>Coordinates, conditions and list</summary>
+            {view.conditions.length > 0 && (
+              <form
+                className="focus-place"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (typedPlace.every(Number.isFinite)) setAt([typedPlace[0]!, typedPlace[1]!]);
+                }}
+              >
+                <label>Stage x<input inputMode="text" value={typed.x} onChange={(e) => setTyped({ ...typed, x: e.target.value })} /></label>
+                <label>y<input inputMode="text" value={typed.y} onChange={(e) => setTyped({ ...typed, y: e.target.value })} /></label>
+                µm
+                <button type="submit" disabled={!typedPlace.every(Number.isFinite)}>Predict</button>
+              </form>
+            )}
+            {view.stage && <button type="button" onClick={() => predictAt(...view.stage!)}>Use the latest stage position</button>}
+            <div className="focus-options">
+              <label>
+                Conditions
+                <select value={group ?? "latest"} onChange={(e) => changeGroup(e.target.value)}>
+                  <option value="latest">Latest{view.latest ? `: ${view.latest}` : ""}</option>
+                  {view.conditions.filter((c) => c.group !== view.latest_group).map((c) => (
+                    <option key={c.group} value={c.group}>{c.label} ({c.points} {c.points === 1 ? "place" : "places"})</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Specimen
+                <select value={specimen} onChange={(e) => setSpecimen(e.target.value)}>
+                  <option value="lamella">Lamella</option>
+                  <option value="membrane">Membrane</option>
+                </select>
+              </label>
             </div>
-          )}
-
-          {view.conditions.length > 0 && (
-            <form
-              className="focus-place"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (typedPlace.every(Number.isFinite)) setAt([typedPlace[0]!, typedPlace[1]!]);
-              }}
-            >
-              <label>Stage x<input inputMode="text" value={typed.x} onChange={(e) => setTyped({ ...typed, x: e.target.value })} /></label>
-              <label>y<input inputMode="text" value={typed.y} onChange={(e) => setTyped({ ...typed, y: e.target.value })} /></label>
-              µm
-              <button type="submit" disabled={!typedPlace.every(Number.isFinite)}>Predict</button>
-            </form>
-          )}
-          {box && !at && <small>Click an empty place on the plot to predict its focus. Drag to move the plot.</small>}
-
-          {at && (
-            <div className="focus-box" role="status" aria-label="Predicted focus">
-              {!fresh || !view.prediction ? (
-                <span>{problem ? "No prediction" : "Working it out"}</span>
-              ) : view.prediction.defocus === null || view.prediction.sigma === null ? (
-                <>
-                  <h3>No prediction</h3>
-                  {view.prediction.refused.map((why) => <span key={why}>{why}</span>)}
-                </>
-              ) : (
-                <>
-                  <h3>Defocus at {um(at[0])}, {um(at[1])} µm</h3>
-                  <strong>{signed(view.prediction.defocus)} <span>± {(view.prediction.sigma * 1e9).toFixed(1)} nm</span></strong>
-                  <dl>
-                    {view.prediction.change !== null && (
-                      <><dt>Change</dt><dd>{signed(view.prediction.change)} from the last known defocus</dd></>
-                    )}
-                    {view.prediction.depth_of_focus !== null && (
-                      <><dt>Focus depth</dt><dd>about {formatLength(view.prediction.depth_of_focus)}</dd></>
-                    )}
-                    <dt>From</dt><dd>{view.prediction.used.length} {view.prediction.used.length === 1 ? "place" : "places"}, by {view.positions}</dd>
-                    {view.time && <><dt>As of</dt><dd>{formatTime(view.time)}</dd></>}
-                  </dl>
-                  {view.prediction.warnings.length > 0 && (
-                    <ul className="focus-warnings" aria-label="Warnings">
-                      {view.prediction.warnings.map((w) => <li key={w}>{w}</li>)}
-                    </ul>
-                  )}
-                  <small>The uncertainty is untested on the microscope and may be too small. Confirm on a nearby place first.</small>
-                </>
-              )}
-            </div>
-          )}
-
-          {points.length > 0 && (
-            <details>
-              <summary>List of places</summary>
+            {found && found.defocus !== null && (
+              <dl>
+                <dt>Target</dt><dd>{um(at![0])}, {um(at![1])} µm</dd>
+                {found.depth_of_focus !== null && <><dt>Focus depth</dt><dd>about {formatLength(found.depth_of_focus)}</dd></>}
+                <dt>From</dt><dd>{found.used.length} {found.used.length === 1 ? "place" : "places"}, by {view.positions}</dd>
+                {view.time && <><dt>As of</dt><dd>{formatTime(view.time)}</dd></>}
+              </dl>
+            )}
+            {points.length > 0 && (
               <table>
                 <thead><tr><th>Time</th><th>x, y (µm)</th><th>Defocus</th><th>Status</th></tr></thead>
                 <tbody>
@@ -423,9 +477,10 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
                   ))}
                 </tbody>
               </table>
-            </details>
-          )}
-          <small>In focus and Not in focus are remembered by this browser, not saved in the session.</small>
+            )}
+            <small>In focus and Not in focus are remembered by this browser, not saved in the session.</small>
+          </details>
+          <small>The ± is untested on the microscope and may be too small. Confirm on a nearby place first.</small>
         </>
       )}
     </div>

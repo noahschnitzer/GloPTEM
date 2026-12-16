@@ -26,18 +26,30 @@
 .focus-key .ramp { flex-basis: 100%; font-variant-numeric: tabular-nums; }
 .focus-key .ramp span { flex: 1; height: 8px; border-radius: 4px; }
 
-.focus-box { display: grid; gap: 6px; padding: 12px; background: var(--hover); border: 1px solid var(--line); border-radius: 6px; font-variant-numeric: tabular-nums; }
-.focus-box h3 { overflow-wrap: anywhere; }
-.focus-box strong { font-size: 24px; line-height: 32px; font-weight: 500; }
-.focus-box strong span { font-size: 14px; color: var(--text-2); }
+.focus-answer { display: grid; gap: 4px; padding: 16px; background: var(--hover); border: 1px solid var(--line); border-radius: 8px; font-variant-numeric: tabular-nums; }
+.focus-answer strong { font-size: 40px; line-height: 44px; font-weight: 500; letter-spacing: -0.02em; white-space: nowrap; }
+.focus-step { font-size: 16px; line-height: 24px; font-weight: 500; }
+.focus-change { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; color: var(--text-2); }
+.focus-change b { color: var(--text); font-weight: 500; }
+.focus-next { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.focus-next button { margin-left: auto; }
+.focus-next i { flex: none; width: 14px; height: 14px; border: 1.5px dashed var(--text); border-radius: 50%; }
+.focus-result { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); }
+.focus-ask { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.focus-ask .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .focus-buttons { display: flex; gap: 8px; }
+.focus-buttons button { flex: 1; height: 36px; }
+.focus-buttons button[aria-pressed="true"] { border-color: var(--selected); box-shadow: inset 0 0 0 1px var(--selected); }
+.focus-buttons button.plain { flex: none; background: none; border-color: transparent; color: var(--text-2); }
+.focus .next { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 3 3; pointer-events: none; }
 .focus-place { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
 .focus-place label { min-width: 0; white-space: nowrap; }
 .focus-place input { font: inherit; width: 84px; min-width: 0; height: 28px; padding: 0 8px; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
 .focus-place button { color: var(--text); }
-.focus-warnings { display: grid; gap: 4px; }
+.focus-warnings { display: grid; gap: 4px; margin-top: 4px; font-size: 13px; color: var(--text-2); }
 .focus-warnings li { padding-left: 10px; border-left: 2px solid var(--flag); }
-.focus details { color: var(--text-2); font-size: 12px; }
-.focus table { width: 100%; margin-top: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.focus-more summary { color: var(--text-2); cursor: pointer; }
+.focus-more[open] { display: grid; gap: 12px; }
+.focus table { width: 100%; font-size: 12px; color: var(--text-2); border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .focus th { text-align: left; font-weight: 500; }
 .focus td, .focus th { padding: 2px 8px 2px 0; }

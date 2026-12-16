@@ -8,6 +8,7 @@ from math import hypot, radians
 
 import numpy as np
 
+from gloptem.core.decisions import removed
 from gloptem.core.models import (
     Acquisition,
     AnyRecord,
@@ -81,7 +82,10 @@ def collect(
     points: list[Point] = []
     busy = None  # until when the scans so far were running
     skipped: dict[str, str] = {}
-    images = sorted((r for r in records if isinstance(r, Acquisition)), key=lambda a: a.time_start)
+    gone = removed(records)
+    images = sorted(
+        (r for r in records if isinstance(r, Acquisition) and r.id not in gone), key=lambda a: a.time_start
+    )
     for a in images:
         reason = _unusable(a, samples, times)
         if reason is not None:

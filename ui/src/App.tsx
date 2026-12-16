@@ -1,6 +1,7 @@
+import { Check, Groups, isIncomplete, Removed, Selection, Verdict } from "./Curate";
 import { Focus } from "./Focus";
 import { Registration } from "./Registration";
-import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { FLAG_COLOUR, FLAG_TEXT, type Flag, placementFlags } from "./flags";
 import { descendants, type Layer, layers } from "./layers";
@@ -93,6 +94,9 @@ interface DetailsProps {
   /** Matches to or from this image */
   matches: Match[];
   names: Map<string, string>;
+  verdicts: Map<string, boolean>;
+  group?: string;
+  author: string;
   onSelect: (id: string) => void;
 }
 
@@ -104,7 +108,7 @@ const METHOD: { [M in Match["method"]]: string } = {
 };
 
 function Details(props: DetailsProps) {
-  const { acquisition: a, placement: p, anchor, signals, signal, onSignal, flags, parts, matches, names, onSelect } = props;
+  const { acquisition: a, placement: p, anchor, signals, signal, onSignal, flags, parts, matches, names, verdicts, group, author, onSelect } = props;
   const conflicting = new Set(p?.conflicting_match_ids);
   const moved = p?.stage_position && Math.hypot(p.position[0] - p.stage_position[0], p.position[1] - p.stage_position[1]);
   const alpha = a.stage.alpha;
@@ -137,6 +141,8 @@ function Details(props: DetailsProps) {
       )}
       <dl>
         <dt>Type</dt><dd>{typeLabel(a, parts)}</dd>
+        {group && <><dt>Group</dt><dd>{group}</dd></>}
+        {isIncomplete(a) && <><dt>Incomplete</dt><dd>{Math.round(a.scanned! * 100)}% of the rows were scanned</dd></>}
         <dt>Taken</dt><dd>{formatTime(a.time_start)}</dd>
         <dt>Pixel size</dt><dd>{a.pixel_size ? formatLength(a.pixel_size[0]) : "none"}</dd>
         <dt>Alpha tilt</dt><dd>{alpha === null ? "unknown" : `${((alpha * 180) / Math.PI).toFixed(1)}°`}</dd>
@@ -169,12 +175,13 @@ function Details(props: DetailsProps) {
               const inside = m.child_id === a.id;
               const other = inside ? m.parent_id : m.child_id;
               return (
-                <li key={m.id}>
+                <li key={m.id} className={verdicts.get(m.id) === false ? "rejected" : undefined}>
                   <button type="button" onClick={() => onSelect(other)}>
                     <span className="name">{inside ? "Inside" : "Contains"} {names.get(other) ?? other}</span>
                     {conflicting.has(m.id) && <span className="flag" title="Disagrees with other matches"><Ring /></span>}
                     <small>{METHOD[m.method]}</small>
                   </button>
+                  <Verdict match={m} verdict={verdicts.get(m.id)} author={author} />
                 </li>
               );
             })}
@@ -200,16 +207,40 @@ function Icon({ paths }: { paths: string[] }) {
 export function App({settings}: {settings?: ReactNode}) {
   const { state, connected } = useSession();
   const [stageOnly, setStageOnly] = useState(false);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setPrimary] = useState<string>();
+  const [extra, setExtra] = useState(new Set<string>()); // chosen besides the selected one
+  const [goTo, setGoTo] = useState<{ id: string }>();
+  const [fade, setFade] = useState(1);
+  const setSelected = (id?: string) => {
+    setPrimary(id);
+    setExtra(new Set());
+    setFade(1);
+  };
   const [hidden, setHidden] = useState(new Set<string>());
   const [circles, setCircles] = useState(true);
   const [side, setSide] = useState(384);
   const [links, setLinks] = useState(true);
   const [coverage, setCoverage] = useState(false);
-  const { session, solution, timeline, matches } = state;
+  const { session, solution, timeline, verdicts } = state;
+  const author = session?.operator ?? "";
   const parts = sameScan(state.acquisitions);
   const inParts = new Set([...parts.values()].flat().map((a) => a.id));
-  const acquisitions = state.acquisitions.filter((a) => !inParts.has(a.id));
+  const whole = state.acquisitions.filter((a) => !inParts.has(a.id));
+  const acquisitions = whole.filter((a) => !state.removed.has(a.id));
+  const removed = whole.filter((a) => state.removed.has(a.id));
+  const withParts = (ids: string[]) => ids.flatMap((id) => [id, ...(parts.get(id) ?? []).map((a) => a.id)]);
+  const present = new Set(acquisitions.map((a) => a.id));
+  const matches = state.matches.filter((m) => present.has(m.parent_id) && present.has(m.child_id));
+  const groups = new Map<string, string[]>();
+  for (const a of acquisitions) {
+    const name = state.groups.get(a.id);
+    if (name) groups.set(name, [...(groups.get(name) ?? []), a.id]);
+  }
+  const chosen = [...new Set([...(selected ? [selected] : []), ...extra])].filter((id) => present.has(id));
+  const choose = (ids: string[]) => {
+    setSelected(ids[0]);
+    setExtra(new Set(ids.slice(1)));
+  };
   // An image recorded with a spectrum takes the spectrum's colour, so EDS scans stand apart from plain images.
   const kindOf = (a: Acquisition): Kind => parts.get(a.id)?.[0]?.modality ?? a.modality;
   const colourOf = (a: Acquisition) => COLOURS[kindOf(a)];
@@ -218,7 +249,7 @@ export function App({settings}: {settings?: ReactNode}) {
   const flags = placementFlags(acquisitions, placements, timeline);
 
   // The list nests each image under the smallest one that holds all of it. Hiding a branch hides what is inside.
-  const tree = useMemo(() => layers(acquisitions, placements), [state.acquisitions, solution]);
+  const tree = useMemo(() => layers(acquisitions, placements), [state.acquisitions, state.removed, solution]);
   const [collapsed, setCollapsed] = useState(new Set<string>());
   useEffect(() => {
     // Open the branches above an image selected on the map, so it can be seen in the list.
@@ -241,6 +272,24 @@ export function App({settings}: {settings?: ReactNode}) {
       }
       return next;
     });
+
+  // Ctrl or Cmd adds one image to the selection; Shift adds everything from the selected one to this one.
+  const pick = (e: MouseEvent, id: string) => {
+    if (e.shiftKey && selected) {
+      const order = (ls: Layer[]): string[] => ls.flatMap((l) => [l.acquisition.id, ...(collapsed.has(l.acquisition.id) ? [] : order(l.children))]);
+      const ids = order(tree);
+      const [from, to] = [ids.indexOf(selected), ids.indexOf(id)];
+      if (from >= 0 && to >= 0) setExtra(new Set([...extra, ...ids.slice(Math.min(from, to), Math.max(from, to) + 1)]));
+    } else if (e.ctrlKey || e.metaKey) {
+      if (!selected) setSelected(id);
+      else if (id === selected) choose([...extra]);
+      else {
+        const next = new Set(extra);
+        if (!next.delete(id)) next.add(id);
+        setExtra(next);
+      }
+    } else setSelected(id);
+  };
 
   // Linked images (simultaneous detectors) show HAADF, or their first signal, until switched in the details.
   const previewList = usePreviewList(acquisitions.map((a) => a.id));
@@ -285,11 +334,23 @@ export function App({settings}: {settings?: ReactNode}) {
           {connected ? "Connected" : "Connection lost, retrying"}
         </span>
       </header>
-      <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf, kindOf, matches, links, coverage }} onSelect={setSelected} />
+      <SpecimenMap {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf, kindOf, links, coverage, goTo, fade }} matches={matches.filter((m) => verdicts.get(m.id) !== false)} onSelect={setSelected} />
       <Resizer width={side} onWidth={setSide} />
       <aside>
         {connected && <Registration />}
         {connected && session && <Focus key={session.id} session={session.id} onSelect={setSelected} />}
+        {connected && solution && (
+          <Check
+            {...{ acquisitions, placements, matches, verdicts, selected, fade, author }}
+            reference={solution.reference_id}
+            onFade={setFade}
+            onShow={(id) => {
+              setSelected(id);
+              setGoTo({ id });
+            }}
+            onChoose={choose}
+          />
+        )}
         <section>
           <div className="section-head">
             <h2>Acquisitions</h2>
@@ -316,6 +377,16 @@ export function App({settings}: {settings?: ReactNode}) {
               </button>
             </div>
           </div>
+          {chosen.length > 0 && (
+            <Selection
+              ids={withParts(chosen)}
+              count={chosen.length}
+              groups={[...groups.keys()]}
+              grouped={chosen.some((id) => state.groups.has(id))}
+              author={author}
+              onClear={() => setSelected(undefined)}
+            />
+          )}
           <ul className="list">
             {(function rows(ls: Layer[], depth: number): ReactNode[] {
               return ls.flatMap((layer) => {
@@ -355,7 +426,7 @@ export function App({settings}: {settings?: ReactNode}) {
                     }}
                     onChange={() => toggleShown(branch, shownCount < branch.length)}
                   />
-                  <button type="button" aria-pressed={a.id === selected} onClick={() => setSelected(a.id)}>
+                  <button type="button" aria-pressed={a.id === selected} className={extra.has(a.id) ? "chosen" : undefined} title="Ctrl or Cmd click adds to the selection, Shift click a range" onClick={(e) => pick(e, a.id)}>
                     <span className="name" title={a.name}>{a.name}</span>
                     <Shape kind={kindOf(a)} colour={colourOf(a)} label={typeLabel(a, parts.get(a.id))} />
                     {flags.has(a.id) && (
@@ -373,6 +444,8 @@ export function App({settings}: {settings?: ReactNode}) {
               });
             })(tree, 0)}
           </ul>
+          <Groups groups={groups} hidden={hidden} onShown={toggleShown} onChoose={choose} />
+          <Removed images={removed} withParts={withParts} author={author} />
         </section>
         {current && (
           <Details
@@ -386,6 +459,9 @@ export function App({settings}: {settings?: ReactNode}) {
             parts={parts.get(current.id) ?? []}
             matches={matches.filter((m) => m.parent_id === current.id || m.child_id === current.id)}
             names={new Map(acquisitions.map((a) => [a.id, a.name]))}
+            verdicts={verdicts}
+            group={state.groups.get(current.id)}
+            author={author}
             onSelect={setSelected}
           />
         )}

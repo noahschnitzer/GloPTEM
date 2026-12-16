@@ -12,6 +12,9 @@ Says which STEM defocus to use at a fresh place, from places already focused on.
 `gloptem focus <session>` lists the points, `--at X Y` predicts, and `--check` measures. It works on a copy, so it is
 safe while `gloptem live` is recording. Try the panel with `gloptem demo examples/focus/records.jsonl`.
 
+The panel follows what the operator does: click the target, set the number, save an image, see how far off it was. The
+plot stays above the answer so that it never moves under the pointer. `next_place` suggests where to focus next.
+
 ## Keep
 
 - **STEM scans only.** The Velox reader also labels TEM images `stem_image`; they have no dwell time or scan rotation.
@@ -32,7 +35,7 @@ safe while `gloptem live` is recording. Try the panel with `gloptem demo example
 
 ## Not measured yet
 
-Every constant at the top of `predict.py` is a guess. On three past sessions, not planned for this, predictions between
+Every constant at the top of `predict.py` is a guess, including how far away `next_place` suggests. On three past sessions, not planned for this, predictions between
 points beat both simpler ways, predictions outside them did not, and the stated uncertainty was too small (6 of 14
 within 1 sigma). To measure, on a robust or sacrificial area, with one tilt, z,
 convergence angle and camera length, and without resetting defocus or running the corrector software:

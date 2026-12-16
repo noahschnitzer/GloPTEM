@@ -20,7 +20,7 @@ from gloptem.core.models import (
 from gloptem.core.store import Store
 from gloptem.focus.check import hide_each_site, replay, summary
 from gloptem.focus.points import collect, groups, register, target_at
-from gloptem.focus.predict import depth_of_focus, is_covered, predict
+from gloptem.focus.predict import depth_of_focus, is_covered, next_place, predict
 from gloptem.focus.view import CELLS, view
 
 START = datetime(2026, 1, 1, 12, tzinfo=UTC)
@@ -200,7 +200,7 @@ def test_outside_the_points():
     assert sparse.defocus is not None and not sparse.surrounded
     middle = ask(records, 0, 0)
     assert near.sigma and middle.sigma and near.sigma > middle.sigma
-    assert far.defocus is None and "2.1 um from the nearest" in far.refused[0]
+    assert far.defocus is None and "2.1 µm from the nearest" in far.refused[0]
 
 
 def test_warnings():
@@ -309,7 +309,7 @@ def test_covered_means_no_warning_about_place():
     for x in np.linspace(-1.2, 1.2, 13):
         for y in (0.0, 0.3, 0.7):
             found = predict(points, target_at([], points, x * 1e-6, y * 1e-6))
-            complaint = found.refused or any("within 1 um" in w for w in found.warnings)
+            complaint = found.refused or any("within 1 µm" in w for w in found.warnings)
             assert is_covered(points, x * 1e-6, y * 1e-6) == (not complaint)
 
 
@@ -339,3 +339,16 @@ def test_view():
     assert moved.group is None and not moved.points and moved.prediction
     assert "alpha" in moved.prediction.refused[0]
     assert view([]).points == ()
+
+
+def test_following_the_suggestions_covers_any_target():
+    points = confirmed([image(0, 0.2, 0.1, 5)])
+    for start in ([], points):
+        places, records = list(start), [image(0, 0.2, 0.1, 5)] if start else []
+        for n in range(1, 6):
+            found = next_place(places, 0.0, 0.0)
+            if found is None:
+                break
+            records.append(image(n, found[0] * 1e6, found[1] * 1e6, n))
+            places = confirmed(records)
+        assert next_place(places, 0.0, 0.0) is None and len(places) <= 5

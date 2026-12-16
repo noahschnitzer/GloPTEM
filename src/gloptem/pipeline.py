@@ -15,7 +15,8 @@ import numpy as np
 from gloptem.capture.readers import Recording, link
 from gloptem.capture.state import fill
 from gloptem.core import previews
-from gloptem.core.models import AnyRecord, Correlation, Match, Solution, StateSample
+from gloptem.core.decisions import removed
+from gloptem.core.models import AnyRecord, Correlation, ImageDecision, Match, Solution, StateSample
 from gloptem.geometry.solve import predicted_match, solve
 from gloptem.matching.choose import search_area
 from gloptem.matching.match import match, to_record
@@ -23,6 +24,15 @@ from gloptem.matching.match import match, to_record
 CLOSER = 1.5  # how much narrower an image must be to count as a closer view
 CACHE_BYTES = 96 * 1024**2  # retain recently decoded detector images, including previews
 PARENTS = 3  # how many wider images to try
+COMPLETE = 0.99  # fraction of the rows; a complete scan may still end in a blank line
+
+
+def resolve(records: list[AnyRecord]) -> Solution | None:
+    """Place everything again after a decision, when no pipeline is running. Keeps the same reference."""
+    latest = max((r for r in records if isinstance(r, Solution)), key=lambda s: s.version, default=None)
+    if latest is None:
+        return solve(records)
+    return solve(records, latest.reference_id, latest.version + 1)
 
 
 class Pipeline:
@@ -37,14 +47,19 @@ class Pipeline:
         compare_images: bool = True,
         progress: Callable[[str, str], None] | None = None,
         correlation: Callable[[Correlation], None] | None = None,
+        remove_incomplete: bool = False,
+        decisions: Callable[[], list[AnyRecord]] = list,
     ):
         self._session, self._publish, self._samples = session, publish, samples
         self._offsets = clock_offsets or {}
         self._compare = compare_images
         self._progress = progress
         self._correlation = correlation
+        self._remove_incomplete = remove_incomplete
+        self._decisions = decisions  # people's decisions since it was last called, already published
         self._pixels: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
         self._bytes = 0
+        self._restored: set[str] = set()  # brought back, and not yet compared with other images
         self._records: list[AnyRecord] = []  # all that the solver needs
         self._matched: set[str] = set()
         self._version = 0  # of the last solution published
@@ -67,6 +82,23 @@ class Pipeline:
     def note(self, record: AnyRecord) -> None:
         """Tell the solver about a record that came from elsewhere, such as an event."""
         self._records.append(record)
+
+    def catch_up(self) -> None:
+        """Act on people's decisions: place everything again, and match images that were brought back."""
+        if self._note_decisions():
+            self._show()
+        restored, self._restored = self._restored, set()
+        if self._compare and restored and self._match_images(restored):
+            self._show()
+
+    def _note_decisions(self) -> bool:
+        new = self._decisions()
+        if new:
+            before = removed(self._records)
+            self._records += new
+            self._restored |= before - removed(self._records)
+            self._solve()
+        return bool(new)
 
     def _image(self, recording: Recording, detector: str) -> np.ndarray:
         key = recording.acquisition.id, detector
@@ -99,14 +131,32 @@ class Pipeline:
             filled = fill(a, self._samples(), self._offsets.get(a.scan_system, 0.0))
             r = replace(r, acquisition=filled)
             if r.images:
-                previews.save(
-                    self._session, a.id, {d: self._image(r, d) for d in r.images}, r.detector_settings
-                )
+                images = {d: self._image(r, d) for d in r.images}
+                previews.save(self._session, a.id, images, r.detector_settings)
+                reached = [s for s in map(previews.scanned, images.values()) if s is not None]
+                r = replace(r, acquisition=filled.model_copy(update={"scanned": max(reached, default=None)}))
             self.recordings[a.id] = r
             fresh.append(r)
         fresh.sort(key=lambda r: r.acquisition.time_start)
         for r in fresh:
             self._add(r.acquisition)
+        short = {r.acquisition.id for r in fresh if (r.acquisition.scanned or 1) < COMPLETE}
+        # A spectrum recorded in the same scan goes with its image.
+        starts = {r.acquisition.id: r.acquisition.time_start for r in fresh}
+        short |= {
+            a.id
+            for r in fresh
+            if (a := r.acquisition).survey_id in short and a.time_start == starts[a.survey_id]
+        }
+        if short and self._remove_incomplete:
+            self._add(
+                ImageDecision(
+                    acquisition_ids=tuple(sorted(short)),
+                    removed=True,
+                    author="GloPTEM",
+                    reason="incomplete scan",
+                )
+            )
         for m in regions:
             if m.child_id not in self._matched:
                 self._accept(m)
@@ -139,21 +189,29 @@ class Pipeline:
     def _match_images(self, new: set[str]) -> bool:
         """Whether anything new was matched."""
         before = len(self._matched)
+        gone = removed(self._records)
         images = sorted(
-            (r for r in self.recordings.values() if r.images and _field(r)), key=_field, reverse=True
+            (r for r in self.recordings.values() if r.images and _field(r) and r.acquisition.id not in gone),
+            key=_field,
+            reverse=True,
         )
         # A previously considered pair cannot become one of the closest three by adding
         # more images. Only new children and newly available wider parents need work.
         widths = [-_field(r) for r in images]
         widest_new = max((_field(r) for r in images if r.acquisition.id in new), default=0)
         for child in images:
+            if self._note_decisions():  # between images, so nobody waits for the whole batch
+                gone = removed(self._records)
+                self._show()
+            if child.acquisition.id in gone:
+                continue
             fresh = child.acquisition.id in new
             threshold = CLOSER * _field(child)
             if child.acquisition.id in self._matched or (not fresh and widest_new <= threshold):
                 continue
             end = bisect_left(widths, -threshold)
             for parent in reversed(images[max(0, end - PARENTS) : end]):
-                if not fresh and parent.acquisition.id not in new:
+                if parent.acquisition.id in gone or (not fresh and parent.acquisition.id not in new):
                     continue
                 found = self._match(parent, child)
                 if found is not None:
