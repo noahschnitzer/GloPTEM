@@ -6,6 +6,7 @@ the prediction's uncertainty allows. Returns nothing unless one position is clea
 Pixel coordinates and affines follow core/models.py.
 """
 
+import os
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -29,6 +30,7 @@ MIN_CHILD_PX = 24  # smallest useful child, across its narrower side, in parent 
 SEARCH_CHILD_PX = 256  # larger children are searched for at reduced size, then adjusted at full size
 MIN_CORRELATION = 0.25
 MIN_LEAD = 6.0  # how far the best position beats the runner-up, in standard errors
+QUICK_LEAD = 12.0  # as MIN_LEAD, to accept a match without trying other rotations and scales
 MIN_OVERLAP = 0.6  # fraction of the child that must lie inside the parent
 NOISE_SIGMA = 1.0  # parent pixels; removes noise and any lattice finer than this
 BACKGROUND_PX = 8.0  # parent pixels; contrast wider than about this is ignored
@@ -36,6 +38,9 @@ EVEN_OUT = 0.3  # lower makes weak and strong contrast count more equally
 MAX_SIGMAS = 5.0  # furthest the fitted rotation or scale may be from the prediction
 FIT_PX = 512  # wider children are fine-tuned on every second or third pixel, which loses almost nothing
 SIGMA_FLOOR = 0.1  # parent pixels; model errors the correlation peak cannot show
+
+THREADS = max(1, min(8, (os.cpu_count() or 1) // 2))  # leaves room for the microscope's own software
+WORKING_PX = 30_000_000  # searched at once, over all threads; each million takes about 70 MB
 
 AMBIGUOUS = "another position fits about as well"
 
@@ -71,6 +76,9 @@ def match(
     rotation_sigma, scale_sigma: how far the predicted rotation (radians) and scale may be wrong.
     contrast: "reversed" if bright in one is dark in the other, such as bright field against HAADF. "either"
         tries both, takes twice as long, and needs one to be clearly better than the other.
+
+    The predicted rotation and scale are tried first, as they are usually right and the rest take most of the
+    time. Unless that finds the child beyond doubt, everything the sigmas allow is searched.
     """
     parent, child = np.asarray(parent, float), np.asarray(child, float)
     if not (np.isfinite(parent).all() and np.isfinite(child).all()):
@@ -85,9 +93,25 @@ def match(
     else:
         compare = _match
 
+    def attempt(turn: float, stretch: float, name: str) -> Attempt | None:
+        return _either(compare, parent, child, predicted, covariance, turn, stretch, contrast, progress, name)
+
+    if not rotation_sigma and not scale_sigma:
+        return attempt(0.0, 0.0, "")
+    quick = attempt(0.0, 0.0, "")
+    if quick is not None and not quick.reason and quick.lead >= QUICK_LEAD:
+        return quick
+    return attempt(rotation_sigma, scale_sigma, "Wider search · ")
+
+
+def _either(
+    compare, parent, child, predicted, covariance, rotation_sigma, scale_sigma, contrast, progress, name
+) -> Attempt | None:
+    """Compare with each contrast allowed, and keep the better."""
+
     def report(stage, done, total, score):
         if progress:
-            progress(f"{polarity}{stage}", done, total, score)
+            progress(f"{name}{polarity}{stage}", done, total, score)
 
     attempts = []
     polarity = "Same contrast · " if contrast == "either" else ""
@@ -167,14 +191,14 @@ def _match(parent, child, predicted, covariance, rotation_sigma, scale_sigma, re
     # 1. Coarse: every position, at a few rotations and scales. Keep the best of these at each position.
     turns = _steps(rotation_sigma, 1.0 / half.max())
     stretches = _steps(scale_sigma, 1.0 / half.max())
-    spectrum = _Spectrum(window, inside, patch_shape)
     options = [(turn, stretch) for turn in turns for stretch in stretches]
 
     def score(pair):
         return spectrum.correlate(*template(pair[0], pair[1], np.zeros(2)))
 
     # Keep only the best surface and its option indices. Limit live FFT buffers on broad searches.
-    workers = min(3, len(options), max(1, 1_500_000 // window.size))
+    workers = min(THREADS, len(options), max(1, WORKING_PX // window.size))
+    spectrum = _Spectrum(window, inside, patch_shape)
     surface = np.full(tuple(2 * reach[::-1] + 1), -np.inf)
     option = np.zeros(surface.shape, dtype=int)
     report("Rotation and scale", 0, len(options), None)
