@@ -10,13 +10,19 @@ import { COLOURS, MODALITY_NAMES } from "./colours";
 import { FLAG_COLOUR, FLAG_TEXT, type Flag, isIncomplete, placementFlags, scannedPercent } from "./flags";
 import { descendants, type Layer, layers } from "./layers";
 import { formatLength, formatPoint, formatTime, largestSigma } from "./format";
-import { type Registering, SpecimenMap } from "./Map";
+import { type Nav, type Registering, SpecimenMap } from "./Map";
+import { ALL, Replay, type Span } from "./Replay";
 import { detectorName, previewUrl, signalLabel, usePreviewList } from "./previews";
 import type { Acquisition, Note, Placement } from "./records";
 import { useSession } from "./session";
 import { type Kind, Shape } from "./symbols";
 import { Thumbnail } from "./Thumbnail";
 import { Viewer } from "./Viewer";
+import { Icon, type IconName, Keys, MOD } from "./icons";
+import { Menu, type MenuAt, type MenuItem } from "./Menu";
+import { type Command, fit, Palette, Shortcuts } from "./Palette";
+import { decide } from "./session";
+import { copy, toast } from "./Toasts";
 
 const SUPPORT: { [S in Placement["support"]]: string } = {
   reference: "Reference",
@@ -109,7 +115,7 @@ function Details(props: DetailsProps) {
     <section>
       <div className="section-head">
         <h2 title={a.name}>{a.name}</h2>
-        <button type="button" title="Its picture, FFT, metadata and comments. Double-clicking the image does the same" onClick={onOpen}>Open</button>
+        <button type="button" className="icon-button" aria-label="Open" data-tip="Open" data-tip-body="Its picture, FFT, metadata and comments. Double-clicking the image does the same" data-key="↵" onClick={onOpen}><Icon name="open" /></button>
       </div>
       {flags.length > 0 && (
         <ul className="flags">
@@ -169,16 +175,37 @@ function Details(props: DetailsProps) {
   );
 }
 
-const EYE = ["M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z", "M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6Z"];
-const EYE_OFF = ["M9.9 5.2A9.6 9.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.2 3.1", "M6.6 6.6C3.7 8.5 2 12 2 12s3.6 7 10 7a9.4 9.4 0 0 0 5.4-1.6", "M9.9 9.9a3 3 0 0 0 4.2 4.2", "M2 2l20 20"];
-const INVERT = ["M7 4 3 8l4 4", "M3 8h14", "M17 12l4 4-4 4", "M21 16H7"];
-
-function Icon({ paths }: { paths: string[] }) {
+/** A map layer switched on and off from the header: a checkbox drawn as an icon, so its label stays for the tests and
+ * for screen readers. */
+function Toggle({ label, icon, checked, onChange, tip, keys }: { label: string; icon: IconName; checked: boolean; onChange: (on: boolean) => void; tip: string; keys: string }) {
   return (
-    <svg className="icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-      {paths.map((d) => <path key={d} d={d} />)}
-    </svg>
+    <label className="toggle" data-tip={label} data-tip-body={tip} data-key={keys}>
+      <input type="checkbox" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <Icon name={icon} />
+    </label>
   );
+}
+
+type TabName = "general" | "registration" | "focus" | "log";
+const TABS: { id: TabName; label: string; icon: IconName; tip: string }[] = [
+  { id: "general", label: "General", icon: "general", tip: "Images, groups, details and notes" },
+  { id: "registration", label: "Registration", icon: "registration", tip: "Matching in progress, placing by hand, and corrections over time" },
+  { id: "focus", label: "Focus", icon: "focus", tip: "Focus points, and the focus expected where you click" },
+  { id: "log", label: "Log", icon: "log", tip: "What is running, and what happened" },
+];
+
+const SHORTCUTS: [string, [string, string][]][] = [
+  ["Anywhere", [[`${MOD} K`, "Find an action or an image"], ["?", "This list"], ["\\", "Show or hide the side panel"], ["1 2 3 4", "General, Registration, Focus, Log"]]],
+  ["Map", [["S", "Stage only or solved"], ["U", "Uncertainty"], ["M", "Matches"], ["C", "Coverage"], ["K", "Stack unmatched"], ["O", "Overview"], ["A", "Auto contrast"], ["[ ]", "Back or forward a view"], ["⌫", "Up to the image that holds this one"], ["L", "Follow the selection"], ["B", "Keep the survey in the background"]]],
+  ["Timeline", [["T", "Show or hide the timeline"], ["P", "Play or pause the session"], [", .", "One image back or forward"]]],
+  ["Images", [["↑ ↓", "Previous or next in the list"], ["← →", "Collapse or expand"], ["↵", "Open"], ["F", "Zoom to it"], ["H", "Hide or show it"], [`${MOD} Z`, "Undo hiding or showing"], ["/", "Filter the list"], ["Esc", "Clear the selection"]]],
+  ["Mouse", [["Right-click", "Actions for an image, in the list or on the map"], [`${MOD}-click`, "Add to the selection"], ["Shift-click", "Select a range"], ["Double-click", "Open"]]],
+];
+
+/** Whether a key press belongs to a text field or another control, so a shortcut must leave it alone. */
+function typing(e: KeyboardEvent) {
+  const t = e.target as HTMLElement;
+  return t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || !!t.closest("dialog[open], [role=menu]");
 }
 
 export function App({settings}: {settings?: ReactNode}) {
@@ -216,16 +243,53 @@ export function App({settings}: {settings?: ReactNode}) {
     tapped.current = id ? { id, press: press.current } : undefined;
     setSelected(id);
   };
-  const [hidden, setHidden] = useState(new Set<string>());
+  const [hidden, setShown] = useState(new Set<string>());
+  // Every change to what is hidden can be undone, with the toast's button or Ctrl or Cmd Z: one click can hide the
+  // whole map, and a map with nothing on it looks like lost data.
+  const hiddenNow = useRef(hidden);
+  hiddenNow.current = hidden;
+  const undo = useRef<Set<string>[]>([]);
+  const setHidden = (change: Set<string> | ((h: Set<string>) => Set<string>)) => {
+    const before = hiddenNow.current;
+    const after = typeof change === "function" ? change(before) : change;
+    const changed = [...new Set([...before, ...after])].filter((id) => before.has(id) !== after.has(id)).length;
+    if (!changed) return;
+    undo.current = [...undo.current.slice(-29), before];
+    hiddenNow.current = after;
+    setShown(after);
+    if (changed > 1) {
+      const gone = after.size - before.size;
+      toast(gone > 0 ? `Hid ${gone} images` : `Showing ${-gone} more images`, { label: "Undo", run: undoHidden });
+    }
+  };
+  const undoHidden = () => {
+    const last = undo.current.pop();
+    if (!last) return toast("Nothing to undo");
+    hiddenNow.current = last;
+    setShown(last);
+  };
   const [circles, setCircles] = useState(true);
   const [side, setSide] = useState(384);
-  const [links, setLinks] = useState(true);
+  const [links, setLinks] = useState(false); // off at first: the lines cover the images
   const [coverage, setCoverage] = useState(false);
+  const [nav, setNav] = useState<{ to: Nav }>();
+  // Follow: choosing an image in the list, or with the keys, zooms the map to it. A click on the map does not, so
+  // the map stays still under the pointer.
+  const [follow, setFollow] = useState(() => localStorage.getItem("gloptem.follow") === "1");
+  useEffect(() => localStorage.setItem("gloptem.follow", follow ? "1" : "0"), [follow]);
+  const fromMap = useRef<string | undefined>(undefined);
   const [stacking, setStacking] = useState(true);
   const { session, solution, timeline, verdicts } = state;
   const author = session?.operator ?? "";
   const registration = useRegistration();
-  const [tab, setTab] = useState<"general" | "registration" | "focus" | "log">("general");
+  const [tab, setTab] = useState<TabName>("general");
+  const [menu, setMenu] = useState<MenuAt>();
+  const [palette, setPalette] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [panel, setPanel] = useState(true);
+  const filterBox = useRef<HTMLInputElement>(null);
+  const base = useApi();
   const [tool, setTool] = useState<Tool>();
   const parts = sameScan(state.acquisitions);
   const inParts = new Set([...parts.values()].flat().map((a) => a.id));
@@ -251,6 +315,21 @@ export function App({settings}: {settings?: ReactNode}) {
   const colourOf = (a: Acquisition) => COLOURS[kindOf(a)];
   const placements = new Map(solution?.placements.map((p) => [p.acquisition_id, p]));
   const current = acquisitions.find((a) => a.id === selected);
+  // The replay: the first `step` images in the order they were taken. Later ones are left off the map for now, as if
+  // hidden, but are not counted as hidden.
+  const frames = acquisitions.toSorted((a, b) => a.time_start.localeCompare(b.time_start) || a.id.localeCompare(b.id));
+  const [span, setSpan] = useState<Span>(ALL);
+  const [playing, setPlaying] = useState(false);
+  const [backdrop, setBackdrop] = useState(() => localStorage.getItem("gloptem.backdrop") !== "0");
+  useEffect(() => localStorage.setItem("gloptem.backdrop", backdrop ? "1" : "0"), [backdrop]);
+  const [replay, setReplay] = useState(() => localStorage.getItem("gloptem.timeline") !== "0");
+  useEffect(() => localStorage.setItem("gloptem.timeline", replay ? "1" : "0"), [replay]);
+  const showReplay = (on: boolean) => {
+    setReplay(on);
+    if (!on) { setPlaying(false); setSpan(ALL); } // hidden, it must not leave images off the map
+  };
+  const later = new Set([...frames.slice(0, span.from), ...(span.to === undefined ? [] : frames.slice(span.to))].map((a) => a.id));
+  const onMap = later.size ? new Set([...hidden, ...later]) : hidden;
   useEffect(() => {
     if (viewing && !current) setViewing(false);
   }, [viewing, !current]);
@@ -292,6 +371,16 @@ export function App({settings}: {settings?: ReactNode}) {
 
   // The list nests each image under the smallest one that holds all of it. Hiding a branch hides what is inside.
   const tree = useMemo(() => layers(acquisitions, placements), [state.acquisitions, state.removed, solution]);
+  const parentOf = useMemo(() => {
+    const up = new Map<string, string>();
+    const walk = (l: Layer) => l.children.forEach((c) => { up.set(c.acquisition.id, l.acquisition.id); walk(c); });
+    tree.forEach(walk);
+    return up;
+  }, [tree]);
+  useEffect(() => {
+    if (follow && selected && fromMap.current !== selected) setGoTo({ id: selected });
+    fromMap.current = undefined;
+  }, [selected, follow]);
   const [collapsed, setCollapsed] = useState(new Set<string>());
   useEffect(() => {
     // Open the branches above an image selected on the map, so it can be seen in the list.
@@ -350,9 +439,200 @@ export function App({settings}: {settings?: ReactNode}) {
     [previewList, picked, detector],
   );
 
+  // The list, filtered by name or type. A row stays if it or anything inside it fits, and while filtering every
+  // branch is open, so nothing that fits is hidden in a collapsed one.
+  const query = filter.trim();
+  const fits = useMemo(() => {
+    const keep = new Set<string>();
+    if (!query) return keep;
+    const visit = (l: Layer): boolean => {
+      const a = l.acquisition;
+      const own = fit(query, a.name) !== undefined || fit(query, typeLabel(a, parts.get(a.id))) !== undefined;
+      const inner = l.children.map(visit).some(Boolean);
+      if (own || inner) keep.add(a.id);
+      return own || inner;
+    };
+    tree.forEach(visit);
+    return keep;
+  }, [query, tree]);
+  const isOpen = (id: string) => !!query || !collapsed.has(id);
+  const order = (function flat(ls: Layer[]): string[] {
+    return ls.filter((l) => !query || fits.has(l.acquisition.id)).flatMap((l) => [l.acquisition.id, ...(isOpen(l.acquisition.id) ? flat(l.children) : [])]);
+  })(tree);
+
+  // Keep the selected row in view, and the keyboard with it when moving through the list.
+  useEffect(() => {
+    const row = document.querySelector<HTMLButtonElement>("aside .list button[aria-pressed=true]");
+    row?.scrollIntoView({ block: "nearest" });
+    if (row && document.activeElement?.closest("aside .list")) row.focus({ preventScroll: true });
+  }, [selected]);
+
+  const toggleChosen = (id: string) => {
+    if (!selected) setSelected(id);
+    else if (id === selected) choose([...extra]);
+    else {
+      const next = new Set(extra);
+      if (!next.delete(id)) next.add(id);
+      setExtra(next);
+    }
+  };
+  const remove = async (ids: string[], what: string) => {
+    const problem = await decide(base, { type: "image_decision", acquisition_ids: withParts(ids), removed: true }, author);
+    toast(problem ?? `Removed ${what}. Restore it under Removed, at the end of the list`);
+  };
+  const toggle = (name: string, set: (f: (v: boolean) => boolean) => void) =>
+    set((v) => {
+      toast(`${name} ${v ? "off" : "on"}`);
+      return !v;
+    });
+  const overview = () => solution && setGoTo({ id: solution.reference_id });
+
+  /** What a right click on an image offers, in the list or on the map. */
+  const imageMenu = (id: string, x: number, y: number) => {
+    const a = acquisitions.find((x) => x.id === id);
+    if (!a) return;
+    const p = placements.get(id);
+    const isChosen = chosen.includes(id);
+    const items: MenuItem[] = [
+      { label: "Open", icon: "open", keys: "↵", run: () => { setSelected(id); setViewing(true); } },
+      { label: "Zoom to it", icon: "target", keys: "F", run: () => { setSelected(id); setGoTo({ id }); } },
+      { label: isChosen ? "Take out of the selection" : selected ? "Add to the selection" : "Select", icon: "select", keys: `${MOD}-click`, run: () => toggleChosen(id) },
+      "-",
+      hidden.has(id)
+        ? { label: "Show on the map", icon: "eye", keys: "H", run: () => toggleShown([id], true) }
+        : { label: "Hide on the map", icon: "eyeOff", keys: "H", run: () => toggleShown([id], false) },
+      { label: "Show only this", icon: "solo", run: () => setHidden(new Set(acquisitions.filter((x) => x.id !== id).map((x) => x.id))) },
+      "-",
+      { label: "Copy name", icon: "copy", run: () => void copy(a.name, "Copied name") },
+      { label: "Copy position", icon: "pin", disabled: !p, run: () => p && void copy(formatPoint(p.position), "Copied position") },
+      { label: "Comment", icon: "comment", run: () => { setSelected(id); setViewing(true); } },
+      "-",
+      { label: isChosen && chosen.length > 1 ? `Remove the ${chosen.length} selected` : "Remove", icon: "close", disabled: id === solution?.reference_id, run: () => void (isChosen && chosen.length > 1 ? remove(chosen, `${chosen.length} images`) : remove([id], a.name)) },
+    ];
+    setMenu({ x, y, title: a.name, items });
+  };
+  const mapMenu = (x: number, y: number) =>
+    setMenu({
+      x,
+      y,
+      items: [
+        { label: "Overview", icon: "overview", keys: "O", run: overview },
+        { label: "Zoom to the selected image", icon: "target", keys: "F", disabled: !selected, run: () => selected && setGoTo({ id: selected }) },
+        "-",
+        { label: stageOnly ? "Show solved positions" : "Show stage positions only", icon: stageOnly ? "solved" : "stage", keys: "S", run: () => setStageOnly(!stageOnly) },
+        { label: "Show all images", icon: "eye", disabled: !hidden.size, run: () => setHidden(new Set()) },
+        { label: "Clear the selection", icon: "close", keys: "Esc", disabled: !selected, run: () => setSelected(undefined) },
+      ],
+    });
+
+  const commands: Command[] = useMemo(() => [
+    { id: "stage", section: "View", label: stageOnly ? "Show solved positions" : "Show stage positions only", icon: stageOnly ? "solved" : "stage", keys: "S", run: () => setStageOnly((v) => !v) },
+    { id: "uncertainty", section: "View", label: `${circles ? "Hide" : "Show"} uncertainty ellipses`, icon: "uncertainty", keys: "U", run: () => setCircles((v) => !v) },
+    { id: "matches", section: "View", label: `${links ? "Hide" : "Show"} matches`, icon: "matches", keys: "M", run: () => setLinks((v) => !v) },
+    { id: "coverage", section: "View", label: `${coverage ? "Hide" : "Show"} coverage`, icon: "coverage", keys: "C", run: () => setCoverage((v) => !v) },
+    { id: "stacking", section: "View", label: `${stacking ? "Stop stacking" : "Stack"} unmatched images`, icon: "stack", keys: "K", run: () => setStacking((v) => !v) },
+    { id: "overview", section: "View", label: "Overview", hint: "fit the map", icon: "overview", keys: "O", run: overview },
+    { id: "back", section: "View", label: "Back to the previous view", icon: "prev", keys: "[", run: () => setNav({ to: "back" }) },
+    { id: "forward", section: "View", label: "Forward a view", icon: "next", keys: "]", run: () => setNav({ to: "forward" }) },
+    { id: "up", section: "View", label: "Up to the image that holds this one", icon: "up", keys: "⌫", run: () => setNav({ to: "up" }) },
+    { id: "follow", section: "View", label: follow ? "Stop following the selection" : "Follow the selection", icon: "target", keys: "L", run: () => toggle("Follow the selection", setFollow) },
+    { id: "play", section: "View", label: "Play the session from the start", icon: "play", keys: "P", run: () => { showReplay(true); setSpan({ from: 0, to: 1 }); setPlaying(true); } },
+    { id: "backdrop", section: "View", label: backdrop ? "Stop keeping the survey in the background" : "Keep the survey in the background", icon: "overview", keys: "B", run: () => setBackdrop(!backdrop) },
+    { id: "timeline", section: "View", label: replay ? "Hide the timeline" : "Show the timeline", icon: "recent", keys: "T", run: () => showReplay(!replay) },
+    { id: "zoom", section: "View", label: "Zoom to the selected image", icon: "target", keys: "F", run: () => selected && setGoTo({ id: selected }) },
+    { id: "show-all", section: "View", label: "Show all images", icon: "eye", run: () => setHidden(new Set()) },
+    { id: "hide-all", section: "View", label: "Hide all images", icon: "eyeOff", run: () => setHidden(new Set(acquisitions.map((a) => a.id))) },
+    { id: "invert", section: "View", label: "Invert what is shown", icon: "invert", run: () => setHidden((h) => new Set(acquisitions.filter((a) => !h.has(a.id)).map((a) => a.id))) },
+    ...(current ? [
+      { id: "open", section: "Selected image", label: `Open ${current.name}`, icon: "open" as const, keys: "↵", run: () => setViewing(true) },
+      { id: "copy-name", section: "Selected image", label: "Copy its name", icon: "copy" as const, run: () => void copy(current.name, "Copied name") },
+    ] : []),
+    ...TABS.map((t, i) => ({ id: `tab-${t.id}`, section: "Panels", label: `${t.label} tab`, hint: t.tip, icon: t.icon, keys: String(i + 1), run: () => { setPanel(true); setTab(t.id); } })),
+    { id: "panel", section: "Panels", label: panel ? "Hide the side panel" : "Show the side panel", icon: panel ? "panelClosed" : "panel", keys: "\\", run: () => setPanel((v) => !v) },
+    { id: "export", section: "Panels", label: "Export the session", icon: "download", run: () => document.querySelector<HTMLElement>(".export summary")?.click() },
+    { id: "shortcuts", section: "Panels", label: "Keyboard shortcuts", icon: "keyboard", keys: "?", run: () => setShortcuts(true) },
+    ...acquisitions.map((a) => {
+      const p = placements.get(a.id);
+      return { id: `image-${a.id}`, section: "Images", label: a.name, hint: `${typeLabel(a, parts.get(a.id))} · ${p ? supportLabel(p) : "not placed"}`, run: () => { setSelected(a.id); setGoTo({ id: a.id }); } };
+    }),
+  ], [stageOnly, circles, links, coverage, stacking, follow, backdrop, replay, selected, panel, acquisitions, solution, current]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z" && !typing(e) && !viewing) {
+        e.preventDefault();
+        undoHidden();
+        return;
+      }
+      if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !typing(e) && !viewing) {
+        e.preventDefault();
+        setNav({ to: e.key === "ArrowLeft" ? "back" : "forward" });
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((v) => !v);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey || typing(e) || viewing) return;
+      // Arrows and Enter belong to whatever control has the keyboard, except the rows of the list.
+      const target = e.target as HTMLElement;
+      const free = target === document.body || !!target.closest("aside .list") || !!target.closest(".map");
+      const move = (step: number) => {
+        if (!order.length) return;
+        const at = selected ? order.indexOf(selected) : -1;
+        setSelected(order[Math.min(Math.max(at < 0 ? (step > 0 ? 0 : order.length - 1) : at + step, 0), order.length - 1)]);
+      };
+      const open = (id: string, on: boolean) => setCollapsed((c) => { const next = new Set(c); if (on) next.delete(id); else next.add(id); return next; });
+      const actions: Record<string, () => void> = {
+        "?": () => setShortcuts(true),
+        "\\": () => setPanel((v) => !v),
+        s: () => setStageOnly((v) => { toast(v ? "Solved positions" : "Stage positions only"); return !v; }),
+        u: () => toggle("Uncertainty", setCircles),
+        m: () => toggle("Matches", setLinks),
+        c: () => toggle("Coverage", setCoverage),
+        k: () => toggle("Stacks", setStacking),
+        o: overview,
+        a: () => document.querySelector<HTMLButtonElement>('.map button[aria-label="Auto contrast"]')?.click(),
+        f: () => selected && setGoTo({ id: selected }),
+        l: () => toggle("Follow the selection", setFollow),
+        p: () => {
+          showReplay(true);
+          if (!playing && span.to === undefined) setSpan({ from: span.from, to: span.from + 1 });
+          setPlaying((v) => !v);
+        },
+        t: () => showReplay(!replay),
+        b: () => toggle("Keep the survey", setBackdrop),
+        ",": () => { setPlaying(false); setSpan((s) => ({ from: s.from, to: Math.max((s.to ?? frames.length) - 1, s.from + 1) })); },
+        ".": () => { setPlaying(false); setSpan((s) => ({ from: s.from, to: s.to === undefined || s.to + 1 >= frames.length ? undefined : s.to + 1 })); },
+        "[": () => setNav({ to: "back" }),
+        "]": () => setNav({ to: "forward" }),
+        h: () => selected && toggleShown([selected], hidden.has(selected)),
+        "/": () => { setPanel(true); setTab("general"); setTimeout(() => filterBox.current?.focus()); },
+        Escape: () => (selected ? setSelected(undefined) : setMenu(undefined)),
+        ...Object.fromEntries(TABS.map((t, i) => [String(i + 1), () => { setPanel(true); setTab(t.id); }])),
+        ...(free ? {
+          ArrowDown: () => move(1),
+          ArrowUp: () => move(-1),
+          ArrowRight: () => selected && open(selected, true),
+          ArrowLeft: () => selected && open(selected, false),
+          Enter: () => current && setViewing(true),
+          Backspace: () => setNav({ to: "up" }),
+        } : {}),
+      };
+      const run = actions[e.key.length === 1 ? e.key.toLowerCase() : e.key] ?? actions[e.key];
+      if (!run) return;
+      e.preventDefault();
+      run();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+
   return (
     <div
-      className="app"
+      className={panel ? "app" : "app no-panel"}
       style={{ "--side": `${side}px` } as CSSProperties}
       onPointerDownCapture={(e) => {
         press.current = { count: press.current.count + 1, time: e.timeStamp, at: [e.clientX, e.clientY] };
@@ -366,42 +646,79 @@ export function App({settings}: {settings?: ReactNode}) {
     >
       <header>
         <h1>{session?.name ?? "GloPTEM"}</h1>
-        <fieldset>
-          <legend>Positions</legend>
-          <label><input type="radio" checked={!stageOnly} onChange={() => setStageOnly(false)} />Solved</label>
-          <label><input type="radio" checked={stageOnly} onChange={() => setStageOnly(true)} />Stage only</label>
+        <fieldset className="segmented" data-tip="Positions" data-tip-body="Solved uses matches between images; stage only shows where the stage said each image was" data-key="S">
+          <legend className="visually-hidden">Positions</legend>
+          <label>
+            <input type="radio" name="positions" aria-label="Solved" checked={!stageOnly} onChange={() => setStageOnly(false)} />
+            <Icon name="solved" />
+            <span>Solved</span>
+          </label>
+          <label>
+            <input type="radio" name="positions" aria-label="Stage only" checked={stageOnly} onChange={() => setStageOnly(true)} />
+            <Icon name="stage" />
+            <span>Stage</span>
+          </label>
         </fieldset>
-        <label>
-          <input type="checkbox" checked={circles} onChange={(e) => setCircles(e.target.checked)} />
-          Uncertainty
-        </label>
-        <label>
-          <input type="checkbox" checked={links} onChange={(e) => setLinks(e.target.checked)} />
-          Matches
-        </label>
-        <label>
-          <input type="checkbox" checked={coverage} onChange={(e) => setCoverage(e.target.checked)} />
-          Coverage
-        </label>
-        <label title="Gather images that could not be matched into a stack on the wider image they lie in">
-          <input type="checkbox" checked={stacking} onChange={(e) => setStacking(e.target.checked)} />
-          Stack unmatched
-        </label>
-        {settings}
-        <Export disabled={!connected || !state.acquisitions.length} />
-        <span className={connected ? "status" : "status lost"} role="status">
-          {connected ? "Connected" : "Connection lost, retrying"}
-        </span>
+        <div className="tool-group" role="group" aria-label="Layers">
+          <Toggle label="Uncertainty" icon="uncertainty" keys="U" checked={circles} onChange={setCircles} tip="Ellipses of where each image could be" />
+          <Toggle label="Matches" icon="matches" keys="M" checked={links} onChange={setLinks} tip="Lines between images that were matched" />
+          <Toggle label="Coverage" icon="coverage" keys="C" checked={coverage} onChange={setCoverage} tip="Shade what has been imaged, and how often" />
+          <Toggle label="Follow the selection" icon="target" keys="L" checked={follow} onChange={setFollow} tip="Choosing an image in the list, or with ↑ ↓, zooms the map to it" />
+          <Toggle label="Timeline" icon="recent" keys="T" checked={replay} onChange={showReplay} tip="Replay the session along the bottom of the map, and show only a stretch of it" />
+          <Toggle label="Keep the survey" icon="overview" keys="B" checked={backdrop} onChange={setBackdrop} tip="Keep the survey image faintly in the background when it is hidden or outside the timeline, so you can see where everything is" />
+          <Toggle label="Stack unmatched" icon="stack" keys="K" checked={stacking} onChange={setStacking} tip="Gather images that could not be matched into a stack on the wider image they lie in" />
+        </div>
+        <button type="button" className="search-button" aria-label="Find an action or an image" data-tip="Find anything" data-tip-body="Actions, panels and every image by name" data-key={`${MOD} K`} onClick={() => setPalette(true)}>
+          <Icon name="search" />
+          <span>Find…</span>
+          <Keys keys={`${MOD} K`} />
+        </button>
+        <div className="header-end">
+          {settings}
+          <Export disabled={!connected || !state.acquisitions.length} />
+          <button type="button" className="icon-button" aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts" data-key="?" onClick={() => setShortcuts(true)}>
+            <Icon name="keyboard" />
+          </button>
+          <button type="button" className="icon-button" aria-label={panel ? "Hide the side panel" : "Show the side panel"} aria-pressed={panel} data-tip={panel ? "Hide the side panel" : "Show the side panel"} data-key="\\" onClick={() => setPanel((v) => !v)}>
+            <Icon name={panel ? "panel" : "panelClosed"} />
+          </button>
+          <span className={connected ? "status" : "status lost"} role="status" data-tip={connected ? "Connected" : "Connection lost"} data-tip-body={connected ? "Records arrive as they are saved" : "Retrying. Nothing is lost: the server sends everything again"}>
+            <span className="dot" aria-hidden="true" />
+            <span className="visually-hidden">{connected ? "Connected" : "Connection lost, retrying"}</span>
+          </span>
+        </div>
       </header>
       <SpecimenMap
-        {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf, kindOf, links, coverage, goTo, fade, stacking, author }}
+        hidden={onMap}
+        backdrop={backdrop}
+        {...{ acquisitions, solution, stageOnly, selected, signals, circles, flags, colourOf, kindOf, links, coverage, goTo, fade, stacking, author }}
         matches={matches.filter((m) => verdicts.get(m.id) !== false)}
         registering={registering}
-        onSelect={setSelected}
-        onTap={tap}
+        onSelect={(id) => {
+          fromMap.current = id;
+          setSelected(id);
+        }}
+        onTap={(id) => {
+          fromMap.current = id;
+          tap(id);
+        }}
+        parentOf={parentOf}
+        nav={nav}
         tool={tool}
         onTool={setTool}
+        onMenu={(id, x, y) => (id ? imageMenu(id, x, y) : mapMenu(x, y))}
       />
+      {!viewing && replay && (
+        <Replay frames={frames} moments={timeline.map((t) => ({ id: t.id, time: t.time, label: t.type === "note" ? `Note: ${t.text}` : `${t.kind}: ${t.detail}` }))} span={span} onSpan={setSpan} playing={playing} onPlay={setPlaying} onHide={() => showReplay(false)} colourOf={colourOf} />
+      )}
+      {hidden.size > 0 && !viewing && (
+        <div className="hidden-notice" aria-live="polite">
+          <Icon name="eyeOff" />
+          <span>{hidden.size === acquisitions.length ? "Every image is hidden" : `${hidden.size} of ${acquisitions.length} images hidden`}</span>
+          <button type="button" onClick={undoHidden} data-tip="Undo" data-key={`${MOD} Z`}>Undo</button>
+          <button type="button" aria-label="Show every image" onClick={() => setHidden(new Set())}>Show all</button>
+        </div>
+      )}
       {viewing && current && (
         <Viewer
           acquisition={current}
@@ -414,22 +731,28 @@ export function App({settings}: {settings?: ReactNode}) {
           onClose={() => setViewing(false)}
         />
       )}
-      <Resizer width={side} onWidth={setSide} />
-      <aside>
-        <div className="tabs" role="tablist" aria-label="Side panel">
-          <button type="button" role="tab" id="tab-general" aria-controls="panel-general" aria-selected={tab === "general"} onClick={() => setTab("general")}>
-            General
-          </button>
-          <button type="button" role="tab" id="tab-registration" aria-controls="panel-registration" aria-selected={tab === "registration"} onClick={() => setTab("registration")}>
-            Registration
-            {registering && !registering.outcome && <span className="busy" aria-label="running" />}
-          </button>
-          <button type="button" role="tab" id="tab-focus" aria-controls="panel-focus" aria-selected={tab === "focus"} onClick={() => setTab("focus")}>
-            Focus
-          </button>
-          <button type="button" role="tab" id="tab-log" aria-controls="panel-log" aria-selected={tab === "log"} onClick={() => setTab("log")}>
-            Log
-          </button>
+      {panel && <Resizer width={side} onWidth={setSide} />}
+      {panel && <aside>
+        <div className="side-tabs" role="tablist" aria-label="Side panel">
+          {TABS.map((t, i) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              id={`tab-${t.id}`}
+              aria-label={t.label}
+              aria-controls={`panel-${t.id}`}
+              aria-selected={tab === t.id}
+              data-tip={t.label}
+              data-tip-body={t.tip}
+              data-key={String(i + 1)}
+              onClick={() => setTab(t.id)}
+            >
+              <Icon name={t.icon} />
+              <span className="tab-label">{t.label}</span>
+              {t.id === "registration" && registering && !registering.outcome && <span className="busy" aria-label="running" />}
+            </button>
+          ))}
         </div>
         <div role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden={tab !== "general"}>
         {connected && solution && (
@@ -448,25 +771,26 @@ export function App({settings}: {settings?: ReactNode}) {
           <div className="section-head">
             <h2>Acquisitions</h2>
             <div className="icon-buttons">
-              <button type="button" aria-label="Show all" title="Show all" disabled={!hidden.size} onClick={() => setHidden(new Set())}>
-                <Icon paths={EYE} />
+              <button type="button" aria-label="Show all" data-tip="Show all" disabled={!hidden.size} onClick={() => setHidden(new Set())}>
+                <Icon name="eye" />
               </button>
               <button
                 type="button"
                 aria-label="Hide all"
-                title="Hide all"
+                data-tip="Hide all"
                 disabled={acquisitions.every((a) => hidden.has(a.id))}
                 onClick={() => setHidden(new Set(acquisitions.map((a) => a.id)))}
               >
-                <Icon paths={EYE_OFF} />
+                <Icon name="eyeOff" />
               </button>
               <button
                 type="button"
                 aria-label="Invert: show what is hidden and hide what is shown"
-                title="Invert"
+                data-tip="Invert"
+                data-tip-body="Show what is hidden and hide what is shown"
                 onClick={() => setHidden((h) => new Set(acquisitions.filter((a) => !h.has(a.id)).map((a) => a.id)))}
               >
-                <Icon paths={INVERT} />
+                <Icon name="invert" />
               </button>
             </div>
           </div>
@@ -481,17 +805,50 @@ export function App({settings}: {settings?: ReactNode}) {
               onClear={() => setSelected(undefined)}
             />
           )}
+          <div className="filter">
+            <Icon name="filter" />
+            <input
+              ref={filterBox}
+              type="search"
+              aria-label="Filter the images"
+              placeholder="Filter by name or type"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  if (filter) setFilter("");
+                  else e.currentTarget.blur();
+                } else if (e.key === "Enter" || e.key === "ArrowDown") {
+                  e.preventDefault();
+                  const first = order[0];
+                  if (first) setSelected(first);
+                  setTimeout(() => document.querySelector<HTMLButtonElement>("aside .list button[aria-pressed=true]")?.focus());
+                }
+              }}
+            />
+            {query ? <small>{fits.size} found</small> : <Keys keys="/" />}
+          </div>
           <ul className="list">
+            {query && !fits.size && <li className="empty">Nothing is called “{query}”</li>}
             {(function rows(ls: Layer[], depth: number): ReactNode[] {
-              return ls.flatMap((layer) => {
+              return ls.filter((l) => !query || fits.has(l.acquisition.id)).flatMap((layer) => {
               const { acquisition: a, children } = layer;
               const p = placements.get(a.id);
               const inner = descendants(layer);
               const branch = [a.id, ...inner];
               const shownCount = branch.filter((id) => !hidden.has(id)).length;
-              const open = !collapsed.has(a.id);
+              const open = isOpen(a.id);
               return [
-                <li key={a.id} className={hidden.has(a.id) ? "hidden" : undefined} style={{ "--depth": depth } as CSSProperties}>
+                <li
+                  key={a.id}
+                  className={hidden.has(a.id) ? "hidden" : undefined}
+                  style={{ "--depth": depth } as CSSProperties}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    imageMenu(a.id, e.clientX, e.clientY);
+                  }}
+                >
                   {children.length ? (
                     <button
                       type="button"
@@ -520,11 +877,11 @@ export function App({settings}: {settings?: ReactNode}) {
                     }}
                     onChange={() => toggleShown(branch, shownCount < branch.length)}
                   />
-                  <button type="button" aria-pressed={a.id === selected} className={extra.has(a.id) ? "chosen" : undefined} title="Double-click opens it. Ctrl or Cmd click adds to the selection, Shift click a range" onClick={(e) => pick(e, a.id)}>
+                  <button type="button" aria-pressed={a.id === selected} className={extra.has(a.id) ? "chosen" : undefined} onClick={(e) => pick(e, a.id)}>
                     <span className="name" title={a.name}>{a.name}</span>
                     <Shape kind={kindOf(a)} colour={colourOf(a)} label={typeLabel(a, parts.get(a.id))} />
                     {flags.has(a.id) && (
-                      <span className="flag" title={flags.get(a.id)!.map((f) => FLAG_TEXT[f]).join("; ")}>
+                      <span className="flag" data-tip="Warning" data-tip-body={flags.get(a.id)!.map((f) => FLAG_TEXT[f]).join("; ")}>
                         <Ring />
                         <span className="visually-hidden">{flags.get(a.id)!.map((f) => FLAG_TEXT[f]).join("; ")}</span>
                       </span>
@@ -606,7 +963,10 @@ export function App({settings}: {settings?: ReactNode}) {
         <div role="tabpanel" id="panel-log" aria-labelledby="tab-log" hidden={tab !== "log"}>
           <Log open={tab === "log"} registration={connected ? registration : null} known={present} onSelect={tap} />
         </div>
-      </aside>
+      </aside>}
+      {menu && <Menu at={menu} onClose={() => setMenu(undefined)} />}
+      {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
+      {shortcuts && <Shortcuts groups={SHORTCUTS} onClose={() => setShortcuts(false)} />}
     </div>
   );
 }

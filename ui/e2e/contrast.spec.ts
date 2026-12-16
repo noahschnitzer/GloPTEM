@@ -111,7 +111,7 @@ test("auto contrast uses the part of the main image that can be seen", async ({ 
   await page.mouse.move(210, 500);
   await page.mouse.wheel(0, -400);
   await page.mouse.wheel(0, -400);
-  clip = { x: 100, y: 400, width: 300, height: 250 };
+  clip = { x: 100, y: 400, width: 300, height: 170 }; // above the scale bar, which sits over the timeline
   await expect.poll(spread).toBeGreaterThan(200);
   await auto.click();
   await expect.poll(spread).toBeLessThan(12);

@@ -90,7 +90,7 @@ test("the coverage and match toggles leave no errors", async ({ page }) => {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", (e) => errors.push(e.message));
   await page.getByLabel("Coverage", { exact: true }).check();
-  await page.getByLabel("Matches", { exact: true }).uncheck();
+  await page.getByLabel("Matches", { exact: true }).check(); // off at first
   await page.waitForTimeout(300);
   expect(errors).toEqual([]);
 });
