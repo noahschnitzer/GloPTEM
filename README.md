@@ -105,6 +105,11 @@ Nothing here deletes a file or a record, and everything can be undone.
 - **Check placements**, above the list, goes through the matched images, the most doubtful first. Fade each one to
   compare it with the image beneath, then choose **Right place** or **Wrong place**. It also selects the images placed by
   the stage only.
+- **Unmatched close-ups:** an image that could not be matched, but lies in a wider one, goes into a stack at the corner of
+  that image. Click the stack to fan it out, and turn it with the wheel or the arrow keys. A dashed circle shows roughly
+  where the front image was taken. **Place here** lets you click where it belongs; reject that match in its details to
+  undo it. "Definitely inside" means it would be even with the stage off by the **Stage error**, 100 nm unless you
+  change it. Untick **Stack unmatched** to draw them all at their stage positions.
 - **Incomplete scans:** a scan stopped early has an orange outline on the map, and the list shows how much of it was
   scanned. **Remove all** above the list removes every one. To have it done automatically, choose **Remove incomplete images** in the advanced settings, or add `--remove-incomplete` to
   `gloptem import` or `gloptem live`. A session imported before this was added has to be imported again to find them.

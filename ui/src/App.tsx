@@ -222,6 +222,7 @@ export function App({settings}: {settings?: ReactNode}) {
   const [side, setSide] = useState(384);
   const [links, setLinks] = useState(true);
   const [coverage, setCoverage] = useState(false);
+  const [stacking, setStacking] = useState(true);
   const { session, solution, timeline, verdicts } = state;
   const author = session?.operator ?? "";
   const registration = useRegistration();
@@ -366,13 +367,17 @@ export function App({settings}: {settings?: ReactNode}) {
           <input type="checkbox" checked={coverage} onChange={(e) => setCoverage(e.target.checked)} />
           Coverage
         </label>
+        <label title="Gather images that could not be matched into a stack on the wider image they lie in">
+          <input type="checkbox" checked={stacking} onChange={(e) => setStacking(e.target.checked)} />
+          Stack unmatched
+        </label>
         {settings}
         <span className={connected ? "status" : "status lost"} role="status">
           {connected ? "Connected" : "Connection lost, retrying"}
         </span>
       </header>
       <SpecimenMap
-        {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf, kindOf, links, coverage, goTo, fade }}
+        {...{ acquisitions, solution, stageOnly, selected, signals, hidden, circles, flags, colourOf, kindOf, links, coverage, goTo, fade, stacking, author }}
         matches={matches.filter((m) => verdicts.get(m.id) !== false)}
         registering={registering}
         onSelect={setSelected}

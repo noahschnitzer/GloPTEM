@@ -18,6 +18,8 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/Packs.tsx` | The circles, and the ring of thumbnails a circle opens into |
 | `src/Thumbnail.tsx` | A preview turned the way the map draws it |
 | `src/Curate.tsx` | Removing, restoring and grouping images, and checking placements |
+| `src/stacks.ts` | Which unmatched images lie in which wider one |
+| `src/Fan.tsx` | Their decks on the map, and the fan a deck opens into |
 | `src/Focus.tsx` | The Focus panel, over the map's images. Asks and answers in stage coordinates, using `to_map` from the server |
 | `src/Corrections.tsx` | How far matching moved each image from the stage reading, over time |
 | `e2e/` | Browser tests, on `examples/u2/records.jsonl` and `examples/focus/records.jsonl`. `curate.spec.ts` changes its session, so it has its own server |
@@ -32,6 +34,8 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 - **Map y points up**, so `flipY: false` is correct.
 - **`session.ts` owns the only WebSocket.** Handle a new record type in its `add` function; do not open another
   connection. Unknown types are ignored on purpose.
+- **An unmatched image inside a wider one is drawn only in its stack**, so that the map does not show a position nobody
+  knows. The stage-only and coverage views still draw every image.
 - **Records are applied in bursts**, every 50 ms, so that a busy session does not draw once for each.
 - **Only pictures that can be seen are fetched**, unless a shared contrast scale needs them all.
 - **State is cleared on reconnection**, because the server sends everything again. Removing this duplicates

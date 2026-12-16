@@ -103,12 +103,18 @@ type Decision =
   | { type: "match_decision"; match_id: string; accepted: boolean };
 
 /** Save a decision. It comes back as a record, so nothing here changes the state. Returns what went wrong. */
-export async function decide(decision: Decision, author: string): Promise<string | undefined> {
+export const decide = (decision: Decision, author: string) => post("/api/decisions", { ...decision, author: author || "Operator" });
+
+/** Save that a person put the middle of an image at a place on another: map position and how closely they could point, in metres. */
+export const placeByHand = (image: string, on: string, position: [number, number], sigma: number, author: string) =>
+  post("/api/placements", { acquisition_id: image, parent_id: on, position, sigma, author: author || "Operator" });
+
+async function post(url: string, body: object): Promise<string | undefined> {
   try {
-    const response = await fetch("/api/decisions", {
+    const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...decision, author: author || "Operator" }),
+      body: JSON.stringify(body),
     });
     if (response.ok) return undefined;
     const { detail } = await response.json();

@@ -664,3 +664,37 @@ def predicted_match(solution: Solution, parent_id: str, child_id: str) -> tuple[
     back = np.linalg.inv(p[:, :2])
     told = np.column_stack([back @ c[:, :2], back @ (c[:, 2] - p[:, 2])])
     return told, back @ (np.array(parent.absolute) + np.array(child.absolute)) @ back.T
+
+
+def match_by_hand(
+    records: list[AnyRecord], parent_id: str, child_id: str, position: tuple[float, float], sigma: float
+) -> Match | None:
+    """What a person says by putting the middle of one image at a map position on another.
+
+    Only the position is theirs: the size and rotation stay as predicted.
+    sigma: how closely they could point, in metres.
+    None if either image is not placed, or has no real-space pixels.
+    """
+    solution = max((r for r in records if isinstance(r, Solution)), key=lambda s: s.version, default=None)
+    images = {r.id: r for r in records if isinstance(r, Acquisition)}
+    placed = {p.acquisition_id for p in solution.placements} if solution else set()
+    if solution is None or not {parent_id, child_id} <= placed:
+        return None
+    told = predicted_match(solution, parent_id, child_id)
+    shape = images[child_id].shape
+    if told is None or shape is None:
+        return None
+    parent = next(p.pixel_to_specimen for p in solution.placements if p.acquisition_id == parent_id)
+    to_map = np.array(parent)
+    back = np.linalg.inv(to_map[:, :2])
+    linear = told[0][:, :2]
+    start = back @ (np.array(position) - to_map[:, 2]) - linear @ (np.array(shape) / 2)
+    a, b = ((*_pair(row), float(x)) for row, x in zip(linear, start, strict=True))
+    (xx, xy), (_, yy) = (sigma**2 * back @ back.T).tolist()
+    return Match(
+        parent_id=parent_id,
+        child_id=child_id,
+        child_to_parent=(a, b),
+        covariance=((xx, xy), (xy, yy)),
+        method="manual",
+    )

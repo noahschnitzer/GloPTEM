@@ -21,9 +21,9 @@ def note(text):
 
 
 @asynccontextmanager
-async def running(folder, source=None, session=None, focus=None, resolve=None):
+async def running(folder, source=None, session=None, focus=None, resolve=None, by_hand=None):
     store = Store(folder, create=True)
-    app = create_app(store, source, session, focus, resolve)
+    app = create_app(store, source, session, focus, resolve, by_hand)
     server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
     task = asyncio.create_task(server.serve())
     while not server.started:
@@ -145,6 +145,7 @@ def test_focus_view(tmp_path):
 
 
 def test_decisions_are_saved_solved_and_checked(tmp_path):
+    from gloptem.geometry.solve import match_by_hand
     from gloptem.pipeline import resolve
 
     stage = {"x": 0.0, "y": 0.0, "alpha": 0.0, "beta": 0.0}
@@ -161,9 +162,9 @@ def test_decisions_are_saved_solved_and_checked(tmp_path):
         ),
     ]
 
-    def post(address, body, origin="http://127.0.0.1"):
+    def post(address, body, origin="http://127.0.0.1", route="decisions"):
         request = urllib.request.Request(
-            f"http://{address}/api/decisions",
+            f"http://{address}/api/{route}",
             json.dumps({"author": "test", **body}).encode(),
             {"Content-Type": "application/json", **({"Origin": origin} if origin else {})},
         )
@@ -184,7 +185,10 @@ def test_decisions_are_saved_solved_and_checked(tmp_path):
                 hub.publish(record)
             hubs.append(hub)
 
-        async with running(tmp_path, source, resolve=resolve) as address, asyncio.timeout(20):
+        async with (
+            running(tmp_path, source, resolve=resolve, by_hand=match_by_hand) as address,
+            asyncio.timeout(20),
+        ):
 
             async def send(body, **kw):
                 return await asyncio.to_thread(post, address, body, **kw)
@@ -204,9 +208,17 @@ def test_decisions_are_saved_solved_and_checked(tmp_path):
                 kinds = [json.loads(await ws.recv())["record"]["type"] for _ in range(5)]
             assert kinds == ["acquisition", "acquisition", "image_decision", "image_decision", "solution"]
 
+            hand = {"acquisition_id": "near", "parent_id": "wide", "position": [2e-8, 1e-8], "sigma": 1e-9}
+            assert await send(hand, route="placements", origin="http://example.com") == 403
+            assert await send(hand | {"parent_id": "near"}, route="placements") == 404
+            assert await send(hand | {"acquisition_id": "other"}, route="placements") == 404
+            assert await send(hand, route="placements") == 200
+            near = next(p for p in hubs[0].solution().placements if p.acquisition_id == "near")
+            assert near.support == "manual" and near.position == pytest.approx((2e-8, 1e-8), abs=1e-9)
+
             passed_on = []
             hubs[0].on_decision = passed_on.append
             assert await send(remove("near")) == 200
-            assert len(passed_on) == 1 and hubs[0].solution().version == 3  # the pipeline solves instead
+            assert len(passed_on) == 1 and hubs[0].solution().version == 4  # the pipeline solves instead
 
     asyncio.run(run())
