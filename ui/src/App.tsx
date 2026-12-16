@@ -225,7 +225,7 @@ export function App({settings}: {settings?: ReactNode}) {
   const { session, solution, timeline, verdicts } = state;
   const author = session?.operator ?? "";
   const registration = useRegistration();
-  const [tab, setTab] = useState<"general" | "registration">("general");
+  const [tab, setTab] = useState<"general" | "registration" | "focus">("general");
   const parts = sameScan(state.acquisitions);
   const inParts = new Set([...parts.values()].flat().map((a) => a.id));
   const whole = state.acquisitions.filter((a) => !inParts.has(a.id));
@@ -387,9 +387,11 @@ export function App({settings}: {settings?: ReactNode}) {
             Registration
             {registering && !registering.outcome && <span className="busy" aria-label="running" />}
           </button>
+          <button type="button" role="tab" id="tab-focus" aria-controls="panel-focus" aria-selected={tab === "focus"} onClick={() => setTab("focus")}>
+            Focus
+          </button>
         </div>
         <div role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden={tab !== "general"}>
-        {connected && session && <Focus key={session.id} session={session.id} onSelect={setSelected} />}
         {connected && solution && (
           <Check
             {...{ acquisitions, placements, matches, verdicts, selected, fade, author }}
@@ -542,6 +544,15 @@ export function App({settings}: {settings?: ReactNode}) {
             </section>
           )}
           <Corrections {...{ acquisitions, placements, colourOf, selected }} onSelect={setSelected} />
+        </div>
+        <div role="tabpanel" id="panel-focus" aria-labelledby="tab-focus" hidden={tab !== "focus"}>
+          {connected && session ? (
+            <Focus key={session.id} session={session.id} open={tab === "focus"} onSelect={setSelected} />
+          ) : (
+            <section>
+              <small className="hint">Focus appears once the session is connected.</small>
+            </section>
+          )}
         </div>
       </aside>
     </div>

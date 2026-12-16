@@ -5,7 +5,7 @@ test.use({ baseURL: "http://127.0.0.1:8124" });
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Focus", exact: true }).click();
+  await page.getByRole("tab", { name: "Focus" }).click();
   await expect(page.getByText("7 of 8 places in focus")).toBeVisible();
   await page.getByText("Coordinates, conditions and list").click();
 });
@@ -37,7 +37,7 @@ test("marking a place as not in focus leaves it out, also after a reload", async
   await focus.getByRole("button", { name: "Not in focus" }).click();
   await expect(page.getByText("6 of 8 places in focus")).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: "Focus", exact: true }).click();
+  await page.getByRole("tab", { name: "Focus" }).click();
   await expect(page.getByText("6 of 8 places in focus")).toBeVisible();
   await focus.getByRole("button", { name: /^Place 3, .* left out$/ }).press("Enter");
   await focus.getByRole("button", { name: "In focus", exact: true }).click();
@@ -93,4 +93,14 @@ test("a new image at the target shows how far off the prediction was", async ({ 
     await route.fulfill({ response, json: view });
   });
   await expect(answer).toContainText("The prediction was 4.0 nm off");
+});
+
+test("focus has its own tab, apart from the image list", async ({ page }) => {
+  const focus = page.getByRole("region", { name: "Focus", exact: true });
+  await expect(page.getByRole("heading", { name: "Acquisitions" })).toBeHidden();
+  await page.getByRole("tab", { name: "General" }).click();
+  await expect(focus).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Acquisitions" })).toBeVisible();
+  await page.getByRole("tab", { name: "Focus" }).click();
+  await expect(page.getByText("7 of 8 places in focus")).toBeVisible();
 });

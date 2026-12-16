@@ -87,10 +87,12 @@ function scaleBar(width: number): number {
   return (width / 3 / power >= 5 ? 5 : width / 3 / power >= 2 ? 2 : 1) * power;
 }
 
-/** Where the focus was set, and what to set at a new place. It suggests a number and changes nothing. */
-export function Focus({ session, onSelect }: { session: string; onSelect: (id: string) => void }) {
+/**
+ * Where the focus was set, and what to set at a new place. It suggests a number and changes nothing.
+ * `open` while its tab is shown: it asks the server again every few seconds only then.
+ */
+export function Focus({ session, open, onSelect }: { session: string; open: boolean; onSelect: (id: string) => void }) {
   const storage = `gloptem-focus-${session}`;
-  const [open, setOpen] = useState(false);
   const [marks, setMarks] = useState(() => load(storage));
   const [specimen, setSpecimen] = useState("lamella");
   const [group, setGroup] = useState<number>(); // undefined follows the latest conditions
@@ -239,9 +241,7 @@ export function Focus({ session, onSelect }: { session: string; onSelect: (id: s
   return (
     <div className="focus" role="region" aria-label="Focus">
       <div className="section-head">
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-          Focus <span aria-hidden="true">{open ? "▴" : "▾"}</span>
-        </button>
+        <h2>Focus</h2>
         {open && view && <small>{inFocus.length} of {points.length} places in focus</small>}
       </div>
       {open && problem && <p role="alert">{problem}</p>}
