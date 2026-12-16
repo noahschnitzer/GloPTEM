@@ -24,8 +24,9 @@ A `Recording` holds the `Acquisition` record, functions that load its images, th
   scan artefacts. On one real scan a landmark was within 1.5 survey pixels of where the region put it.
 - **It is void if the stage moved after the survey image.** This happens in real data.
 - **Anything missing or assumed goes in `warnings`.** Never fill in a stage position or pixel size.
-- **Velox `.emd` is read with h5py.** RosettaSciIO rounds its stage positions to 1 um, and needs another package to open
-  any file with EDS in it.
+- **Velox `.emd` is read with h5py.** RosettaSciIO drops metadata stored per frame, such as DCFI measured shifts and
+  objective lens strength, which matter for Lorentz sweeps. Its standard metadata also rounds stage positions to 1 um,
+  and it needs another package to open any file with EDS in it. Agreed with the team in December 2026.
 - **Load lazily.** Real 4D-STEM files reach 35 GB. Opening one must read only its header.
 - **Identifiers come from the file,** so importing it twice, or a copy of it, gives the same acquisition.
 - **Tests build their own files.** Do not commit real data.
