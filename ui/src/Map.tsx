@@ -2,7 +2,7 @@ import { type OrthographicViewState, OrthographicView } from "@deck.gl/core";
 import { PathStyleExtension, type PathStyleExtensionProps } from "@deck.gl/extensions";
 import { BitmapLayer, LineLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
 import DeckGL from "@deck.gl/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FLAG_COLOUR, type Flag } from "./flags";
 import { formatLength } from "./format";
 import { pack } from "./packing";
@@ -93,6 +93,52 @@ function useBlend(target: number, duration = 500): number {
     return () => cancelAnimationFrame(frame);
   }, [target]);
   return value;
+}
+
+const MOVE = 300; // ms for an image to leave or join a circle
+
+/** An image on its way out of a circle (or into one, when `joining`), from or to the circle's centre. */
+interface Motion {
+  circle: Point;
+  start: number;
+  joining: boolean;
+}
+
+/** Animates images that zooming moves out of or into a circle. Returns how far each one is out, 0 to 1. */
+function usePackMotion(packs: { centre: Point; members: { id: string }[] }[], visible: Set<string>, active: boolean) {
+  const inside = new Map(packs.flatMap((p) => p.members.map((m) => [m.id, p.centre] as const)));
+  const before = useRef<{ inside: Map<string, Point>; visible: Set<string> }>(undefined);
+  const [moving, setMoving] = useState(new Map<string, Motion>());
+  const [now, setNow] = useState(0);
+  const key = [...inside.keys()].sort().join(" ");
+  // Before paint, so a leaving image is never drawn in full for a frame first.
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = active ? { inside, visible } : undefined;
+    if (!was || !active || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const start = performance.now();
+    const leaving = [...was.inside].filter(([id]) => !inside.has(id) && visible.has(id));
+    const joining = [...inside].filter(([id]) => !was.inside.has(id) && was.visible.has(id));
+    if (!leaving.length && !joining.length) return;
+    setMoving((m) => new Map([...m, ...leaving.map(([id, circle]) => [id, { circle, start, joining: false }] as const), ...joining.map(([id, circle]) => [id, { circle, start, joining: true }] as const)]));
+  }, [key, active]);
+  useEffect(() => {
+    if (!moving.size) return;
+    let frame = requestAnimationFrame(function step(t) {
+      setNow(t);
+      if ([...moving.values()].every((m) => t - m.start >= MOVE)) setMoving(new Map());
+      else frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [moving]);
+  const out = (id: string) => {
+    const m = moving.get(id);
+    if (!m) return 1;
+    const t = Math.min(Math.max((now - m.start) / MOVE, 0), 1);
+    const eased = t * t * (3 - 2 * t);
+    return m.joining ? 1 - eased : eased;
+  };
+  return { moving, out, tick: moving.size ? now : 0 };
 }
 
 const DASH: { [S in Placement["support"]]: [number, number] } = {
@@ -211,13 +257,21 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   });
   const packs = view ? pack(members, scale, new Set(selected ? [selected] : [])) : [];
   const packed = new Set(packs.flatMap((p) => p.members.map((m) => m.id)));
+  const motion = usePackMotion(packs, new Set(visible.map((i) => i.acquisition.id)), !!view);
+  const out = (i: Item) => motion.out(i.acquisition.id);
+  const at = (i: Item): Point => {
+    const m = motion.moving.get(i.acquisition.id);
+    const k = out(i);
+    return m ? [m.circle[0] + (i.centre[0] - m.circle[0]) * k, m.circle[1] + (i.centre[1] - m.circle[1]) * k] : i.centre;
+  };
+  const tick = motion.tick;
   useEffect(() => {
     if (open && !packs.some((p) => p.key === open)) setOpen(undefined); // zoomed until it came apart
   });
 
-  const shown = visible.filter((i) => !packed.has(i.acquisition.id));
+  const shown = visible.filter((i) => !packed.has(i.acquisition.id) || motion.moving.get(i.acquisition.id)?.joining);
   const footprints = shown.filter((i) => i.outline);
-  const centres = new Map(shown.map((i) => [i.acquisition.id, i.centre]));
+  const centres = new Map(shown.map((i) => [i.acquisition.id, at(i)]));
   const conflicting = new Set(solution?.placements.flatMap((p) => p.conflicting_match_ids));
   const touches = (m: Match) => m.parent_id === selected || m.child_id === selected;
   const drawnLinks = links ? matches.filter((m) => centres.has(m.parent_id) && centres.has(m.child_id)) : [];
@@ -240,9 +294,9 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       data: footprints,
       getPolygon: (i) => i.outline ?? [],
       // In coverage view every footprint is the same faint white, so overlaps build up where more was imaged.
-      getFillColor: (i) => (coverage ? [237, 237, 237, 40] : [...colour(i), i.placement.support === "reference" ? 12 : 45]),
+      getFillColor: (i) => (coverage ? [237, 237, 237, 40 * out(i)] : [...colour(i), (i.placement.support === "reference" ? 12 : 45) * out(i)]),
       stroked: false,
-      updateTriggers: { getFillColor: coverage },
+      updateTriggers: { getFillColor: [coverage, tick] },
       pickable: true,
     }),
     // Coarsest first, so finer images sit on top of the ones they are nested in.
@@ -255,6 +309,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
           id: `preview-${i.acquisition.id}`,
           image: image(i),
           bounds: [bottomLeft, topLeft, topRight, bottomRight],
+          opacity: out(i),
         });
       }),
     new PolygonLayer<Item, PathStyleExtensionProps<Item>>({
@@ -262,19 +317,20 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       data: footprints,
       getPolygon: (i) => i.outline ?? [],
       filled: false,
-      getLineColor: (i) => (i.acquisition.id === selected ? [255, 255, 255] : colour(i)),
+      getLineColor: (i) => [...(i.acquisition.id === selected ? [255, 255, 255] : colour(i)), 255 * out(i)] as [number, number, number, number],
       getLineWidth: (i) => (i.acquisition.id === selected ? 3 : i.placement.support === "reference" ? 2.5 : 1.5),
       lineWidthUnits: "pixels",
       getDashArray: (i) => DASH[i.placement.support],
       extensions: [new PathStyleExtension({ dash: true })],
-      updateTriggers: { getLineColor: selected, getLineWidth: selected },
+      updateTriggers: { getLineColor: [selected, tick], getLineWidth: selected },
     }),
     new PolygonLayer<{ item: Item; outline: Quad }, PathStyleExtensionProps>({
       id: "alternatives",
       data: shown.flatMap((item) => item.alternatives.map((outline) => ({ item, outline }))),
       getPolygon: (a) => a.outline,
       filled: false,
-      getLineColor: (a) => [...colour(a.item), 150],
+      getLineColor: (a) => [...colour(a.item), 150 * out(a.item)],
+      updateTriggers: { getLineColor: tick },
       getLineWidth: 1,
       lineWidthUnits: "pixels",
       getDashArray: [1.5, 3],
@@ -285,7 +341,8 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       data: blend > 0 || !circles ? [] : shown.filter((i) => i.placement.support !== "reference"),
       getPolygon: (i) => i.uncertainty,
       filled: false,
-      getLineColor: (i) => [...colour(i), 170],
+      getLineColor: (i) => [...colour(i), 170 * out(i)],
+      updateTriggers: { getLineColor: tick },
       getLineWidth: 1,
       lineWidthUnits: "pixels",
     }),
@@ -297,12 +354,13 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       getColor: (m) => (conflicting.has(m.id) ? FLAG_COLOUR : touches(m) ? [255, 255, 255] : [133, 133, 139, 200]),
       getWidth: (m) => (touches(m) ? 2.5 : 1.5),
       widthUnits: "pixels",
-      updateTriggers: { getColor: selected, getWidth: selected },
+      updateTriggers: { getColor: selected, getWidth: selected, getSourcePosition: tick, getTargetPosition: tick },
     }),
     new ScatterplotLayer<Item>({
       id: "flags",
       data: shown.filter((i) => flags.has(i.acquisition.id)),
-      getPosition: (i) => i.centre,
+      getPosition: at,
+      updateTriggers: { getPosition: tick },
       getRadius: 11,
       radiusUnits: "pixels",
       filled: false,
@@ -315,7 +373,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     new ScatterplotLayer<Item>({
       id: "markers",
       data: shown.filter((i) => i.placement.support !== "reference"),
-      getPosition: (i) => i.centre,
+      getPosition: at,
       getRadius: (i) => (i.acquisition.id === selected ? 7 : 5),
       radiusUnits: "pixels",
       getFillColor: (i) => (i.placement.support === "predicted" ? [0, 0, 0, 0] : colour(i)),
@@ -324,7 +382,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       getLineWidth: 2,
       lineWidthUnits: "pixels",
       pickable: true,
-      updateTriggers: { getRadius: selected, getLineColor: selected },
+      updateTriggers: { getRadius: selected, getLineColor: selected, getPosition: tick },
     }),
   ];
 
@@ -336,7 +394,8 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             views={new OrthographicView({ flipY: false })}
             viewState={view}
             onViewStateChange={(e) => setView(e.viewState as OrthographicViewState)}
-            controller
+            // Double-click zoom makes every single click wait ~300 ms to rule out a double click.
+            controller={{ doubleClickZoom: false }}
             layers={layers}
             onClick={(info) =>
               click(
