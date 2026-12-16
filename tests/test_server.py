@@ -301,6 +301,9 @@ def test_a_box_search_is_saved_as_an_accepted_match_or_says_why_not(tmp_path):
                 422,
                 "Not found in the box: too little in common.",
             )
+            with await asyncio.to_thread(urllib.request.urlopen, f"http://{address}/api/log") as response:
+                log = json.load(response)
+            assert any(e["kind"] == "match" and " not matched by " in e["text"] for e in log["entries"])
             assert await asyncio.to_thread(post, box) == (200, None)
             assert asked[-1] == (tmp_path, "near", ((1e-8, 1e-8), (5e-8, 4e-8)))
             found = [r for r in hubs[0].records() if r.type == "match"]

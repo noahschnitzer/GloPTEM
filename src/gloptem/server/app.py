@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -18,7 +19,9 @@ from pydantic import Field
 from starlette.background import BackgroundTask
 
 from gloptem.core import bundle, previews
+from gloptem.core.activity import ActivityLog, Entry
 from gloptem.core.models import (
+    Acquisition,
     AnyRecord,
     Correlation,
     ImageDecision,
@@ -57,6 +60,13 @@ class Registration:
     queued: int = 0  # all of them
 
 
+@dataclass(frozen=True)
+class LogPart:
+    key: str
+    total: int
+    entries: list[Entry]  # in the order they became known; sort by time
+
+
 def _current(saved: list[StoredRecord]) -> list[StoredRecord]:
     """Leave out superseded solutions. Each holds every position, so they soon outweigh everything else."""
     latest = max((s.record.version for s in saved if isinstance(s.record, Solution)), default=0)
@@ -66,8 +76,9 @@ def _current(saved: list[StoredRecord]) -> list[StoredRecord]:
 class Hub:
     """Saves records and passes them to connected browsers. Use only from the server's event loop."""
 
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, activity: ActivityLog | None = None):
         self._store = store
+        self.activity = activity or ActivityLog()
         self.registration: Registration | None = None
         # Set while a pipeline is running, which then does the solving. Called with each decision.
         self.on_decision: Callable[[AnyRecord], None] | None = None
@@ -81,6 +92,7 @@ class Hub:
         stored = self._store.add(record)
         if self._records is not None:
             self._records.append(record)
+        self.activity.follow(record)
         for queue in self._listeners:
             queue.put_nowait(stored)
 
@@ -158,15 +170,18 @@ def create_app(
     search: Search | None = None,
 ) -> FastAPI:
     """session: the folder to serve previews from. Without it there are none. watched: where raw files are."""
-    hub = Hub(store)
+    hub = Hub(store, ActivityLog(session))
+    log_key = uuid4().hex  # entries are numbered afresh each time a session is opened
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        hub.activity.add("program", "Session opened" if source else "Saved session opened")
         task = asyncio.create_task(source(hub)) if source else None
         yield
         if task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        hub.activity.add("program", "Session closed")
 
     app = FastAPI(title="GloPTEM", lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL)
@@ -205,6 +220,16 @@ def create_app(
     async def registration() -> Registration | None:
         """Transient worker status. Never replay an old job when viewing a saved session."""
         return hub.registration
+
+    @app.get("/api/log")
+    async def log(key: str = "", after: Annotated[int, Query(ge=0)] = 0) -> LogPart:
+        """What happened so far (core/activity.py). Send back `key` and `total` to get only what is new."""
+        if hub.activity.ask():  # nothing is saved between asking and copying, as both are on the event loop
+            await asyncio.to_thread(hub.activity.prepare, hub.records())
+        while not hub.activity.started():  # another page asked first
+            await asyncio.sleep(0.05)
+        entries = hub.activity.entries()
+        return LogPart(log_key, len(entries), entries[after if key == log_key else 0 :])
 
     deciding = asyncio.Lock()  # so that two solutions never get the same version
 
@@ -262,6 +287,11 @@ def create_app(
             raise HTTPException(404, "Searching needs the session's raw files.")
         found = await asyncio.to_thread(search, hub.records(), session, wanted.acquisition_id, wanted.box)
         if isinstance(found, str):
+            about = wanted.acquisition_id
+            name = next(
+                (r.name for r in hub.records() if isinstance(r, Acquisition) and r.id == about), about
+            )
+            hub.activity.add("match", f"{name} not matched by {wanted.author or 'hand'}", found, (about,))
             raise HTTPException(422, found)
         async with deciding:
             earlier = replaced(hub.records(), wanted.acquisition_id, wanted.author)
@@ -295,6 +325,7 @@ def create_app(
     ) -> FileResponse:
         """The whole session as one bundle to download (see core/bundle.py). Changes nothing."""
         records = hub.records()
+        hub.activity.add("program", "Exported for download", "with pictures" if with_previews else "")
         handle, name = tempfile.mkstemp(suffix=".zip")
         os.close(handle)
         path = Path(name)
@@ -322,7 +353,9 @@ def create_app(
                 409, "The raw files are not together in one folder here. Use Download instead."
             )
         try:
-            return {"path": str(await asyncio.to_thread(bundle.save_beside, records, folder))}
+            path = await asyncio.to_thread(bundle.save_beside, records, folder, session)
+            hub.activity.add("program", "Exported beside the data", str(path))
+            return {"path": str(path)}
         except OSError as e:
             raise HTTPException(409, f"Cannot write to {folder}. Use Download instead. ({e.strerror})") from e
 

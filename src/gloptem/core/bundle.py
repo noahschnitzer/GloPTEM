@@ -5,6 +5,7 @@ A bundle is a zip holding what the program builds, in the formats it already use
     manifest.json    what this is: format, version, name, counts, the latest solution
     records.jsonl    every record, one per line, in the order saved (the format of examples/session/)
     placements.csv   the latest placements as a table, for spreadsheets and other programs
+    activity.jsonl   what happened that no record tells, for the log (see activity.py)
     previews/        the pictures for the map, as in a session folder (left out if not wanted)
 
 `records.jsonl` is the whole truth. `placements.csv` is only a readable copy of the latest `Solution`.
@@ -25,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from gloptem.core import activity
 from gloptem.core.models import Acquisition, AnyRecord, GloptemRecord, Placement, Session, Solution
 from gloptem.core.store import Store
 
@@ -123,7 +125,7 @@ def write(
 ) -> dict:
     """Write the bundle and return its manifest.
 
-    session: the session folder, for the previews. Without it there are none.
+    session: the session folder, for the log and previews. Without it there are none.
     solutions: "latest" leaves out older versions of the solution, which makes the file a little smaller.
     """
     records = list(records)
@@ -156,6 +158,8 @@ def write(
         z.writestr(MANIFEST, json.dumps(manifest, indent=2) + "\n")
         z.writestr(RECORDS, "".join(r.model_dump_json() + "\n" for r in records))
         z.writestr(PLACEMENTS, table.getvalue())
+        if session and (session / activity.FILE).is_file():
+            z.write(session / activity.FILE, activity.FILE)
         for folder in folders:
             for file in sorted(folder.iterdir()):
                 if file.is_file():
@@ -178,14 +182,14 @@ def data_folder(records: Iterable[AnyRecord], watched: Iterable[Path] = ()) -> P
     return None if folder in (Path(folder.anchor), Path.home(), *Path.home().parents) else folder
 
 
-def save_beside(records: Iterable[AnyRecord], folder: Path) -> Path:
+def save_beside(records: Iterable[AnyRecord], folder: Path, session: Path | None = None) -> Path:
     """Write the results, without pictures, into the folder of the raw files. Never replaces a file."""
     records = list(records)
     handle, name = tempfile.mkstemp(dir=folder, prefix=".gloptem-", suffix=".tmp")
     os.close(handle)
     part = Path(name)
     try:
-        write(records, part, previews=False)
+        write(records, part, session, previews=False)
         wanted = file_name(records)
         target, n = folder / wanted, 2
         while True:
@@ -234,6 +238,8 @@ def unpack(path: Path, folder: Path) -> list[AnyRecord]:
     finally:
         store.close()
     with zipfile.ZipFile(path) as z:
+        if activity.FILE in z.namelist():
+            (folder / activity.FILE).write_bytes(z.read(activity.FILE))
         for info in z.infolist():
             parts = Path(info.filename).parts
             if info.is_dir() or len(parts) != 3 or parts[0] != "previews" or ".." in parts:
