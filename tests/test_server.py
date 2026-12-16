@@ -430,3 +430,84 @@ def test_a_grid_is_planned_over_an_image_and_saved(tmp_path):
             assert await asyncio.to_thread(picture) == ("image/png", b"\x89PNG picture")
 
     asyncio.run(run())
+
+
+def test_a_grid_run_is_started_and_stopped_only_by_a_local_page(tmp_path):
+    import threading
+
+    from gloptem.core.models import GridCell, GridPlan
+
+    plan = GridPlan(
+        parent_id="wide", rows=1, columns=1, overlap=0.15, pixels=64, dwell_time=1e-6, field_of_view=1e-6,
+        cells=(GridCell(row=0, column=0, centre=(1, 1), size=2),), author="test",
+    )  # fmt: skip
+    started, ended = [], threading.Event()
+
+    def take(records, folder, note, stop, state):  # stands in for `grid_runner` in cli.py
+        started.append((folder, [r.type for r in records()]))
+        note("microscope", "Grid run started")
+        stop.wait(5)
+        ended.set()
+        return "Stopped."
+
+    async def source(hub):
+        hub.publish(plan)
+
+    async def run(runner, watched):
+        async with running(
+            tmp_path / str(len(watched)), source, session=tmp_path, run=runner, watched=watched
+        ) as address:
+
+            def call(path, origin="http://127.0.0.1", body=b"{}"):
+                headers = {"Content-Type": "application/json", **({"Origin": origin} if origin else {})}
+                request = urllib.request.Request(f"http://{address}{path}", body, headers)
+                try:
+                    with urllib.request.urlopen(request, timeout=5) as response:
+                        return response.status, json.loads(response.read())
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read())["detail"]
+
+            return await asyncio.to_thread(lambda: [
+                call("/api/grids/run", body=None),
+                call("/api/grids/run", "http://example.com"),
+                call("/api/grids/run", None),
+                call("/api/grids/run"),
+                call("/api/grids/run"),
+                call("/api/grids/run/stop", "http://example.com"),
+                call("/api/grids/run/stop"),
+            ])  # fmt: skip
+
+    off = asyncio.run(run(None, []))
+    assert off[0] == (200, {"available": False, "running": False, "text": "", "done": 0, "total": 0})
+    assert off[3][0] == 404  # no microscope logging: no run
+    watched = tmp_path / "watched"
+    watched.mkdir()
+    on = asyncio.run(run(take, [watched]))
+    assert on[0][1]["available"] is True
+    assert on[1][0] == on[2][0] == 403  # another website, or none
+    assert on[3][0] == 200 and on[3][1]["running"] is True
+    assert on[4] == (409, "A grid run is already going.")
+    assert on[5][0] == 403
+    assert on[6][0] == 200
+    assert ended.wait(5) and started[0][0] == watched / f"gloptem-grid-{plan.id[:8]}"
+    assert "grid_plan" in started[0][1]
+
+
+def test_live_says_where_the_microscope_is_looking_or_404(tmp_path):
+    here = {"centre": [1e-6, 2e-6], "corners": [], "field_of_view": None}
+
+    async def run(live):
+        async with running(tmp_path / str(id(live)), live=live) as address:
+
+            def call():
+                try:
+                    with urllib.request.urlopen(f"http://{address}/api/live", timeout=5) as response:
+                        return response.status, json.loads(response.read())
+                except urllib.error.HTTPError as e:
+                    return e.code, None
+
+            return await asyncio.to_thread(call)
+
+    assert asyncio.run(run(None))[0] == 404  # not passed in
+    assert asyncio.run(run(lambda records: None))[0] == 404  # no reading, or nothing placed
+    assert asyncio.run(run(lambda records: here)) == (200, here)

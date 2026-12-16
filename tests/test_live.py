@@ -647,3 +647,128 @@ def test_a_grid_taken_where_progress_says_stays_on_its_plan_and_cells_too_far_of
     for off, states in ((plain, plain_states), (guided, guided_states)):
         assert [s == "off" for s in states] == list(off > limit)  # none of these is within 5 nm of the limit
         assert all(s in ("joined", "off") for s in states)  # each cell was found and matched with a neighbour
+
+
+class GridScope:
+    """A simulated microscope for a grid run: each move lands up to tens of nanometres off, and it drifts."""
+
+    def __init__(self, overview, truth, first, fail_at: int | None = None, wander=(0.0, 0.0)):
+        from gloptem.simulate.lamella import STAGE_TO_LAB
+
+        self.overview, self.truth, self.made = overview, truth, first
+        self.shots = [overview]
+        self.at = self.start = (first_image(first).stage.x, first_image(first).stage.y)
+        self.moves: list[tuple[float, float]] = []
+        self.fail_at, self.field, self.wander = fail_at, 0.0, wander
+        self.to_lab = STAGE_TO_LAB
+
+    def read(self):
+        return StateSample(
+            time=NOW,
+            stage=StagePosition(x=self.at[0], y=self.at[1]),
+            optics=Optics(),
+            scan_field_of_view=self.field,
+            optical_mode="Stem",
+        )
+
+    def move(self, x, y):
+        self.at = (x, y)
+        self.moves.append((x, y))
+
+    def take(self, pixels, dwell, name):
+        if self.fail_at is not None and len(self.shots) == self.fail_at:
+            raise RuntimeError("Acquisition cancelled")
+        aim = tuple(-(self.to_lab @ np.array(self.at)) + self.wander)  # where the stage reading puts the view
+        self.shots.append(Shot(name, 2 + len(self.shots), self.field, aim, pixels))
+        self.made = simulate(self.shots, np.random.default_rng(3), self.truth)
+        a = next(r for r in self.made.records if isinstance(r, Acquisition) and r.id == name)
+        image = render(self.made.transforms[a.id], pixels, 1, np.random.default_rng(len(name)), 0.15)
+        return image, a.model_copy(update={"name": name, "route": "capture"})
+
+
+def first_image(made):
+    return next(r for r in made.records if isinstance(r, Acquisition))
+
+
+def grid_run(tmp_path, fail_at=None, field=None, stop_after=None, backlash=10e-9, wander=(0.0, 0.0)):
+    """A 3 x 3 grid taken by `run_grid`, with the files it saves read back as a watcher would."""
+    from gloptem.capture.readers import read
+    from gloptem.geometry.grid import plan_grid
+    from gloptem.pipeline import Scope, run_grid
+    from gloptem.simulate.lamella import Truth
+
+    truth = Truth(backlash=backlash, drift=(0.2e-9, -0.1e-9))
+    overview = Shot("overview", 0, 4e-6, (0.0, 0.0), 256)
+    alone = simulate([overview], np.random.default_rng(3), truth)
+    wide = first_image(alone)
+    plan = plan_grid(wide, 3, 3, 0.15, 512, 2e-6, "test", region=(0.2, 0.2, 0.6, 0.6))
+    published: list = []
+    pipeline = Pipeline(tmp_path / "session", published.append)
+    pipeline.note(next(r for r in alone.records if r.type == "calibration"))
+    overview_image = render(alone.transforms["overview"], 256, 1, np.random.default_rng(8), 1.0)
+    pipeline.add([Recording(wide, {"HAADF": lambda: overview_image})])
+    pipeline.note(plan)
+    scope = GridScope(overview, truth, alone, fail_at, wander)
+    scope.field = plan.field_of_view if field is None else field
+    folder, seen, notes, states = tmp_path / "watched", set(), [], []
+    stop = threading.Event()
+
+    def records():
+        for path in sorted(folder.glob("*.tif")) if folder.is_dir() else []:
+            if path not in seen:
+                seen.add(path)
+                pipeline.add(read(path))
+                if stop_after is not None and len(seen) == stop_after:
+                    stop.set()
+        fixed = [r for r in alone.records if not isinstance(r, Acquisition)]
+        return [*fixed, plan, *published]
+
+    s = Scope(read=scope.read, move=scope.move, take=scope.take)
+    ended = run_grid(records, s, folder, lambda *a, **k: notes.append(a), stop, states.append, poll=0.0)
+    return ended, scope, records(), plan, notes, states
+
+
+def test_a_grid_run_takes_every_cell_where_progress_says_and_puts_the_stage_back(tmp_path):
+    from gloptem.geometry.grid import progress
+
+    ended, scope, records, plan, notes, states = grid_run(tmp_path)
+    assert ended == "Every cell is taken."
+    cells = progress(records)
+    assert cells is not None and [c.state for c in cells.cells] == ["joined"] * 9
+    assert len(scope.moves) == 10 and scope.moves[-1] == scope.start
+    taken = [r for r in records if isinstance(r, Acquisition) and r.route == "capture"]
+    assert len(taken) == 9 and all(r.state_match == "embedded" and r.id.startswith("file-") for r in taken)
+    assert states[-1].running is False and states[-1].done == 9
+    assert notes[0][1].startswith("Grid run started: 9 of 9") and notes[-1][1] == "Grid run ended"
+
+
+def test_a_cell_too_far_off_ends_the_run_so_a_person_decides(tmp_path):
+    """With 30 nm moves, as in the guided run above, one cell lands beyond half the overlap."""
+    ended, scope, records, *_ = grid_run(tmp_path, backlash=30e-9)
+    assert "more than half the overlap, so the run stopped" in ended
+    assert len(scope.shots) < 10 and scope.moves[-1] == scope.start
+
+
+def test_a_cell_that_lands_on_another_cell_ends_the_run_instead_of_aiming_blind(tmp_path):
+    """As when every cell was given the wrong calibration on the microscope, and none was counted."""
+    ended, scope, *_ = grid_run(tmp_path, wander=(1.0e-6, 0.0))  # most of a cell along
+    assert "was placed, but not on Row 1, column 1, so the run stopped" in ended
+    assert len(scope.shots) == 2 and scope.moves[-1] == scope.start
+
+
+def test_a_grid_run_refuses_a_field_of_view_other_than_planned_and_moves_nothing(tmp_path):
+    ended, scope, *_ = grid_run(tmp_path, field=5.72e-6)
+    assert ended.startswith("Set the field of view") and scope.moves == []
+
+
+def test_a_cancelled_scan_ends_the_run_without_retrying_and_the_stage_goes_back(tmp_path):
+    ended, scope, records, *_ = grid_run(tmp_path, fail_at=3)
+    assert "Acquisition cancelled" in ended
+    assert len(scope.shots) == 3  # the overview and two cells; the third was not tried again
+    assert scope.moves[-1] == scope.start
+
+
+def test_stop_ends_the_run_after_the_cell_under_way(tmp_path):
+    ended, scope, records, *_ = grid_run(tmp_path, stop_after=2)
+    assert ended == "Stopped." and len(scope.shots) == 3
+    assert scope.moves[-1] == scope.start

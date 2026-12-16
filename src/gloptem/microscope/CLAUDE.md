@@ -9,7 +9,9 @@
   unless the user asks for that run and says the operator is present.
 - Assign to a microscope property. `x = microscope.optics.scan_rotation` reads;
   `microscope.optics.scan_rotation = x` changes the instrument.
-- Move the stage, or add code that takes an image without a person asking for it each time.
+- Move the stage, or add code that takes an image without a person asking for it, except through the grid run:
+  `move_stage` and `take_stem_image`, called only by `run_grid` in `pipeline.py` after a person presses Start.
+  Keep it to stage x and y and STEM images. Never the `_safe` moves, which zero the tilt.
 - Guess a call name. If it is not in the guide or the installed client, say that it is unchecked.
 
 ## The state log

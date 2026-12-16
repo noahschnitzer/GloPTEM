@@ -55,6 +55,17 @@ and the stage reading that would centre it, from `progress` in `geometry/grid.py
 cells from their raw files with `stitch_grid` in `pipeline.py`, in a thread, writing a TIFF and a PNG into the session
 folder. `GET /api/grids/stitched` sends that PNG; the answer to the POST says where its corners go on the map.
 
+`GET /api/grids/run` says whether this session can take a grid with the microscope (`available`: it logs the
+microscope) and how a run is going. `POST /api/grids/run` starts `run` passed to `create_app` (`grid_runner` in
+`cli.py`) in its own thread; `POST /api/grids/run/stop` ends it after the step under way. Both check `Origin`. Only one
+run at a time, and closing the session waits up to `RUN_ENDING` for it to put the stage back.
+
+## Live position
+
+`GET /api/live` runs the function passed to `create_app` as `live` (`where_now` in `geometry/model.py`) in a thread: the
+latest stage reading put on the map through the latest matched image, with the scan field's corners, in metres. 404 until
+there is a reading and a matched image. The map asks once a second, and draws it over everything.
+
 ## Focus
 
 `GET /api/focus` runs the function passed to `create_app` in a thread, on `Hub.records()`. It saves nothing. The answer

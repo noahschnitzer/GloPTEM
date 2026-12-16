@@ -170,6 +170,13 @@ Nothing here deletes a file or a record, and everything can be undone.
   are dashed, joined ones green, and one that landed too far off to overlap its neighbours red: take it again.
   **Stitch** joins the cells into one TIFF in the session folder, from the raw files, and draws it on the map.
   `gloptem stitch <session>` does the same from the command line.
+- **Take with the microscope**, in the Grid section of a session with **Microscope logging** on, takes the cells for
+  you, with the operator present. First set the field of view to the planned cell width in Velox; the run refuses
+  anything more than 10 % off. For each cell still to take, it moves the stage in x and y to where the panel says, scans
+  it on HAADF with the planned pixels and dwell, saves it into `gloptem-grid-<id>` in the first watched folder, and
+  waits until it is placed. It stops at a cell too far off, at any error, and on **Stop**, and puts the stage back where
+  it started. Stop ends it after the step under way; cancel a scan from the AutoScript icon. Not yet tried on the
+  microscope.
 - **Incomplete scans:** a scan stopped early has an orange outline on the map, and the list shows how much of it was
   scanned. **Remove all** above the list removes every one. To have it done automatically, choose **Remove incomplete images** in the advanced settings, or add `--remove-incomplete` to
   `gloptem import` or `gloptem live`. A session imported before this was added has to be imported again to find them.

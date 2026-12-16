@@ -65,7 +65,7 @@ positions.
 - [x] Warnings: suspected slip, conflicting matches, uncertainty larger than the field of view. A slip shows once
       area 2 records it as an event
 - [ ] Forms for notes and in situ events
-- [ ] Live position marker, and the capture button with its exposure time
+- [~] Live position marker, and the capture button with its exposure time: the marker is drawn, the button is not
 
 **Not here:** calculating positions (2), making previews (3), taking the image (4), reading the microscope (5).
 
@@ -133,7 +133,9 @@ Everything that depends on the instrument, and what we learn from it.
 
 - [x] Reading the state once, and `gloptem check`. Tested with a fake, not yet on the microscope
 - [~] State log, about once a second, with gaps recorded as gaps. Tested only with a stand-in
-- [ ] One connection shared by polling and capture
+- [ ] One connection shared by polling and capture. A grid run opens its own for the run
+- [~] Grid run: moves the stage to each cell and takes it, after a person presses **Take with the microscope**.
+      Run once on the microscope: moves and scans work, but stage error (0.4–1.5 µm) stops it at the first cell
 - [~] `gloptem live`: connects the state log, folder watcher, matching and server. Tested only with a stand-in
 - [~] Detecting tilts from the state log, and recording them as events
 - [~] First microscope session: the checklist is in docs/session_checklist.md. Not done yet
@@ -202,6 +204,7 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 | Reading a microscope file | `read` and `link` in `capture/readers.py` |
 | Whether two images are worth comparing | `search_area` in `matching/choose.py` |
 | Where a pixel lies on the specimen | `place` in `geometry/model.py` |
+| Where the microscope is looking now, on the map | `where_now` in `geometry/model.py`, and `GET /api/live` |
 | Positions from stage readings and matches | `solve` and `predicted_match` in `geometry/solve.py` |
 | A session with known true positions | `simulate` in `simulate/lamella.py` |
 | Deciding what to image next to place an image | `linking_image` in `matching/linking.py` |
@@ -225,7 +228,8 @@ Other areas rely on these. Changing one needs the team's agreement, not just pas
 - The `/api/events` messages: one `StoredRecord` as JSON each, saved ones first, then live ones. Superseded solutions
   are left out of the saved ones
 - `Store` is append-only
-- Only `microscope/autoscript.py` imports AutoScript, and nothing changes the microscope
+- Only `microscope/autoscript.py` imports AutoScript, and nothing changes the microscope, except a grid run that a
+  person starts: stage x and y and STEM images only (`move_stage`, `take_stem_image`, `run_grid` in `pipeline.py`)
 
 ## Package dependencies
 

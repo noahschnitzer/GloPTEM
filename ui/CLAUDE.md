@@ -8,7 +8,7 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/api.ts` | Where the open session's API is: `/api`, or `/api/s/<key>` in a tab. Build every session URL from `useApi()` |
 | `src/Setup.tsx` | The launcher: a start page with two choices, Open and Live acquisition, and tabs for the open sessions. Keep it to two |
 | `src/session.ts` | Connection and session state |
-| `src/Map.tsx` | The map. Handles the wheel itself: two fingers on a trackpad pan, a pinch or a mouse wheel zooms about the pointer. Images pop in as they appear |
+| `src/Map.tsx` | The map. Handles the wheel itself: two fingers on a trackpad pan, a pinch or a mouse wheel zooms about the pointer. + and − zoom about the middle, and the magnifier (Z) zooms to a box dragged on the map. Images pop in as they appear |
 | `src/Replay.tsx` | The timeline along the bottom of the map: two handles choose which images are shown, in the order they were taken, and play moves the right one along. Images outside are left off the map, not counted as hidden |
 | `src/App.tsx` | Page layout, list and details |
 | `src/format.ts` | Turning SI values into text |

@@ -3,6 +3,7 @@
     Velox .emd          images, with EDS and EELS maps placed by the scan they came from
     Velox .mrc + .xml   4D-STEM. Velox writes no stage position or scan size in these
     GMS .dm4, .dm3      images, 4D-STEM, EELS
+    .tif from GloPTEM   images it took itself in a grid run, with their whole record (`write_capture`)
     .ser .emi .tif .mib .hspy .zspy .blo .mrc   pixel sizes only, through RosettaSciIO
 
 A value the file does not hold is left empty and listed in `warnings`; nothing is guessed silently.
@@ -92,6 +93,8 @@ def read(path: Path) -> list[Recording]:
             found = _velox(path)
         elif suffix == ".mrc" and path.with_suffix(".xml").exists():
             found = _velox_4d(path)
+        elif suffix in (".tif", ".tiff") and (about := _captured(path)) is not None:
+            found = _capture(path, about)
         elif suffix in OTHER:
             found = _other(path)
         else:
@@ -519,6 +522,59 @@ def _velox_4d(path: Path) -> list[Recording]:
             warnings=tuple(warnings),
         )
     ]
+
+
+# --- Images GloPTEM took itself ---------------------------------------------------------------------------
+
+CAPTURE = "gloptem capture"  # in the description of a TIFF that `write_capture` saved
+
+
+def write_capture(folder: Path, data: np.ndarray, acquisition: Acquisition, detector: str) -> Path:
+    """Save an image GloPTEM took, with its record, as a TIFF that `read` turns back into that record.
+
+    It appears under its own name only once complete, so a folder watcher never reads half of it.
+    """
+    import tifffile
+
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{acquisition.name}.tif"
+    if path.exists():
+        raise FileExistsError(f"{path.name} is already there")
+    about = {
+        "gloptem": CAPTURE,
+        "detector": detector,
+        "acquisition": acquisition.model_dump(mode="json", exclude={"id", "recorded_at", "source_path"}),
+    }
+    partial = path.with_name(f".{path.name}.part")  # a name the readers skip
+    tifffile.imwrite(partial, np.asarray(data), description=json.dumps(about), metadata=None)
+    partial.replace(path)
+    return path
+
+
+def _captured(path: Path) -> dict | None:
+    """What `write_capture` saved in this TIFF, or None if it is someone else's."""
+    import tifffile
+
+    with tifffile.TiffFile(path) as tif:
+        text = tif.pages.first.description
+    try:
+        about = json.loads(text)
+    except ValueError:
+        return None
+    return about if isinstance(about, dict) and about.get("gloptem") == CAPTURE else None
+
+
+def _capture(path: Path, about: dict) -> list[Recording]:
+    import tifffile
+
+    fields = {**about["acquisition"], "id": _file_id(path, 0), "source_path": str(path.resolve())}
+    acquisition = Acquisition.model_validate(fields)
+
+    def load() -> np.ndarray:  # the page itself: tifffile takes a JSON description for its own and fails
+        with tifffile.TiffFile(path) as tif:
+            return tif.pages.first.asarray()
+
+    return [Recording(acquisition, images={str(about["detector"]): load})]
 
 
 # --- Everything else --------------------------------------------------------------------------------------

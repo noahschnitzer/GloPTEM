@@ -3,10 +3,12 @@
 Like cli.py, this connects the other areas. They do not import it.
 """
 
+import threading
 from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from time import monotonic
@@ -15,7 +17,7 @@ import numpy as np
 import tifffile
 
 from gloptem.capture.past import raw_files
-from gloptem.capture.readers import ReadError, Recording, link, read
+from gloptem.capture.readers import ReadError, Recording, link, read, write_capture
 from gloptem.capture.state import fill
 from gloptem.capture.stitch import stitch
 from gloptem.core import previews
@@ -545,3 +547,171 @@ class Pipeline:
 def _field(r: Recording) -> float:
     a = r.acquisition
     return a.shape[0] * a.pixel_size[0] if a.shape and a.pixel_size else 0.0
+
+
+# --- Taking a grid with the microscope ---------------------------------------------------------------------
+
+SETTLED = 120.0  # seconds, after a cell is saved, for it to be read and placed
+DETECTOR = "HAADF"
+
+
+@dataclass(frozen=True)
+class Scope:
+    """What a grid run needs from the microscope. cli.py makes one from microscope/autoscript.py."""
+
+    read: Callable[[], StateSample]
+    move: Callable[[float, float], None]  # stage x and y, metres; returns once the stage is at rest
+    take: Callable[[int, float, str], tuple[np.ndarray, Acquisition]]  # pixels, dwell, name
+
+
+@dataclass(frozen=True)
+class RunState:
+    """How a grid run is getting on, for the Grid panel."""
+
+    running: bool
+    text: str
+    done: int = 0  # cells taken in this run
+    total: int = 0  # cells this run set out to take
+
+
+Note = Callable[..., None]  # `ActivityLog.add`, handed over to the server's event loop
+
+
+def run_grid(
+    records: Callable[[], list[AnyRecord]],
+    scope: Scope,
+    folder: Path,
+    note: Note,
+    stop: threading.Event,
+    state: Callable[[RunState], None] = lambda s: None,
+    detector: str = DETECTOR,
+    poll: float = 1.0,
+    settled: float = SETTLED,
+) -> str:
+    """Take the cells of the latest grid not yet taken, one by one, and say how the run ended.
+
+    A person started it. For each cell the stage goes where `progress` says, worked out from where the last
+    cell was found, and the image is saved into `folder`, a watched folder, as a TIFF read back like any other
+    file. The next move waits until the cell is placed. The run ends at the first cell found further off
+    than half the overlap, at any error, and when `stop` is set, and is never retried. Moves stay within the
+    grid plus one cell. The stage goes back to where it started, whatever happened.
+    """
+    from gloptem.geometry.grid import SAME_SIZE, progress
+
+    now = records()
+    plan = next((r for r in reversed(now) if isinstance(r, GridPlan)), None)
+    first = progress(now)
+    if plan is None or first is None:
+        return "No grid is planned, or the image it divides is not placed yet."
+    reading = scope.read()
+    if reading.optical_mode != "Stem":
+        return f"The microscope is not in STEM mode ({reading.optical_mode or 'unknown'})."
+    view = reading.scan_field_of_view
+    if view is None or abs(view / plan.field_of_view - 1) > SAME_SIZE:
+        shown = "unknown" if view is None else f"{view * 1e6:.2f} µm"
+        return (
+            f"Set the field of view to {plan.field_of_view * 1e6:.2f} µm, as planned, before starting. "
+            f"It is {shown}."
+        )
+    if reading.stage.x is None or reading.stage.y is None:
+        return "Cannot read the stage position."
+    if any(c.stage is None for c in first.cells):
+        return "There is no stage reading to work out the moves from."
+    aims = np.array([c.stage for c in first.cells if c.stage is not None])
+    low, high = aims.min(axis=0) - plan.field_of_view, aims.max(axis=0) + plan.field_of_view
+    todo = [(c.row, c.column) for c in first.cells if c.state in ("waiting", "off")]
+    if not todo:
+        return "Every cell is taken already."
+
+    start = (reading.stage.x, reading.stage.y)
+    where = lambda key: f"Row {key[0] + 1}, column {key[1] + 1}"  # noqa: E731
+    done, moved, ended, failed = 0, False, "Every cell is taken.", False
+    seconds = len(todo) * plan.pixels**2 * plan.dwell_time
+    note(
+        "microscope",
+        f"Grid run started: {len(todo)} of {len(first.cells)} cells",
+        f"{plan.pixels} pixels at {plan.dwell_time * 1e6:g} µs, about {seconds:.0f} s of scanning",
+    )
+    try:
+        for key in todo:
+            if stop.is_set():
+                ended = "Stopped."
+                break
+            state(RunState(True, f"{where(key)}: moving the stage", done, len(todo)))
+            now = records()
+            cells = progress(now)
+            if cells is None or cells.plan_id != plan.id:
+                ended = "The grid was planned again, so the run stopped."
+                break
+            aim = next(c.stage for c in cells.cells if (c.row, c.column) == key)
+            if aim is None or not (np.all(low <= aim) and np.all(aim <= high)):
+                ended = f"{where(key)} would take the stage outside the grid, so the run stopped."
+                break
+            note("microscope", f"Stage to x {aim[0] * 1e6:.3f} µm, y {aim[1] * 1e6:.3f} µm", where(key))
+            moved = True
+            scope.move(*aim)
+            if stop.is_set():
+                ended = "Stopped."
+                break
+            state(RunState(True, f"{where(key)}: scanning", done, len(todo)))
+            name = f"grid-{plan.id[:8]}-r{key[0] + 1}c{key[1] + 1}-{datetime.now(UTC):%H%M%S}"
+            note("microscope", f"STEM image {name}", f"{detector}, {plan.pixels} pixels")
+            data, acquisition = scope.take(plan.pixels, plan.dwell_time, name)
+            write_capture(folder, data, acquisition, detector)
+            state(RunState(True, f"{where(key)}: placing it", done, len(todo)))
+            placed = _placed(records, name, stop, poll, settled)
+            if placed is None:
+                ended = (
+                    "Stopped."
+                    if stop.is_set()
+                    else f"{name} was saved but not placed within {settled:.0f} s, so the run stopped."
+                )
+                break
+            done += 1
+            after = progress(placed)
+            cell = next((c for c in after.cells if (c.row, c.column) == key), None) if after else None
+            if cell is None or cell.acquisition_id != _named(placed, name):
+                # Not on its cell, so the next move would be aimed blind. Usually it was not matched.
+                ended = (
+                    f"{name} was placed, but not on {where(key)}, so the run stopped. Check it on the map."
+                )
+                failed = True
+                break
+            if cell.state == "off" and cell.offset is not None:
+                off = float(np.hypot(*cell.offset))
+                ended = (
+                    f"{where(key)} landed {off * 1e9:.0f} nm from the plan, more than half the overlap, "
+                    "so the run stopped. Start again to take it again, or plan again."
+                )
+                break
+    except Exception as e:  # a cancelled scan raises too: it is the operator's decision, never retried
+        ended, failed = f"Stopped by an error: {type(e).__name__}: {e}", True
+    finally:
+        if moved:
+            try:
+                scope.move(*start)
+                note("microscope", "Stage back to where the grid run started")
+            except Exception as e:
+                ended, failed = f"{ended} The stage could not be moved back: {type(e).__name__}: {e}", True
+        note("problem" if failed else "microscope", "Grid run ended", ended)
+        state(RunState(False, ended, done, len(todo)))
+    return ended
+
+
+def _named(records: list[AnyRecord], name: str) -> str | None:
+    return next((r.id for r in records if isinstance(r, Acquisition) and r.name == name), None)
+
+
+def _placed(
+    records: Callable[[], list[AnyRecord]], name: str, stop: threading.Event, poll: float, settled: float
+) -> list[AnyRecord] | None:
+    """The records once the image of that name has a place, or None if it has none in time."""
+    deadline = monotonic() + settled
+    while not stop.is_set() and monotonic() < deadline:
+        now = records()
+        image = next((r for r in now if isinstance(r, Acquisition) and r.name == name), None)
+        solution = max((r for r in now if isinstance(r, Solution)), key=lambda s: s.version, default=None)
+        if image and solution and any(p.acquisition_id == image.id for p in solution.placements):
+            return now
+        stop.wait(poll)
+    return None

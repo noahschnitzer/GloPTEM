@@ -187,9 +187,56 @@ longer overlapped; aiming where GloPTEM said kept them within 72 nm, and the one
 A blank cell is matched with nothing and placed by the stage alone. **Stitch** writes the TIFF and draws it on the map.
 Not tried on the microscope yet.
 
+**Automatic run, same branch (G4, stage only):** in a session that logs the microscope, **Take with the microscope**
+runs `run_grid` in `pipeline.py`. It checks STEM mode and that the field of view is the planned one, then for each cell
+still to take moves the stage (`move_stage`) where `progress` says, takes it (`take_stem_image`, HAADF), saves it as a
+TIFF with its record into the watched folder, and waits until the pipeline has placed it. Moves stay within the grid
+plus one cell. It ends at the first cell beyond half the overlap, at any error (a cancelled scan included), on Stop, or
+if the grid is planned again, never retries, and moves the stage back to where it started. Every move and scan goes in
+the activity log. It opens its own AutoScript connection for the run. No beam shift, no backlash approach yet. Tested
+with a fake microscope and the simulator, then once on the microscope.
+
+**First run on the microscope, 2026-12-16, Au, 3 × 3 at 15 %, 4.05 µm cells over an 11.4 µm overview:** the moves
+and scans worked and the stage went back. Two findings:
+
+- The cells were labelled `autoscript`, so they had no calibration, landed 650 µm away and mirrored, and none was
+  matched; the run carried on blind. They are now labelled `Velox`, as AutoScript drives the Velox scan, and a run stops
+  when a cell is not counted on its own cell. Read again as Velox, all nine matched the overview and all 12 neighbour
+  pairs, and stitched without visible seams.
+- **The stage landed 0.4–1.5 µm from where it was sent** for 3.6 µm steps, more than half the overlap (0.32 µm), so
+  every cell counts as too far off. Yet every neighbour pair still overlapped enough to match. With this stage, a run
+  that stops at the first such cell stops at once; see the decision below.
+
+**Where the stage really went (same run, cells placed by matching, worked out in stage coordinates).** The stage
+reported the commanded position to within 20 nm every time; the error is between that reading and the specimen, and it
+is mostly systematic:
+
+| Move | Commanded | Error, three rows | |
+|---|---|---|---|
+| Column 1 → 2, the first after x turns round | −3.59 µm in x | x +879, +844, +857 nm | y −318, −337, −298 nm |
+| Column 2 → 3, x carries on | −3.59 µm in x | x +13, 0, +15 nm | y −472, −447, −424 nm |
+| Back to column 1 of the next row | +7.46 µm x, +3.04 µm y | x −1238, −1337 nm | y +170, +718 nm |
+
+- **Backlash in x of about 0.86 µm** each time x changes direction, the same to ±20 nm.
+- **An x move also moves y by 12.5 % of it:** the real stage axes are turned about 7° from the assumed calibration.
+  Fitting all images against their readings gives 6.5° in this run and 9.0° in the earlier run moved by hand in Velox,
+  with 10–12 % less movement than commanded, which is mostly the backlash.
+- **Without a direction change, moves repeat to about 25 nm.**
+- The shift of the whole grid also holds the overview's own reading error, which depends on how the stage reached it,
+  so it may not repeat from run to run. Not yet known: whether y has backlash, and whether y is turned as x is. The decisions below were made by the owner of
+area 5 for testing on the microscope; the team still has to agree them.
+
+**Still to do for the guided run:**
+
+- The stitched image is only files and a picture in one browser tab. It is not a record, so it is not in the acquisition
+  list, cannot be selected, and leaves the map when the page is reloaded. It needs a record in `core/models.py` (agree its
+  fields first), saved when **Stitch** is pressed, and listed and drawn like an acquisition. Areas 1 and 3, and shared.
+
 ## Decisions for the team
 
 1. Accept the safety rules above, or change them, before G4.
 2. Who owns the grid run, which crosses areas 1 to 5.
 3. The fields of `GridPlan`.
 4. Beam shift, stage or both in the first version.
+5. What ends a run when the stage is off by more than half the overlap but the cell still joins its neighbours:
+   stop, carry on, or move by the error found and take it again.

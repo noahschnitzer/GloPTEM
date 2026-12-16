@@ -18,6 +18,7 @@ A `Recording` holds the `Acquisition` record, functions that load its images, th
 | Velox `.emd` | Metres and radians | UTC | `Scan.ScanArea`, as fractions of the full field |
 | Velox 4D-STEM `.mrc` + `.xml` | None | With time zone | None |
 | Nion Swift `.dm3` | Metres and radians | With time zone, when present | None |
+| GloPTEM's own `.tif` (`write_capture`) | Metres and radians, read at the scan | UTC | None |
 | Others | None | Sometimes | None |
 
 ## Keep

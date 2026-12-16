@@ -177,6 +177,35 @@ export async function stitchGrid(base: string): Promise<Stitched | string> {
   }
 }
 
+/** A grid taken by the microscope (`run_grid` in pipeline.py). available: this session logs the microscope */
+export type GridRun = { available: boolean; running: boolean; text: string; done: number; total: number };
+
+export async function gridRun(base: string): Promise<GridRun | undefined> {
+  try {
+    const response = await fetch(`${base}/grids/run`);
+    return response.ok ? await response.json() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where the microscope is looking now, worked out on the server from the latest stage reading. Metres */
+export type Here = { centre: [number, number]; corners: [number, number][]; field_of_view: number | null; stage: [number, number]; moving: boolean | null; age: number; from_image: string };
+
+/** None until the microscope is logged and an image is placed by matching */
+export async function liveView(base: string): Promise<Here | undefined> {
+  try {
+    const response = await fetch(`${base}/live`);
+    return response.ok ? await response.json() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Start or stop taking the latest grid with the microscope. Why not, if it could not */
+export const startGridRun = (base: string) => post(`${base}/grids/run`, {});
+export const stopGridRun = (base: string) => post(`${base}/grids/run/stop`, {});
+
 /** The cell to take next: the first, row by row, that is not taken or is too far off */
 export const nextCell = (progress?: GridProgress) => progress?.cells.find((c) => c.state === "waiting" || c.state === "off");
 

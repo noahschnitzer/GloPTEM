@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useApi } from "./api";
 import { formatLength } from "./format";
 import type { Acquisition, GridPlan } from "./records";
-import { nextCell, planGrid, searchInBox, stitchGrid, type Box, type CellState, type GridProgress, type Stitched } from "./session";
+import { gridRun, nextCell, planGrid, searchInBox, startGridRun, stitchGrid, stopGridRun, type Box, type CellState, type GridProgress, type GridRun, type Stitched } from "./session";
 
 export type Correlation = {
   pair: string;
@@ -195,7 +195,7 @@ export function Manual({ image, reference, tool, author, onTool }: { image?: Acq
 }
 
 /** Divide the selected image into cells, to image each with more pixels and join them into one wider view. */
-export function Grid({ image, plan, author, tool, onTool, area, onAreaUsed, progress, stageFrom, stitched, onStitched, showStitched, onShowStitched }: { image?: Acquisition; plan?: GridPlan; author: string; tool?: Tool; onTool: (tool?: Tool) => void; area?: Box; onAreaUsed: () => void; progress?: GridProgress; stageFrom?: string; stitched?: Stitched; onStitched: (s: Stitched) => void; showStitched: boolean; onShowStitched: (show: boolean) => void }) {
+export function Grid({ image, plan, author, tool, onTool, area, onAreaUsed, progress, stageFrom, stitched, onStitched, showStitched, onShowStitched, showGrid, onShowGrid }: { image?: Acquisition; plan?: GridPlan; author: string; tool?: Tool; onTool: (tool?: Tool) => void; area?: Box; onAreaUsed: () => void; progress?: GridProgress; stageFrom?: string; stitched?: Stitched; onStitched: (s: Stitched) => void; showStitched: boolean; onShowStitched: (show: boolean) => void; showGrid: boolean; onShowGrid: (show: boolean) => void }) {
   const base = useApi();
   const [grid, setGrid] = useState({ rows: 3, columns: 3, overlap: 15, pixels: 2048, dwell: 2 });
   const [busy, setBusy] = useState(false);
@@ -233,6 +233,7 @@ export function Grid({ image, plan, author, tool, onTool, area, onAreaUsed, prog
           title="Divide all of the image">{shown ? "Plan again" : "Plan grid"}</button>
         <button type="button" disabled={!image || busy} aria-pressed={tool === "area"} onClick={() => onTool(tool === "area" ? undefined : "area")}
           title="Draw a box on the map, and divide only the part of the image inside it">Plan in a box</button>
+        <label title="Draw the grid's cells on the map"><input type="checkbox" checked={showGrid} disabled={!plan} onChange={(e) => onShowGrid(e.target.checked)} /> Show grid</label>
       </div>
       {problem && <small role="alert">{problem}</small>}
       {plan && progress?.plan_id === plan.id && (
@@ -286,6 +287,7 @@ function Run({ plan, progress, stageFrom, stitched, onStitched, showStitched, on
       ) : (
         <small role="status">Every cell is taken.</small>
       )}
+      <Automatic plan={plan} left={count("waiting", "off")} />
       <div className="manual-buttons">
         <button type="button" disabled={joining || count("taken", "joined", "off") === 0} onClick={join}
           title="Join the cells taken so far into one image, from their raw files, where they were found">{joining ? "Stitching…" : stitched ? "Stitch again" : "Stitch"}</button>
@@ -300,6 +302,45 @@ function Run({ plan, progress, stageFrom, stitched, onStitched, showStitched, on
           <label><input type="checkbox" checked={showStitched} onChange={(e) => onShowStitched(e.target.checked)} /> Show on the map</label>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Taking the grid with the microscope, in a session that logs it. A person starts it; Stop ends it. */
+function Automatic({ plan, left }: { plan: GridPlan; left: number }) {
+  const base = useApi();
+  const [run, setRun] = useState<GridRun>();
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    const look = () => void gridRun(base).then((r) => live && setRun(r));
+    look();
+    const timer = setInterval(look, 1500);
+    return () => { live = false; clearInterval(timer); };
+  }, [base]);
+  if (!run?.available) return null;
+  const seconds = left * plan.pixels ** 2 * plan.dwell_time; // scan time alone; moves and flyback add more
+  const start = async () => {
+    const ask = `Take ${left} cell${left === 1 ? "" : "s"} with the microscope? GloPTEM will move the stage in x and y `
+      + `and scan each cell, about ${Math.ceil(seconds)} s of scanning, then put the stage back. `
+      + `The field of view must already be ${formatLength(plan.field_of_view)}. The operator must be present.`;
+    if (!window.confirm(ask)) return;
+    setProblem(await startGridRun(base));
+    setRun(await gridRun(base));
+  };
+  const stop = async () => {
+    setProblem(await stopGridRun(base));
+    setRun(await gridRun(base));
+  };
+  return (
+    <div className="grid-auto" role="group" aria-label="Automatic grid">
+      {run.running ? (
+        <button type="button" className="danger" onClick={stop} title="End the run after the current step. Cancel a scan under way on the microscope">Stop</button>
+      ) : (
+        <button type="button" disabled={left === 0} onClick={start} title="Move the stage to each cell still to take and scan it">Take with the microscope</button>
+      )}
+      {run.text && <small role="status">{run.running && run.total ? `${run.done} of ${run.total}. ` : ""}{run.text}</small>}
+      {problem && <small role="alert">{problem}</small>}
     </div>
   );
 }

@@ -419,3 +419,38 @@ def test_a_box_drawn_on_the_map_is_the_part_of_the_image_divided():
         region_in(parent, ((5e-6, -1e-6), (6e-6, -2e-6)), placed)
     with pytest.raises(ValueError, match="no place"):
         region_in(parent, ((2e-6, -1e-6), (4e-6, -3e-6)), None)
+
+
+def test_the_microscope_is_drawn_where_the_stage_reading_puts_it_through_the_latest_matched_image():
+    from datetime import timedelta
+
+    from gloptem.core.models import StateSample
+    from gloptem.geometry.model import where_now
+
+    sim = simulate(TRIP, np.random.default_rng(3))
+    solution = solve(sim.records)
+    given = [*sim.records, solution]
+    assert where_now(given) is None  # no stage reading yet
+    placed = {p.acquisition_id: p for p in solution.placements if p.support != "predicted"}
+    images = [r for r in given if isinstance(r, Acquisition) and r.id in placed]
+    last = max(images, key=lambda a: a.time_start)
+    reading = StateSample(
+        time=last.time_start,
+        stage=last.stage,
+        optics=last.optics,
+        stage_moving=False,
+        scan_field_of_view=2e-6,
+    )
+    here = where_now([*given, reading], now=last.time_start + timedelta(seconds=4))
+    assert here is not None and here.from_image == last.name and here.age == pytest.approx(4)
+    assert here.centre == pytest.approx(
+        placed[last.id].position, abs=1e-12
+    )  # its own reading: where it was put
+    sides = np.linalg.norm(np.diff(np.array([*here.corners, here.corners[0]]), axis=0), axis=1)
+    assert sides == pytest.approx([2e-6] * 4)
+
+    moved = reading.model_copy(update={"stage": last.stage.model_copy(update={"x": last.stage.x + 1e-6})})
+    there = where_now([*given, reading, moved])
+    chart = stage_to_map(given, last.id)
+    assert there is not None and chart is not None
+    assert there.centre == pytest.approx(chart @ (last.stage.x + 1e-6, last.stage.y, 1), abs=1e-12)

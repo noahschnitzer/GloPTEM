@@ -10,10 +10,11 @@ from gloptem.core.models import GloptemRecord
 from gloptem.core.store import Store
 
 
-def serve(store: Store, port: int, source=None, session: Path | None = None, watched=()) -> None:
+def serve(store: Store, port: int, source=None, session: Path | None = None, watched=(), run=None) -> None:
     import uvicorn
 
     from gloptem.geometry.grid import plan_grid, progress
+    from gloptem.geometry.model import where_now
     from gloptem.geometry.solve import match_by_hand
     from gloptem.pipeline import focus_view, match_in_box, raw_image, resolve, stitch_grid
     from gloptem.server.app import STATIC, create_app
@@ -35,11 +36,34 @@ def serve(store: Store, port: int, source=None, session: Path | None = None, wat
             plan_grid,
             progress,
             stitch_grid,
+            run,
+            where_now,
         ),
         host="127.0.0.1",
         port=port,
         log_level="warning",
     )
+
+
+def grid_runner(host: str, port: int):
+    """A grid run on the microscope at host, for the Grid panel's Start button. It connects only for the run.
+
+    Only a person starts it. It moves the stage in x and y and takes STEM images; nothing else.
+    """
+
+    def run(records, folder, note, stop, state) -> str:
+        from gloptem.microscope.autoscript import connect, move_stage, read_state, take_stem_image
+        from gloptem.pipeline import DETECTOR, Scope, run_grid
+
+        with connect(host, port) as microscope:
+            scope = Scope(
+                read=lambda: read_state(microscope),
+                move=lambda x, y: move_stage(microscope, x, y),
+                take=lambda pixels, dwell, name: take_stem_image(microscope, DETECTOR, pixels, dwell, name),
+            )
+            return run_grid(records, scope, folder, note, stop, state)
+
+    return run
 
 
 def demo(args: argparse.Namespace) -> None:
@@ -466,7 +490,14 @@ def live(args: argparse.Namespace) -> None:
         sys.exit(str(e))
     print(f"{'Continuing' if resuming else 'Starting'} {args.session}. Press Ctrl+C to stop.")
     try:
-        serve(store, args.port, source, args.session, args.watch)
+        serve(
+            store,
+            args.port,
+            source,
+            args.session,
+            args.watch,
+            grid_runner(args.host, args.microscope_port) if args.host else None,
+        )
     finally:
         store.close()
 
@@ -584,6 +615,7 @@ def setup(args: argparse.Namespace) -> None:
 
     from gloptem.capture import past
     from gloptem.geometry.grid import plan_grid, progress
+    from gloptem.geometry.model import where_now
     from gloptem.geometry.solve import match_by_hand
     from gloptem.pipeline import focus_view, match_in_box, raw_image, resolve, stitch_grid
     from gloptem.server.app import STATIC
@@ -606,6 +638,8 @@ def setup(args: argparse.Namespace) -> None:
             grid=plan_grid,
             progress=progress,
             stitched=stitch_grid,
+            runner=grid_runner,
+            live=where_now,
         ),
         host="127.0.0.1",
         port=args.port,
