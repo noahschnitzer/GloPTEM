@@ -31,6 +31,9 @@ export interface Preview {
   levels?: Levels;
 }
 
+export const previewUrl = (id: string, detector: string): string =>
+  `/api/acquisitions/${encodeURIComponent(id)}/preview?detector=${encodeURIComponent(detector)}`;
+
 /** Loaded images by "id/detector", each fetched once (server/CLAUDE.md, Previews). */
 export function usePreviewImages(wanted: string[]): Map<string, Preview> {
   const [images, setImages] = useState(new Map<string, Preview>());
@@ -41,7 +44,7 @@ export function usePreviewImages(wanted: string[]): Map<string, Preview> {
       if (requested.current.has(path)) continue;
       requested.current.add(path);
       const [id, detector] = path.split("/");
-      fetch(`/api/acquisitions/${encodeURIComponent(id!)}/preview?detector=${encodeURIComponent(detector!)}&levels=true`)
+      fetch(previewUrl(id!, detector!) + "&levels=true")
         .then(async (r) => {
           if (!r.ok) throw new Error(String(r.status));
           const header = r.headers.get("X-Levels");
