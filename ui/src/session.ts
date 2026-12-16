@@ -117,6 +117,10 @@ export const placeByHand = (base: string, image: string, on: string, position: [
 export const searchInBox = (base: string, image: string, box: [[number, number], [number, number]] | null, author: string) =>
   post(`${base}/searches`, { acquisition_id: image, box, author: author || "Operator" });
 
+/** Save a comment, about an image or about the session. It comes back as a note. */
+export const comment = (base: string, text: string, image: string | undefined, author: string) =>
+  post(`${base}/notes`, { text, acquisition_id: image, author: author || "Operator" });
+
 async function post(url: string, body: object): Promise<string | undefined> {
   try {
     const response = await fetch(url, {

@@ -24,6 +24,7 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/stacks.ts` | Which unmatched images lie in which wider one |
 | `src/Fan.tsx` | Their decks on the map, and the fan a deck opens into |
 | `src/Focus.tsx` | The Focus panel, over the map's images. Asks and answers in stage coordinates, using `to_map` from the server |
+| `src/Viewer.tsx` | One image over the map, with its FFT, metadata and comments as cards |
 | `src/Log.tsx` | The Log tab: what is running, and the history from `/api/log`, asked for only while it is shown |
 | `src/Export.tsx` | The Export menu in the header. A download link to `/api/export`; the server builds the file |
 | `src/Corrections.tsx` | How far matching moved each image from the stage reading, over time |
@@ -33,6 +34,8 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 
 - **Never edit `records.ts` by hand.** Change `models.py`, following
   [core/CLAUDE.md](../src/gloptem/core/CLAUDE.md), then run `npm run types`. This needs the project's `.venv`.
+- **A click that selects an image goes through `tap` in `App.tsx`**, so that a second click opens it. Selecting moves the list, so
+  the browser's own double click would land on something else, such as Remove.
 - **No geometry in the browser.** Draw the transforms in the solution and send back what the user did. If a
   position looks wrong, fix it in the backend, not with an offset or a sign change here.
 - **Values stay in SI until they are shown.** Use `format.ts` for text. `Map.tsx` alone draws in micrometres.

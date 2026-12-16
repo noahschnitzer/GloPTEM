@@ -24,7 +24,7 @@ from starlette.types import Receive, Scope, Send
 
 from gloptem.core import bundle
 from gloptem.core.store import Store
-from gloptem.server.app import LOCAL, STATIC, ByHand, Focus, Resolve, Search, Source, create_app
+from gloptem.server.app import LOCAL, STATIC, ByHand, Focus, Raw, Resolve, Search, Source, create_app
 from gloptem.server.dialog import Dialog, What
 from gloptem.server.dialog import kind as dialog_kind
 
@@ -179,6 +179,7 @@ def create_setup_app(
     by_hand: ByHand | None = None,
     past: Past | None = None,
     search: Search | None = None,
+    raw: Raw | None = None,
     windows: bool = False,
 ) -> FastAPI:
     """windows: choose files in the computer's own window. Only right if this runs where the person is."""
@@ -238,7 +239,15 @@ def create_setup_app(
                     store, source = prepare(args)
                 opening.callback(store.close)
                 inner = create_app(
-                    store, source, folder, focus, resolve, by_hand, list(map(Path, settings.watch)), search
+                    store,
+                    source,
+                    folder,
+                    focus,
+                    resolve,
+                    by_hand,
+                    list(map(Path, settings.watch)),
+                    search,
+                    raw,
                 )
                 if settings.mode != "view":
                     temporary = folder / f".{uuid4().hex}.tmp"

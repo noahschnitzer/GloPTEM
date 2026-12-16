@@ -229,7 +229,8 @@ class Teller:
             return entry(kind, r.detail or r.kind.capitalize(), "" if r.kind == "error" else r.kind)
         if isinstance(r, Note):
             about = [r.acquisition_id] if r.acquisition_id else []
-            return entry("decision", r.text, f"note by {r.author}", *about)
+            on = f" on {self._name(about[0])}" if about else ""
+            return entry("decision", r.text, f"comment by {r.author}{on}", *about)
         if isinstance(r, Solution):
             return self._solution(r)
         return self._reading(r)

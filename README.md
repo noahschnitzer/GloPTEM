@@ -66,6 +66,17 @@ again** to start afresh. The folder may have been moved or renamed. `gloptem imp
 To have it found next time, open **Export** in the header and choose **Save beside the data**. This adds one small file
 to the folder of the raw files, and never changes or replaces a file there.
 
+## Look at one image
+
+Double-click an image anywhere, on the map or in a list, or press **Open** in its details. Four cards open over the map: the
+image, its FFT, its metadata and comments on it. **Double-click a card** to fill the view with it, and again to get the others
+back. Scroll to zoom, drag to move, and use the sliders for contrast and brightness; **Reset** undoes all of it. Point at a
+spot in the FFT to read its spacing. Selecting another image shows that one instead. Escape or **← Map** goes back.
+
+The image and the FFT use the full resolution of the raw file if it can be found, and otherwise the reduced picture, whose FFT
+reaches less far. The image is turned as it was recorded, not as on the map. Comments cannot be edited or deleted; they are
+saved with the session, and go into the log and exports.
+
 ## Log
 
 The **Log** tab shows what is running now, then everything that has happened, newest first: files, comparisons and why they

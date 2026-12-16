@@ -23,6 +23,8 @@ It saves records and passes them to browsers. Geometry, matching and microscope 
 | `GET /api/levels` | `{"id/detector": range and detector settings}`, for a shared contrast scale without the pictures |
 | `GET /api/acquisitions/{id}/preview` | Greyscale PNG from the first detector, or 404 |
 | `...?detector=BF-S` | The same for another detector |
+| `GET /api/acquisitions/{id}/image?detector=` | Full resolution from the raw file, up to 4096 pixels. 404 if that is not here |
+| `GET /api/acquisitions/{id}/fft?detector=` | Fourier transform (`core/spectrum.py`), from the raw file or else the preview. `bounds` in `X-Levels` are in cycles per metre |
 
 A preview covers exactly the area of its image, whatever its size in pixels. **Stretch it over the image's corners; do
 not use its own size as a scale.** Parts that were never scanned are transparent. 4D-STEM scans and EDS or EELS maps have
@@ -54,6 +56,10 @@ is `View` in `focus/view.py`, in metres. `left`, `bottom` and `width` are in map
 `POST /api/setup/choose` shows the computer's own window (`dialog.py`) and answers once the person has chosen. `dialog` in
 `GET /api/setup/sessions` says which windows there are. Without any, the page lists folders from `/api/setup/folders`. Browser
 tests run with `--no-windows`, so that none opens.
+
+## Comments
+
+`POST /api/notes` with `text`, `author` and an optional `acquisition_id` saves a `Note`. Nothing is placed again.
 
 ## Log
 

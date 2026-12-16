@@ -1,21 +1,24 @@
 """Web server: sends the browser every saved record, then new ones as they arrive."""
 
 import asyncio
+import json
 import os
 import tempfile
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import numpy as np
 from fastapi import Body, FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import Field
+from pydantic import Field, StringConstraints
 from starlette.background import BackgroundTask
 
 from gloptem.core import bundle, previews
@@ -28,10 +31,12 @@ from gloptem.core.models import (
     Match,
     MatchDecision,
     Model,
+    Note,
     Solution,
     StoredRecord,
     Vec2,
 )
+from gloptem.core.spectrum import spectrum
 from gloptem.core.store import Store
 
 STATIC = Path(__file__).parent / "static"
@@ -123,6 +128,7 @@ Focus = Callable[..., Any]  # `view` in focus/view.py, passed in because the are
 Resolve = Callable[[list[AnyRecord]], Solution | None]  # `resolve` in pipeline.py
 ByHand = Callable[..., Match | None]  # `match_by_hand` in geometry/solve.py
 Search = Callable[..., Match | str]  # `match_in_box` in pipeline.py: the match, or why there is none
+Raw = Callable[..., np.ndarray | None]  # `raw_image` in pipeline.py: None if the raw file is not here
 Decision = Annotated[ImageDecision | MatchDecision, Body(discriminator="type")]
 
 
@@ -144,6 +150,14 @@ def replaced(records: list[AnyRecord], child_id: str, author: str) -> list[Match
         for r in records
         if isinstance(r, Match) and r.child_id == child_id and decided.get(r.id, True)
     ]
+
+
+class Comment(Model):
+    """What a person wrote, about one image or about the session."""
+
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    acquisition_id: str | None = None
+    author: str
 
 
 class HandPlacement(Model):
@@ -168,6 +182,7 @@ def create_app(
     by_hand: ByHand | None = None,
     watched: Sequence[Path] = (),
     search: Search | None = None,
+    raw: Raw | None = None,
 ) -> FastAPI:
     """session: the folder to serve previews from. Without it there are none. watched: where raw files are."""
     hub = Hub(store, ActivityLog(session))
@@ -299,6 +314,21 @@ def create_app(
                 *earlier, found, MatchDecision(match_id=found.id, accepted=True, author=wanted.author)
             )
 
+    @app.post("/api/notes")
+    async def comment(request: Request, wanted: Comment) -> None:
+        """Save a comment. It comes back to every browser as a Note record."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        if wanted.acquisition_id is not None:
+            acquisition(wanted.acquisition_id)
+        hub.publish(Note(time=datetime.now(UTC), **wanted.model_dump()))
+
+    def acquisition(acquisition_id: str) -> Acquisition:
+        for r in hub.records():
+            if isinstance(r, Acquisition) and r.id == acquisition_id:
+                return r
+        raise HTTPException(404, "Not in this session.")
+
     @app.get("/api/focus")
     async def focus_view(
         leave_out: Annotated[list[str], Query()] = [],  # noqa: B006
@@ -384,6 +414,43 @@ def create_app(
                 path.with_suffix(".levels"), media_type="image/png", headers={"X-Levels": info}
             )
         return FileResponse(path, media_type="image/png")
+
+    def picture(data: bytes, levels: dict) -> Response:
+        return Response(data, media_type="image/png", headers={"X-Levels": json.dumps(levels)})
+
+    @app.get("/api/acquisitions/{acquisition_id}/image")
+    async def full_image(acquisition_id: str, detector: str) -> Response:
+        """The image at its own resolution, from the raw file. 404 if that is not here; use the preview."""
+        a = acquisition(acquisition_id)
+        found = session and raw and await asyncio.to_thread(raw, a, session, watched, detector)
+        if not isinstance(found, np.ndarray):
+            raise HTTPException(404, "The raw file is not here.")
+        return picture(*await asyncio.to_thread(previews.full, found))
+
+    @app.get("/api/acquisitions/{acquisition_id}/fft")
+    async def fft(acquisition_id: str, detector: str) -> Response:
+        """Its Fourier transform (core/spectrum.py), from the raw file, or from the preview without one."""
+        a = acquisition(acquisition_id)
+
+        def make() -> tuple[bytes, dict] | None:
+            image, pixel = raw(a, session, watched, detector) if session and raw else None, a.pixel_size
+            source = "raw"
+            if image is None:
+                path = previews.detectors(session, a.id).get(detector) if session else None
+                if path is None:
+                    return None
+                image, source = previews.load(path), "preview"
+                if a.shape and pixel:  # each pixel of a preview spans more of the specimen
+                    pixel = tuple(
+                        p * n / m for p, n, m in zip(pixel, a.shape, image.shape[::-1], strict=True)
+                    )
+            data, levels = spectrum(image, pixel)
+            return data, levels | {"source": source, "scaled": pixel is not None}
+
+        made = await asyncio.to_thread(make)
+        if made is None:
+            raise HTTPException(404, "There is no picture to transform.")
+        return picture(*made)
 
     if STATIC.is_dir():
         app.mount("/", StaticFiles(directory=STATIC, html=True))

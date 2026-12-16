@@ -5,7 +5,7 @@ Like cli.py, this connects the other areas. They do not import it.
 
 from bisect import bisect_left
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -13,6 +13,7 @@ from time import monotonic
 
 import numpy as np
 
+from gloptem.capture.past import raw_files
 from gloptem.capture.readers import ReadError, Recording, link, read
 from gloptem.capture.state import fill
 from gloptem.core import previews
@@ -130,6 +131,23 @@ def match_in_box(
     found = to_record(attempt, parent.id, child_id)
     assert found is not None
     return found
+
+
+def raw_image(a: Acquisition, session: Path, watched: Sequence[Path], detector: str) -> np.ndarray | None:
+    """One detector's image from the raw file, named as its preview is. None if the file is not here.
+
+    A file that has moved is looked for by name in the folders this session watches.
+    """
+    own = session / (a.source_path or "")  # an absolute path stays as it is
+    for path in [own] if own.is_file() else raw_files([a], [f for f in watched if f.is_dir()]):
+        try:
+            images = next((r.images for r in read(path) if r.acquisition.id == a.id), {})
+            for name, load in images.items():
+                if previews.safe(name) == detector:
+                    return np.asarray(load(), float)
+        except (ReadError, OSError):
+            continue
+    return None
 
 
 def resolve(records: list[AnyRecord]) -> Solution | None:
