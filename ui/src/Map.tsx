@@ -383,6 +383,7 @@ interface Props {
   registering?: Registering;
   /** Gather unmatched images into stacks */
   stacking: boolean;
+  packing: boolean; // close images of a similar size share one circle
   author: string;
   /** Chosen in the Registration tab: what a drag on the map does to the selected image */
   tool?: Tool;
@@ -416,7 +417,7 @@ const CELL_COLOURS: Record<CellState["state"], [number, number, number, number]>
   off: [235, 90, 70, 255],
 };
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, onTap, signals, hidden, backdrop, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author, tool, onTool, onArea, onMenu, parentOf, nav, grid, progress, stitched, scope }: Props) {
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, onTap, signals, hidden, backdrop, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, packing, author, tool, onTool, onArea, onMenu, parentOf, nav, grid, progress, stitched, scope }: Props) {
   const base = useApi();
   const box = useRef<HTMLDivElement>(null);
   const pointer = useRef<Point | undefined>(undefined); // where the pointer is on the map, in micrometres
@@ -601,7 +602,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   });
   // The selected image, and images being registered, always stay out of circles.
   const loose = new Set([selected, registering?.child, registering?.parent].filter((id): id is string => !!id));
-  const packs = view ? pack(members, scale, loose) : [];
+  const packs = view && packing ? pack(members, scale, loose) : [];
   const working = registering && !registering.outcome ? registering.child : undefined;
   const pulse = usePulse(!!working);
   const isChild = (i: Item) => i.acquisition.id === registering?.child;

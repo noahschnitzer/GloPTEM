@@ -85,6 +85,16 @@ test("the selected image is never packed", async ({ page }) => {
   await expect(page.getByRole("button", { name: new RegExp(`packed here: .*\\b${name}\\b`) })).toHaveCount(0);
 });
 
+test("turning circles off shows every packed image on its own, and G turns them back on", async ({ page }) => {
+  const packs = page.getByRole("button", { name: /images packed here/ });
+  await expect(packs.first()).toBeVisible();
+  await page.getByLabel("Gather into circles", { exact: true }).uncheck();
+  await expect(packs).toHaveCount(0);
+  await page.getByLabel("Gather into circles", { exact: true }).blur(); // keys go to the map, not the checkbox
+  await page.keyboard.press("g");
+  await expect(packs.first()).toBeVisible();
+});
+
 test("the coverage and match toggles leave no errors", async ({ page }) => {
   const errors: string[] = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
