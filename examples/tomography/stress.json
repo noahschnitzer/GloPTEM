@@ -1,0 +1,242 @@
+[
+  {
+    "seed": 410,
+    "case": "standard",
+    "rms_voxels": 0.046788409152620905,
+    "score": 0.9994288715374574,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 410,
+    "case": "noisy",
+    "rms_voxels": 0.02052510098819623,
+    "score": 0.9412071411295466,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 410,
+    "case": "limited tilt",
+    "rms_voxels": 0.10852205250719817,
+    "score": 0.9926916541013,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 410,
+    "case": "large rotation",
+    "rms_voxels": 0.03627368526424892,
+    "score": 0.9991006046212171,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 410,
+    "case": "unrelated",
+    "rms_voxels": null,
+    "score": 0.00023103206082854732,
+    "accurate": false,
+    "passed": false
+  },
+  {
+    "seed": 411,
+    "case": "standard",
+    "rms_voxels": 0.04012398976508926,
+    "score": 0.999608228501199,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 411,
+    "case": "noisy",
+    "rms_voxels": 0.04003385163706441,
+    "score": 0.91939233442681,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 411,
+    "case": "limited tilt",
+    "rms_voxels": 0.052108401523433524,
+    "score": 0.9935611230835606,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 411,
+    "case": "large rotation",
+    "rms_voxels": 0.8470998072711794,
+    "score": 0.9034921760024063,
+    "accurate": true,
+    "passed": false
+  },
+  {
+    "seed": 411,
+    "case": "unrelated",
+    "rms_voxels": null,
+    "score": 0.00016976555643495172,
+    "accurate": false,
+    "passed": false
+  },
+  {
+    "seed": 412,
+    "case": "standard",
+    "rms_voxels": 0.02497981759671103,
+    "score": 0.999734346435093,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 412,
+    "case": "noisy",
+    "rms_voxels": 0.05815071987832065,
+    "score": 0.980646939998245,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 412,
+    "case": "limited tilt",
+    "rms_voxels": 0.07047791453781227,
+    "score": 0.9950454815414562,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 412,
+    "case": "large rotation",
+    "rms_voxels": 0.04225953395242925,
+    "score": 0.9989646497409045,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 412,
+    "case": "unrelated",
+    "rms_voxels": null,
+    "score": 0.0003428282035660399,
+    "accurate": false,
+    "passed": false
+  },
+  {
+    "seed": 413,
+    "case": "standard",
+    "rms_voxels": 0.040791254487965806,
+    "score": 0.9996185878771194,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 413,
+    "case": "noisy",
+    "rms_voxels": 0.07125803824812808,
+    "score": 0.9597994076191791,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 413,
+    "case": "limited tilt",
+    "rms_voxels": 0.055534711461391224,
+    "score": 0.9926742865107931,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 413,
+    "case": "large rotation",
+    "rms_voxels": 0.038820984508310834,
+    "score": 0.9994387379857719,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 413,
+    "case": "unrelated",
+    "rms_voxels": null,
+    "score": 0.00026824575014281176,
+    "accurate": false,
+    "passed": false
+  },
+  {
+    "seed": 414,
+    "case": "standard",
+    "rms_voxels": 0.021537806660389888,
+    "score": 0.9993558102288254,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 414,
+    "case": "noisy",
+    "rms_voxels": 0.04098242793964442,
+    "score": 0.9691138389030265,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 414,
+    "case": "limited tilt",
+    "rms_voxels": 0.0955708418529922,
+    "score": 0.9912807559708458,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 414,
+    "case": "large rotation",
+    "rms_voxels": 0.023392453439180342,
+    "score": 0.9992954255070471,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 414,
+    "case": "unrelated",
+    "rms_voxels": null,
+    "score": 0.00011579476935917664,
+    "accurate": false,
+    "passed": false
+  },
+  {
+    "seed": 415,
+    "case": "standard",
+    "rms_voxels": 0.07422758021341375,
+    "score": 0.9995767903547281,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 415,
+    "case": "noisy",
+    "rms_voxels": 0.045103553357415616,
+    "score": 0.9266958408151568,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 415,
+    "case": "limited tilt",
+    "rms_voxels": 0.12071199247188745,
+    "score": 0.9897117613821945,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 415,
+    "case": "large rotation",
+    "rms_voxels": 0.06031950486222214,
+    "score": 0.9994036232468685,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 415,
+    "case": "unrelated",
+    "rms_voxels": null,
+    "score": 0.00023419260067183991,
+    "accurate": false,
+    "passed": false
+  }
+]

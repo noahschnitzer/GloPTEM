@@ -1,0 +1,200 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GloPTEM · Volume review</title>
+<style>
+*{box-sizing:border-box}
+body{background:#0c121a;color:#ecf2f9;font:14px system-ui;margin:0;--mint:#75ebc7;--dim:#a3b3c5;--line:#293642}
+main{max-width:1550px;margin:auto;padding:0 3vw 30px}
+header,.row{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+header{padding:18px 0;border-bottom:1px solid var(--line)}
+strong{color:var(--mint);font-size:18px;letter-spacing:-.6px}
+header span{color:var(--dim)}
+h1{font-size:25px;letter-spacing:-.7px;font-weight:590}
+select,button{background:#172330;color:inherit;border:1px solid #35465a;padding:7px 10px;border-radius:7px;cursor:pointer}
+.push{margin-left:auto}
+#layout{display:grid;grid-template-columns:minmax(0,1fr) 285px;gap:20px}
+section,aside,article{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#121c27}
+section .row,article .row,aside .row{padding:12px 15px}
+#volume{display:block;width:100%;background:#080f16;touch-action:none;cursor:grab}
+small,p{font-size:13px;color:var(--dim)}
+input{accent-color:var(--mint);vertical-align:middle;max-width:100%}
+#fields{max-height:490px;overflow:auto}
+#fields button{width:100%;text-align:left;border:0;border-radius:0;display:flex;justify-content:space-between;gap:8px;background:transparent;overflow-wrap:anywhere;padding:8px 14px;font:13px system-ui}
+#fields button:hover{background:#202e3f}
+#fields button[aria-pressed=true]{background:#1c403e;color:var(--mint);box-shadow:inset 3px 0 var(--mint)}
+#fields span{font-variant-numeric:tabular-nums}
+.warn{color:#ffbd76}
+aside p{margin:12px 15px;line-height:1.5}
+#slices{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+article canvas{width:100%;display:block;object-fit:fill;background:#080f16;height:clamp(150px,19vw,300px)}
+article input{min-width:0;flex:1}
+#stats{font-variant-numeric:tabular-nums;color:var(--mint)}
+@media(max-width:850px){#layout{grid-template-columns:1fr}#fields{max-height:145px}#slices{grid-template-columns:1fr}article canvas{height:auto}}
+</style>
+<main>
+<header><strong>GloPTEM</strong><span>3D registration review</span><span id="summary" class="push"></span></header>
+<div class="row"><h1 id="title"></h1><label class="push">Placement
+<select id="method"><option value="phase">Phase correlation</option><option value="coarse">Translation only</option><option value="rigid" selected>Rigid refinement</option></select></label></div>
+<div id="layout">
+<section>
+<canvas id="volume" width="1000" height="525" aria-label="Rotatable maximum intensity projection"></canvas>
+<div class="row"><small>Drag to rotate · scroll to zoom</small><label class="push">Threshold <input id="cut" type="range" min="70" max="250" value="193"></label><label><input id="all" type="checkbox" checked> All placements</label><button id="reset">Reset view</button></div>
+</section>
+<aside><div class="row"><b>Fields</b><small class="push">Rigid ML score</small></div><div id="fields"></div>
+<p>Scores trained on simulations. Orange fields need review. Verify alignment before use.</p></aside>
+</div>
+<div class="row"><h2 id="field"></h2><span id="stats"></span><label class="push">Reference <input type="range" id="mix" value="50"> Field</label></div>
+<div id="slices"></div>
+<p>Orthogonal slices in the selected field’s frame. Reference samples use the chosen placement. Preview intensities are scaled independently.</p>
+</main>
+<script type="application/json" id="volume-data">__VOLUME_DATA__</script>
+<script>
+const $=id=>document.getElementById(id);
+const {title,reference:r,fields}=JSON.parse($("volume-data").textContent);
+$("title").textContent=title;
+const single=!fields.length;
+if(single){
+ $("summary").textContent=r.shape.slice().reverse().join(" × ")+" preview voxels";
+ document.querySelector("aside").hidden=true;
+ $("layout").style.gridTemplateColumns="1fr";
+ for(const id of ["all","method","mix"])$(id).parentElement.hidden=true;
+ document.querySelector("header span").textContent="3D volume";
+ document.querySelector("#slices + p").textContent="Orthogonal slices of the reference preview.";
+}else $("summary").textContent=fields.filter(f=>f.passed).length+" / "+fields.length+" pass rigid checks";
+const decode=g=>g.data??=Uint8Array.from(atob(g.bytes),c=>c.charCodeAt(0));
+const data=decode(r), [D,H,W]=r.shape;
+const canvas=$("volume"), ctx=canvas.getContext("2d");
+const side=Math.hypot(...r.shape.map((n,i)=>n*r.pitch[i]));
+const transform=(m,p)=>m.slice(0,3).map(row=>row[3]+row[0]*p[0]+row[1]*p[1]+row[2]*p[2]);
+const corners=shape=>Array.from({length:8},(_,k)=>shape.map((n,i)=>k&(1<<i)?n-1:0));
+let selected=0, yaw=.44, tilt=.52, zoom=1, targets=[];
+const mip=document.createElement("canvas");
+mip.width=500;mip.height=263;
+const mctx=mip.getContext("2d");
+function draw(){
+ const a=Math.cos(yaw),b=Math.sin(yaw),c=Math.cos(tilt),d=Math.sin(tilt);
+ const scale=490*zoom/side;
+ // Orthographic projection in calibrated physical space. Keep Z vertical when looking edge on.
+ const u=[0,b*r.pitch[1]*scale,a*r.pitch[2]*scale];
+ const v=[-d*r.pitch[0]*scale,a*c*r.pitch[1]*scale,-b*c*r.pitch[2]*scale];
+ const dot=(axis,z,y,x)=>axis[0]*z+axis[1]*y+axis[2]*x;
+ const left=500-dot(u,(D-1)/2,(H-1)/2,(W-1)/2);
+ const top=262-dot(v,(D-1)/2,(H-1)/2,(W-1)/2);
+ const point=([z,y,x])=>[left+dot(u,z,y,x),top+dot(v,z,y,x)];
+ const cut=+$("cut").value;
+ const buffer=mctx.createImageData(500,263),px=buffer.data;
+ const radius=Math.min(5,Math.max(1,Math.round(scale*Math.min(...r.pitch)/4)));
+ let i=0;
+ for(let z=0;z<D;z++) for(let y=0;y<H;y++){
+   const x0=left+u[1]*y, y0=top+v[0]*z+v[1]*y;
+   for(let x=0;x<W;x++,i++){
+    if(data[i]<=cut) continue;
+    const sx=Math.floor((x0+u[2]*x)/2),sy=Math.floor((y0+v[2]*x)/2);
+    const level=195*(data[i]-cut)/(255-cut);
+    for(let j=Math.max(0,sy-radius);j<=Math.min(262,sy+radius);j++)
+     for(let k=Math.max(0,sx-radius);k<=Math.min(499,sx+radius);k++){
+      const t=4*(500*j+k);
+      if(px[t+3]<level){px[t]=163;px[t+1]=198;px[t+2]=223;px[t+3]=level}
+     }
+   }
+ }
+ mctx.putImageData(buffer,0,0);ctx.clearRect(0,0,1000,525);ctx.drawImage(mip,0,0,1000,525);
+ function box(ps,colour,width){
+   const pts=ps.map(point);
+   ctx.strokeStyle=colour;ctx.lineWidth=width;ctx.beginPath();
+   pts.forEach(([x,y],i)=>{for(const bit of [1,2,4]) if(!(i&bit)){ctx.moveTo(x,y);ctx.lineTo(...pts[i|bit])}});
+   ctx.stroke();
+ }
+ box(corners(r.shape),"#829db880",1.3);
+ targets=[];
+ if(single)return;
+ function field(f,i){
+   const m=f.methods[$("method").value],active=i===selected;
+   const colour=f.passed?(active?"#7affd6":"#73d9fc88"):"#ffb465";
+   box(corners(f.image.shape).map(p=>transform(m,p)),colour,active?3:1.3);
+   const [x,y]=point(transform(m,f.image.shape.map(n=>(n-1)/2)));
+   targets.push({x,y,i});
+   if(active){
+    ctx.font="bold 16px system-ui";ctx.fillStyle="#07171e";ctx.fillRect(x-16,y-14,32,26);
+    ctx.fillStyle=colour;ctx.textAlign="center";ctx.fillText(i+1,x,y+5);
+   }
+ }
+ if($("all").checked)fields.forEach((f,i)=>{if(i!==selected)field(f,i)});
+ field(fields[selected],selected);
+}
+function sample([z,y,x]){
+ if(z<0||y<0||x<0||z>D-1||y>H-1||x>W-1)return null;
+ const k=Math.floor(z),j=Math.floor(y),i=Math.floor(x);
+ const line=(d,h)=>{
+    const t=(Math.min(d,D-1)*H+Math.min(h,H-1))*W;
+    return data[t+i]*(1-x+i)+data[t+Math.min(i+1,W-1)]*(x-i);
+ };
+ const plane=d=>line(d,j)*(1-y+j)+line(d,j+1)*(y-j);
+ return plane(k)*(1-z+k)+plane(k+1)*(z-k);
+}
+const planes=["XY","XZ","YZ"].map((label,axis)=>{
+ const el=document.createElement("article");
+ el.innerHTML='<div class="row"><b>'+label+'</b><input type="range" aria-label="'+label+' slice" min="0"><small></small></div><canvas></canvas>';
+ $("slices").append(el);
+ const slider=el.querySelector("input"),canvas=el.querySelector("canvas");
+ function paint(reset){
+   const f=fields[selected],g=single?r:f.image, pixels=decode(g),m=f?.methods[$("method").value];
+   const [h,w]=[0,1,2].filter(i=>i!==axis);
+   if(reset){slider.max=g.shape[axis]-1;slider.value=Math.floor(g.shape[axis]/2)}
+   const fixed=+slider.value;
+   el.querySelector("small").textContent=(fixed+1)+" / "+g.shape[axis];
+   canvas.width=g.shape[w];canvas.height=g.shape[h];
+   const context=canvas.getContext("2d"), image=context.createImageData(canvas.width,canvas.height);
+   const pos=[0,0,0];pos[axis]=fixed;
+   const weight=single?1:+$("mix").value/100;
+   let n=0;
+   for(let y=0;y<canvas.height;y++)for(let x=0;x<canvas.width;x++){
+     pos[h]=y;pos[w]=x;
+     const ref=single?0:sample(transform(m,pos));
+     const src=pixels[(pos[0]*g.shape[1]+pos[1])*g.shape[2]+pos[2]];
+     const intensity=(ref??0)*(1-weight)+src*weight;
+     image.data.set([intensity,intensity,intensity,255],n);n+=4;
+   }
+   context.putImageData(image,0,0);
+   canvas.style.aspectRatio=(canvas.width*g.pitch[w])+"/"+(canvas.height*g.pitch[h]);
+   canvas.style.width="100%";canvas.style.height="auto";
+ }
+ slider.oninput=()=>paint(false);
+ return paint;
+});
+function choose(i){
+ selected=i; const f=fields[i];
+ [...$("fields").children].forEach((b,n)=>b.setAttribute("aria-pressed",n===i));
+ $("field").textContent=f.name;
+ $("stats").textContent="Rigid NCC "+f.ncc.toFixed(3)+" · "+(f.passed?"Pass":"Review");
+ planes.forEach(p=>p(true));draw();
+}
+fields.forEach((f,i)=>{
+ const b=document.createElement("button"),score=document.createElement("span");
+ b.textContent=(i+1)+"  "+f.name;score.textContent=f.score.toFixed(3);
+ if(!f.passed)b.className="warn";b.append(score);b.onclick=()=>choose(i);$("fields").append(b);
+});
+let drag;
+canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY,yaw,tilt];canvas.setPointerCapture(e.pointerId)};
+canvas.onpointermove=e=>{
+ if(!drag)return;
+ yaw=drag[2]+(e.clientX-drag[0])*.008;tilt=drag[3]+(e.clientY-drag[1])*.008;draw();
+};
+canvas.onpointerup=e=>{
+ if(drag&&Math.hypot(e.clientX-drag[0],e.clientY-drag[1])<4){
+   const rect=canvas.getBoundingClientRect();
+   const dist=t=>Math.hypot(t.x-e.offsetX*1000/rect.width,t.y-e.offsetY*525/rect.height);
+   const hit=targets.sort((a,b)=>dist(a)-dist(b))[0];
+   if(hit&&dist(hit)<45)choose(hit.i);
+ }
+ drag=null;
+};
+canvas.onpointercancel=()=>drag=null;
+canvas.onwheel=e=>{e.preventDefault();zoom=Math.min(4,Math.max(.45,zoom*Math.exp(-e.deltaY*.001)));draw()};
+$("cut").oninput=draw;$("all").onchange=draw;
+$("mix").oninput=()=>planes.forEach(p=>p(false));
+$("method").onchange=()=>{draw();planes.forEach(p=>p(false))};
+$("reset").onclick=()=>{yaw=.44;tilt=.52;zoom=1;draw()};
+if(single){planes.forEach(p=>p(true));draw()}else choose(0);
+</script>

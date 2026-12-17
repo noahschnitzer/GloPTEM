@@ -1,0 +1,411 @@
+{
+  "limit": 256,
+  "reference_stride": [
+    1,
+    1,
+    1
+  ],
+  "summary": {
+    "coarse": {
+      "n": 14,
+      "mean_ssim": 0.4585917089802524,
+      "median_rms_nm": 0.6580700006743829,
+      "median_centre_nm": 0.20503405537429412,
+      "median_rotation_deg": 6.622104525159337
+    },
+    "phase": {
+      "n": 14,
+      "mean_ssim": 0.35387487101742815,
+      "median_rms_nm": 0.7084329437451153,
+      "median_centre_nm": 0.3662639276316252,
+      "median_rotation_deg": 6.622104525159337
+    },
+    "rigid": {
+      "n": 14,
+      "mean_ssim": 0.8050580281584111,
+      "median_rms_nm": 0.023407827018711608,
+      "median_centre_nm": 0.01712035253461051,
+      "median_rotation_deg": 0.16635687148579265
+    }
+  },
+  "measurements": [
+    {
+      "field": "field-01.mrc",
+      "method": "phase",
+      "ssim": 0.45920896132592387,
+      "difference": 5122.07421875,
+      "rms_nm": 0.6309475028479994,
+      "centre_nm": 0.31992369642747565,
+      "rotation_deg": 5.826300875958198
+    },
+    {
+      "field": "field-01.mrc",
+      "method": "coarse",
+      "ssim": 0.4994194063425119,
+      "difference": 5037.59814453125,
+      "rms_nm": 0.55070534954992,
+      "centre_nm": 0.08679171739626389,
+      "rotation_deg": 5.826300875958198
+    },
+    {
+      "field": "field-01.mrc",
+      "method": "rigid",
+      "ssim": 0.8680496326125756,
+      "difference": 2477.65625,
+      "rms_nm": 0.023865386297883137,
+      "centre_nm": 0.014978461649477085,
+      "rotation_deg": 0.2034890938253595
+    },
+    {
+      "field": "field-02.mrc",
+      "method": "phase",
+      "ssim": 0.7336053131752598,
+      "difference": 3248.25390625,
+      "rms_nm": 0.3126830558937719,
+      "centre_nm": 0.14369505092801851,
+      "rotation_deg": 3.0424597344902993
+    },
+    {
+      "field": "field-02.mrc",
+      "method": "coarse",
+      "ssim": 0.7336053131752598,
+      "difference": 3248.25390625,
+      "rms_nm": 0.3126830558937719,
+      "centre_nm": 0.14369505092801851,
+      "rotation_deg": 3.0424597344902993
+    },
+    {
+      "field": "field-02.mrc",
+      "method": "rigid",
+      "ssim": 0.8264140652895534,
+      "difference": 2522.49365234375,
+      "rms_nm": 0.03159041287601176,
+      "centre_nm": 0.02730549670925404,
+      "rotation_deg": 0.17184942544671605
+    },
+    {
+      "field": "field-03.mrc",
+      "method": "phase",
+      "ssim": 0.3520627447909012,
+      "difference": 4795.31884765625,
+      "rms_nm": 0.6324240739647297,
+      "centre_nm": 0.27757723551462676,
+      "rotation_deg": 6.101544896419047
+    },
+    {
+      "field": "field-03.mrc",
+      "method": "coarse",
+      "ssim": 0.35754635044659916,
+      "difference": 4799.21435546875,
+      "rms_nm": 0.6068623397761549,
+      "centre_nm": 0.21300425297253098,
+      "rotation_deg": 6.101544896419047
+    },
+    {
+      "field": "field-03.mrc",
+      "method": "rigid",
+      "ssim": 0.7197493614192161,
+      "difference": 2838.973388671875,
+      "rms_nm": 0.036567335406342494,
+      "centre_nm": 0.0306058132886299,
+      "rotation_deg": 0.22429785416682116
+    },
+    {
+      "field": "field-04.mrc",
+      "method": "phase",
+      "ssim": 0.6139278745713591,
+      "difference": 4022.391845703125,
+      "rms_nm": 0.5655707422894761,
+      "centre_nm": 0.18688568013194332,
+      "rotation_deg": 6.022144639586686
+    },
+    {
+      "field": "field-04.mrc",
+      "method": "coarse",
+      "ssim": 0.6139278745713591,
+      "difference": 4022.391845703125,
+      "rms_nm": 0.5655707422894761,
+      "centre_nm": 0.18688568013194332,
+      "rotation_deg": 6.022144639586686
+    },
+    {
+      "field": "field-04.mrc",
+      "method": "rigid",
+      "ssim": 0.8732578626641493,
+      "difference": 2218.60400390625,
+      "rms_nm": 0.01788987844753108,
+      "centre_nm": 0.013433879290248746,
+      "rotation_deg": 0.1256423488166462
+    },
+    {
+      "field": "field-05.mrc",
+      "method": "phase",
+      "ssim": 0.03054777284029851,
+      "difference": 6979.36474609375,
+      "rms_nm": 18.437570077969607,
+      "centre_nm": 18.419425918171147,
+      "rotation_deg": 8.773117504805358
+    },
+    {
+      "field": "field-05.mrc",
+      "method": "coarse",
+      "ssim": 0.2509112149296017,
+      "difference": 5813.75927734375,
+      "rms_nm": 0.8344301365212267,
+      "centre_nm": 0.16593501043990463,
+      "rotation_deg": 8.773117504805358
+    },
+    {
+      "field": "field-05.mrc",
+      "method": "rigid",
+      "ssim": 0.7957420218619152,
+      "difference": 2398.995849609375,
+      "rms_nm": 0.020484321279499194,
+      "centre_nm": 0.018669385032347934,
+      "rotation_deg": 0.0908830719178946
+    },
+    {
+      "field": "field-06.mrc",
+      "method": "phase",
+      "ssim": 0.054461439266867744,
+      "difference": 6731.828125,
+      "rms_nm": 18.82855224984952,
+      "centre_nm": 18.811276366698614,
+      "rotation_deg": 8.708652463477609
+    },
+    {
+      "field": "field-06.mrc",
+      "method": "coarse",
+      "ssim": 0.32756881132437876,
+      "difference": 5358.52392578125,
+      "rms_nm": 0.8243975655389117,
+      "centre_nm": 0.1713769677259481,
+      "rotation_deg": 8.708652463477609
+    },
+    {
+      "field": "field-06.mrc",
+      "method": "rigid",
+      "ssim": 0.7321267771449956,
+      "difference": 3005.064453125,
+      "rms_nm": 0.025108221689956276,
+      "centre_nm": 0.018930058503687168,
+      "rotation_deg": 0.17664811469188582
+    },
+    {
+      "field": "field-07.mrc",
+      "method": "phase",
+      "ssim": 0.39189320950146483,
+      "difference": 5341.71435546875,
+      "rms_nm": 0.8329254337438277,
+      "centre_nm": 0.4625697356034296,
+      "rotation_deg": 7.521822862189869
+    },
+    {
+      "field": "field-07.mrc",
+      "method": "coarse",
+      "ssim": 0.5413746341418642,
+      "difference": 4676.86669921875,
+      "rms_nm": 0.735192296324235,
+      "centre_nm": 0.2464014908505733,
+      "rotation_deg": 7.521822862189869
+    },
+    {
+      "field": "field-07.mrc",
+      "method": "rigid",
+      "ssim": 0.885591028929691,
+      "difference": 2146.828369140625,
+      "rms_nm": 0.014281264496025825,
+      "centre_nm": 0.009199108468673759,
+      "rotation_deg": 0.12006320333281767
+    },
+    {
+      "field": "field-08.mrc",
+      "method": "phase",
+      "ssim": 0.4348308266407687,
+      "difference": 4807.466796875,
+      "rms_nm": 0.8325578868430046,
+      "centre_nm": 0.5355230584348145,
+      "rotation_deg": 7.132940789762509
+    },
+    {
+      "field": "field-08.mrc",
+      "method": "coarse",
+      "ssim": 0.5211641932875173,
+      "difference": 4397.67138671875,
+      "rms_nm": 0.6707635974928391,
+      "centre_nm": 0.2087010179477425,
+      "rotation_deg": 7.132940789762509
+    },
+    {
+      "field": "field-08.mrc",
+      "method": "rigid",
+      "ssim": 0.8071848515952178,
+      "difference": 2423.23583984375,
+      "rms_nm": 0.020565775391768275,
+      "centre_nm": 0.01573972083514768,
+      "rotation_deg": 0.14791937055973528
+    },
+    {
+      "field": "field-09.mrc",
+      "method": "phase",
+      "ssim": 0.36870595924788246,
+      "difference": 4798.86962890625,
+      "rms_nm": 0.6860070395458752,
+      "centre_nm": 0.383976258744163,
+      "rotation_deg": 6.111268260556164
+    },
+    {
+      "field": "field-09.mrc",
+      "method": "coarse",
+      "ssim": 0.39158924699570635,
+      "difference": 4659.80322265625,
+      "rms_nm": 0.6453764038559269,
+      "centre_nm": 0.30552055843539716,
+      "rotation_deg": 6.111268260556164
+    },
+    {
+      "field": "field-09.mrc",
+      "method": "rigid",
+      "ssim": 0.7042712344502066,
+      "difference": 3060.451904296875,
+      "rms_nm": 0.011739830964767604,
+      "centre_nm": 0.007280436613621047,
+      "rotation_deg": 0.10008040129085652
+    },
+    {
+      "field": "field-10.mrc",
+      "method": "phase",
+      "ssim": 0.5861343941793052,
+      "difference": 3976.999755859375,
+      "rms_nm": 0.4635283869187521,
+      "centre_nm": 0.24350551694036734,
+      "rotation_deg": 4.244645299349348
+    },
+    {
+      "field": "field-10.mrc",
+      "method": "coarse",
+      "ssim": 0.6330088512340911,
+      "difference": 3895.091796875,
+      "rms_nm": 0.4448287448648524,
+      "centre_nm": 0.20569147663171444,
+      "rotation_deg": 4.244645299349348
+    },
+    {
+      "field": "field-10.mrc",
+      "method": "rigid",
+      "ssim": 0.8758955385467185,
+      "difference": 2130.220703125,
+      "rms_nm": 0.028466164015386836,
+      "centre_nm": 0.028203179719880418,
+      "rotation_deg": 0.041905411206026665
+    },
+    {
+      "field": "field-11.mrc",
+      "method": "phase",
+      "ssim": 0.039661317667023306,
+      "difference": 7274.40234375,
+      "rms_nm": 8.582945345253455,
+      "centre_nm": 8.543429871502282,
+      "rotation_deg": 9.037124820898208
+    },
+    {
+      "field": "field-11.mrc",
+      "method": "coarse",
+      "ssim": 0.2898021847734969,
+      "difference": 5603.12109375,
+      "rms_nm": 0.9176899081825605,
+      "centre_nm": 0.4066914521472607,
+      "rotation_deg": 9.037124820898208
+    },
+    {
+      "field": "field-11.mrc",
+      "method": "rigid",
+      "ssim": 0.7938301522204744,
+      "difference": 2619.20556640625,
+      "rms_nm": 0.023457721617666325,
+      "centre_nm": 0.018500984234073342,
+      "rotation_deg": 0.16086431752486924
+    },
+    {
+      "field": "field-12.mrc",
+      "method": "phase",
+      "ssim": 0.0031163708242085753,
+      "difference": 7042.33056640625,
+      "rms_nm": 21.465726698188938,
+      "centre_nm": 21.449839149551256,
+      "rotation_deg": 8.962300806633039
+    },
+    {
+      "field": "field-12.mrc",
+      "method": "coarse",
+      "ssim": 0.29063107379983677,
+      "difference": 5124.07275390625,
+      "rms_nm": 0.8524629195582608,
+      "centre_nm": 0.2118251389759624,
+      "rotation_deg": 8.962300806633039
+    },
+    {
+      "field": "field-12.mrc",
+      "method": "rigid",
+      "ssim": 0.7248538672956562,
+      "difference": 2817.612548828125,
+      "rms_nm": 0.02321820904991485,
+      "centre_nm": 0.00898748979830164,
+      "rotation_deg": 0.2335485939548061
+    },
+    {
+      "field": "field-13.mrc",
+      "method": "phase",
+      "ssim": 0.44969892449269294,
+      "difference": 4858.47119140625,
+      "rms_nm": 0.6236599672094996,
+      "centre_nm": 0.28039421626050076,
+      "rotation_deg": 6.070237804077829
+    },
+    {
+      "field": "field-13.mrc",
+      "method": "coarse",
+      "ssim": 0.49757952904316527,
+      "difference": 4721.77490234375,
+      "rms_nm": 0.580572210574704,
+      "centre_nm": 0.16350306879133736,
+      "rotation_deg": 6.070237804077829
+    },
+    {
+      "field": "field-13.mrc",
+      "method": "rigid",
+      "ssim": 0.8661361412803384,
+      "difference": 2182.722412109375,
+      "rms_nm": 0.023357932419756887,
+      "centre_nm": 0.005164875192752307,
+      "rotation_deg": 0.2464002472369557
+    },
+    {
+      "field": "field-14.mrc",
+      "method": "phase",
+      "ssim": 0.43639308572003804,
+      "difference": 4656.736328125,
+      "rms_nm": 0.7308588479443554,
+      "centre_nm": 0.34855159651908735,
+      "rotation_deg": 7.1808913485321195
+    },
+    {
+      "field": "field-14.mrc",
+      "method": "coarse",
+      "ssim": 0.4721552416581462,
+      "difference": 4590.10888671875,
+      "rms_nm": 0.6741188684167564,
+      "centre_nm": 0.2043766341168738,
+      "rotation_deg": 7.1808913485321195
+    },
+    {
+      "field": "field-14.mrc",
+      "method": "rigid",
+      "ssim": 0.7977098589070474,
+      "difference": 2526.07275390625,
+      "rms_nm": 0.02750133677553494,
+      "centre_nm": 0.02118247054935964,
+      "rotation_deg": 0.19625312890804697
+    }
+  ]
+}

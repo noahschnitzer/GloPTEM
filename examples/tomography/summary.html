@@ -1,0 +1,39 @@
+<!doctype html><meta charset="utf-8">
+<title>GloPTEM · Challenge 1.6</title>
+<style>
+@page{size:A4;margin:12mm}
+body{font:13.5px/1.38 Arial,sans-serif;color:#142837;margin:0}
+header{font-size:12px;letter-spacing:1.5px;font-weight:bold;color:#08695c;border-bottom:2px solid;padding-bottom:10px}
+h1{font-size:31px;line-height:1.1;letter-spacing:-1px;margin:19px 0 12px}
+h2{font-size:18px;margin:16px 0 4px}p{margin:5px 0 10px}
+section{display:grid;grid-template-columns:54% 1fr;gap:19px;align-items:start;margin-top:16px}
+img{width:100%;border-radius:8px}
+section h2:first-child{margin-top:0}
+table{border-collapse:collapse;font-size:13px;width:100%;margin:8px 0}
+td,th{border-bottom:1px solid #d2dcdf;padding:6px;text-align:right}
+td:first-child,th:first-child{text-align:left}
+tr:last-child{background:#e2f5ef;font-weight:bold}
+small,footer{font-size:12px;color:#415e70}
+footer{border-top:1px solid;padding-top:9px;margin-top:15px}
+a{color:#006c62}
+</style>
+<header>GloPTEM &nbsp; / &nbsp; CHALLENGE 1.6 &nbsp; / &nbsp; SYNTHETIC EVALUATION</header>
+<h1>Where does each tomogram belong?</h1>
+<p>GloPTEM places high-magnification volumes inside a wider specimen map. Operators can inspect each proposed registration in three planes, compare it with simpler methods and see which matches need review.</p>
+<section>
+<div><img src="review.png"><small>The selected field is mint green. The orange box shows a low-confidence placement for an unrelated control.</small></div>
+<div><h2>Recovering 3D position</h2>
+<p>We use the voxel sizes in each MRC header to work in physical space. A GPU or CPU searches for the strongest normalised correlation in 3D. We then refine translation and rotation at two smoothing levels, exporting a 4 × 4 transform for each field.</p>
+<h2>Spotting mistakes</h2>
+<p>A logistic classifier checks agreement across depths and spatial scales. On 720 candidate poses from six held-out synthetic specimens, ROC AUC was 0.983. At a score threshold of 0.8, it passed 19 of 485 incorrect poses and flagged 31 of 235 correct ones.</p></div>
+</section>
+<h2>How much does rotation matter?</h2>
+<p>We generated 14 fields with known poses, anisotropic voxels, independent noise and approximate missing wedges. All methods used the same fields. The unrelated control was flagged for review and excluded from the comparison.</p>
+<table><tr><th>Method</th><th>Mean 3D SSIM ↑</th><th>Median RMS error ↓</th><th>Median angle error ↓</th></tr>
+<tr><td>Phase correlation</td><td>0.354</td><td>0.708 nm</td><td>6.62°</td></tr>
+<tr><td>Translation only</td><td>0.459</td><td>0.658 nm</td><td>6.62°</td></tr>
+<tr><td>Rigid refinement</td><td>0.805</td><td>0.023 nm</td><td>0.17°</td></tr></table>
+<small>SSIM uses the Rosalind Franklin Institute’s three-slab scorer. RMS displacement is measured on an interior grid of points in each field, then summarised across fields.</small>
+<h2>Limits and reproducibility</h2>
+<p>Our simulated fields share an underlying density with the reference. The results measure recovery of imposed transforms. They do not establish accuracy on experimental cryo-ET data. The search assumes similar initial orientations and a field that fits within the reference.</p>
+<footer>Run <code>gloptem demo-3d --out sessions/demo3d</code> with the tomography extra installed. See <code>docs/volumes.md</code> for training and evaluation. Scorer from the <a href="https://github.com/rosalindfranklininstitute/ML4MicroscopyHackathon3/tree/07daee4">RFI starter, revision 07daee4</a>.</footer>

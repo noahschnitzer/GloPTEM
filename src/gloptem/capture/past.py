@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from gloptem.capture.readers import SUFFIXES, find_files
+from gloptem.capture.tomogram import VolumeInfo, volume_info
 from gloptem.core import bundle
 from gloptem.core.models import Acquisition, AnyRecord, Match
 
@@ -31,6 +32,7 @@ class Found:
     )
     files: int
     exports: list[Export] = field(default_factory=list)  # the best one first
+    volumes: list[VolumeInfo] = field(default_factory=list)
 
 
 def readable(path: Path) -> bool:
@@ -38,7 +40,7 @@ def readable(path: Path) -> bool:
 
 
 def inspect(path: Path) -> Found:
-    """Reads the exports but not the microscope files, so it is quick."""
+    """Read exports and MRC headers without loading image arrays."""
     chosen = path if path.name.endswith(bundle.SUFFIX) else None
     folder = path if path.is_dir() else path.parent
     # A folder is searched all the way down. Beside one file, only its own folder is: it may be in Downloads.
@@ -64,7 +66,10 @@ def inspect(path: Path) -> Found:
     else:
         watch, count = path, len(files) if path.is_dir() else 1
     name = usable.name if usable and usable.name else path.name if path.is_dir() else path.name.split(".")[0]
-    return Found(name, str(watch) if watch else "", count, found)
+    selected = files if path.is_dir() else [path]
+    volumes = [info for p in selected if (info := volume_info(p)) is not None]
+    volumes.sort(key=lambda v: -v.area)
+    return Found(name, str(watch) if watch else "", count - len(volumes), found, volumes)
 
 
 def _export(path: Path, names: set[str], about: str | None) -> Export | None:

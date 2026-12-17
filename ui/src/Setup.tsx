@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { App } from "./App";
+import { ReviewDialog, reviewHtml, VolumeReport } from "./VolumeReport";
 import { ApiBase } from "./api";
 import "./setup.css";
 
@@ -11,7 +12,8 @@ type Settings = {
 };
 /** capture/past.py: what is in a file or folder from an earlier experiment. The best export is first. */
 type Saved = { path: string; name: string; exported_at: string; images: number; matches: number; covered: number; problem: string };
-type Found = { path: string; name: string; watch: string; files: number; exports: Saved[] };
+type Volume = {path: string; shape: number[]};
+type Found = { volumes?: Volume[]; path: string; name: string; watch: string; files: number; exports: Saved[] };
 /** A session that is open, with a tab. Live means logging the microscope through AutoScript. */
 type Tab = { key: string; kind: "live" | "watching" | "saved"; settings: Settings };
 type Status = { enabled: boolean; key: string; active: Settings | null; opened: string; sessions: Tab[] };
@@ -164,6 +166,11 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
   const [waiting, setWaiting] = useState(false); // for a choice in the computer's own window
   const [chosen, setChosen] = useState("");
   const [found, setFound] = useState<Found>();
+  const [reference, setReference] = useState("");
+  const [register, setRegister] = useState(true);
+  const [review, setReview] = useState("");
+  const volumes = found?.volumes ?? [];
+  const volumeMode = page === "open" && !!reference;
   const [all, setAll] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -181,6 +188,8 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
     setPage("open");
     setChosen(path);
     setFound(undefined);
+    setReference("");
+    setRegister(true);
     setForm(fresh(choices));
     setError("");
     try {
@@ -188,6 +197,7 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
       if (id !== looking.current) return;
       setChosen(result.path);
       setFound(result);
+      setReference(result.volumes?.[0]?.path ?? "");
       change({name: result.name, registration: result.exports.find(e => !e.problem)?.path ?? ""});
     } catch (e) { if (id === looking.current) setError((e as Error).message); }
   }
@@ -218,14 +228,34 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
     setBusy(false);
   }
   // One made from earlier files takes up any that were not finished, unless they are gone, as on a drive that is unplugged.
-  const reopen = (s: Settings) => {
+  const reopen = async (s: Settings) => {
+    // Earlier versions imported reconstructed volumes into ordinary image sessions.
+    if (s.include_existing && !s.host && s.watch.length === 1) {
+      try {
+        const result = await api<Found>("/inspect?path=" + encodeURIComponent(s.watch[0]!), {});
+        if (result.volumes?.length && !result.files) return look(result.path);
+      } catch { /* The original drive may be offline. Fall back to the saved session. */ }
+    }
     const view: Settings = {...s, mode: "view"};
     return start(...(s.include_existing && !s.host && s.watch.length ? [{...s, mode: "resume"} as Settings, view] : [view]));
   };
   // An export covers the whole experiment, so registering again after picking one file means that file alone.
   const source = found && !form.registration && !chosen.endsWith(".gloptem.zip") ? chosen : found?.watch;
+  async function viewVolumes() {
+    const id = ++looking.current;
+    setBusy(true);
+    setError("");
+    try {
+      const query = new URLSearchParams({ path: chosen, reference, register: String(register) });
+      const payload = await api<unknown>("/volume?" + query, {});
+      if (id === looking.current) setReview(reviewHtml(payload));
+    } catch (e) {
+      if (id === looking.current) setError((e as Error).message);
+    } finally { setBusy(false); }
+  }
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (volumeMode) return void viewVolumes();
     if (page === "open") void start({...form, include_existing: true, host: "", mode: source ? "new" : "view", watch: source ? [source] : []});
     else void start({...form, watch: folders, host: logging ? form.host : "",
       interval: logging ? form.interval : 1, microscope_port: logging ? form.microscope_port : 7521});
@@ -258,7 +288,7 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
   const hold = waiting && <p role="status">Choose in the window that has opened. It may be behind this one.</p>;
   const problem = error && <p role="alert">{error}</p>;
   const primary = (text: string) => <button className="primary" disabled={!!hint || busy || (page === "open" && !found)}>
-    {busy ? "Opening…" : text}<Icon name="arrow" /></button>;
+    {busy ? volumeMode && register && volumes.length > 1 ? "Registering volumes…" : "Opening…" : text}<Icon name="arrow" /></button>;
 
   return <main className="setup">
     <nav><div className="wordmark"><Icon name="logo" />GloPTEM</div></nav>
@@ -271,6 +301,7 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
           <button onClick={() => { setForm(next(choices)); setLogging(false); setError(""); setPage("live"); }}><Icon name="scope" /><b>Live acquisition</b>
             <span>Follow files as the microscope saves them</span></button>
         </div>
+        <VolumeReport />
         {asking && <div className="row">
           <button disabled={waiting} onClick={() => void browse("open", "folder")}><Icon name="folder" />Choose a folder</button>
           <button disabled={waiting} onClick={() => void browse("open", "file")}><Icon name="file" />Choose a file</button>
@@ -290,10 +321,29 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
           <section>
             <div className="row split"><b className="chosen">{chosen}</b>
               <button type="button" disabled={waiting} onClick={() => void browse("open")}>Change</button></div>
-            {found ? <Contents found={found} registration={form.registration ?? ""} use={registration => change({registration})} /> :
+            {volumes.length > 0 && <div className="found" role="group" aria-label="3D volumes">
+              <p><b>{plural(volumes.length, "3D volume")}</b> detected</p>
+              {!!(found?.files || found?.exports.length) && <label className="check">
+                <input type="checkbox" checked={!!reference} disabled={busy}
+                  onChange={e => setReference(e.target.checked ? volumes[0]!.path : "")}/>
+                Open volumes separately from 2D images and saved registrations</label>}
+              {reference && <>
+                <label>Reference volume<select value={reference} disabled={busy} onChange={e => setReference(e.target.value)}>
+                  {volumes.map(v => <option key={v.path} value={v.path}>
+                    {v.path.split(/[\\/]/).at(-1)} · {v.shape.slice().reverse().join(" × ")}
+                  </option>)}
+                </select></label>
+                {volumes.length > 1 && <>
+                  <p>The widest field by physical area is selected by default.</p>
+                  <label className="check"><input type="checkbox" checked={register} disabled={busy}
+                    onChange={e => setRegister(e.target.checked)}/>Register {plural(volumes.length-1,"other volume")} in 3D</label>
+                </>}
+              </>}
+            </div>}
+            {volumeMode ? null : found ? <Contents found={found} registration={form.registration ?? ""} use={registration => change({registration})} /> :
               !error && <p>Looking inside…</p>}
           </section>
-          <details><summary><Icon name="sliders" />Options</summary>{name}{people}{processing}</details>
+          {!volumeMode && <details><summary><Icon name="sliders" />Options</summary>{name}{people}{processing}</details>}
         </> : <>
           <section>
             {saved.length > 0 && <label>Session<select aria-label="Session" value={form.mode === "resume" ? form.name : ""} onChange={e => {
@@ -337,10 +387,11 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
         </>}
         {hold}
         {problem}
-        {primary(page === "open" ? "Open" : form.mode === "resume" ? "Continue" : "Start")}
+        {primary(volumeMode ? "Open in 3D" : page === "open" ? "Open" : form.mode === "resume" ? "Continue" : "Start")}
         {hint && <p>{hint}</p>}
       </form>}
     </div>
+    {review && <ReviewDialog html={review} close={() => setReview("")} />}
     {/* Outside the form, or its own form would submit this one */}
     {picker !== undefined && <Picker files={picker === "open"} cancel={() => setPicker(undefined)}
       initial={picker === "open" ? "~" : form.watch[picker] || "~"}

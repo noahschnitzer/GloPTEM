@@ -8,11 +8,22 @@ tested only with a stand-in, not on the microscope.
 
 | Start here | |
 |---|---|
-| [PLAN.md](PLAN.md) | What we are building, the design, and the build order |
+| [Challenge 1.6 team plan](docs/plans/challenge-1.6.md) | Current priorities, parallel tasks and experimental checks |
+| [PLAN.md](PLAN.md) | Original STEM project plan and design |
 | [docs/session_checklist.md](docs/session_checklist.md) | What to do at the microscope, step by step |
 | [docs/autoscript.md](docs/autoscript.md) | Guide to controlling the microscope from Python. Read before writing any AutoScript code |
 | [examples/autoscript_read_state.py](examples/autoscript_read_state.py) | Read-only example that logs the microscope state |
 | [src/gloptem/core/models.py](src/gloptem/core/models.py) | The shared records that every part depends on |
+
+## Challenge 1.6 · Multiscale electron tomography
+
+Open [examples/tomography/index.html](examples/tomography/index.html) locally after cloning, or download
+the raw HTML from GitHub and open it in a browser. It contains the full interactive synthetic demo.
+Choose field 05 and switch between phase correlation, translation only and rigid refinement.
+
+For the next run, see the [3D guide](docs/volumes.md), [2D projection workflow](docs/tomography.md)
+and [one-page synthetic results summary](examples/tomography/GloPTEM-summary.pdf).
+Experimental validation on the challenge reconstructions is pending.
 
 ## Run it
 

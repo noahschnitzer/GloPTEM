@@ -86,3 +86,7 @@ dialog.active-settings { overflow-wrap: anywhere; }
 .setup .found b { color: #eff5fa; }
 .setup .found p { font-size: 14px; }
 @media (max-width: 600px) { .setup .choices { grid-template-columns: minmax(0, 1fr); } }
+
+.setup dialog.volume-review { width: 97vw; max-width: none; height: 96vh; padding: 10px; background: #0c121a; }
+.volume-review iframe { width: 100%; height: calc(100% - 44px); border: none; }
+.volume-review button { margin-left: auto; }

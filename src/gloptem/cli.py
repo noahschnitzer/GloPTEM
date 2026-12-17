@@ -658,6 +658,33 @@ def dev(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="gloptem")
     commands = parser.add_subparsers()
+    from gloptem.volume.pipeline import commands as volume_commands
+
+    volume_commands(commands)
+    p = commands.add_parser("phantom-3d", help="generate multiscale synthetic MRC volumes with known poses")
+    p.add_argument("out", type=Path)
+    p.add_argument("--seed", type=int, default=1601)
+    from gloptem.volume.phantom import generate
+
+    p.set_defaults(run=lambda args: generate(args.out, args.seed))
+
+    from gloptem.capture.tomogram import export_projection
+    from gloptem.tomography import run as register_tomograms
+
+    p = commands.add_parser("register-mrc", help="register central projections of higher magnification MRCs")
+    p.add_argument("parent", type=Path)
+    p.add_argument("children", type=Path, nargs="+")
+    p.add_argument("--title", default="Multiscale registration")
+    p.add_argument("--frames", type=int, default=10)
+    p.add_argument("--out", type=Path, required=True)
+    p.set_defaults(run=register_tomograms)
+
+    p = commands.add_parser("project-mrc", help="average central tomogram sections into a TIFF")
+    p.add_argument("source", type=Path)
+    p.add_argument("out", type=Path)
+    p.add_argument("--frames", type=int, default=10)
+    p.set_defaults(run=export_projection)
+
     parser.set_defaults(run=setup, sessions=Path("sessions"), port=8000, windows=True)
 
     p = commands.add_parser("dev", help="open a simulated map with UI hot reload (also --dev or -dev)")

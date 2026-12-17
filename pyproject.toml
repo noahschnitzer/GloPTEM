@@ -9,6 +9,7 @@ description = "A live map of a STEM experiment, fixed to the specimen"
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26",
+    "mrcfile>=1.5",
     "scipy>=1.11",
     "tifffile>=2023.7",  # writes stitched grids; already needed by rosettasciio[tiff]
     "h5py>=3.10",
@@ -20,6 +21,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff", "pyright"]
+tomography = ["scikit-image>=0.23", "pillow>=10"]
+cuda = ["cupy-cuda12x>=13.6,<14"]
+training = ["scikit-learn>=1.5"]
 
 [project.scripts]
 gloptem = "gloptem.cli:main"

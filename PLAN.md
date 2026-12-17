@@ -1,5 +1,7 @@
 # GloPTEM: project plan
 
+For current tomography work, start with the [Challenge 1.6 team plan](docs/plans/challenge-1.6.md).
+
 Status: agreed starting point, 2026-12-15. Phase 0 is in progress. Items marked
 **(verify)** still need checking on the instrument.
 

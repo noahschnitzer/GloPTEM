@@ -361,6 +361,24 @@ def create_setup_app(
             raise HTTPException(400, f"Cannot read {target}. ({e.strerror})") from e
         return {**asdict(found), "path": str(target), "name": folder_name(found.name, root)}
 
+    @app.post("/api/setup/volume")
+    def open_volume(request: Request, path: str, reference: str, register: bool = True):
+        local(request)
+        from gloptem.volume.pipeline import review
+
+        target = existing(path)
+        if past is None:
+            raise HTTPException(400, "File inspection is unavailable.")
+        try:
+            files = [Path(v.path) for v in past.inspect(target).volumes]
+            parent = Path(reference)
+            if parent not in files:
+                raise HTTPException(400, "Choose a 3D reference from the selected files.")
+            children = [p for p in files if p != parent] if register else []
+            return review(parent, children, target.name if children else parent.name)
+        except (ValueError, OSError, RuntimeError) as e:
+            raise HTTPException(400, f"Cannot open these volumes. {e}") from e
+
     @app.post("/api/setup/start")
     async def start(request: Request, settings: Settings):
         local(request)

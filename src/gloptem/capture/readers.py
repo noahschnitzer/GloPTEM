@@ -21,6 +21,7 @@ from typing import Any
 
 import numpy as np
 
+from gloptem.capture.tomogram import volume_info
 from gloptem.core.models import Acquisition, Match, Modality, Optics, StagePosition
 
 Loader = Callable[[], Any]
@@ -95,6 +96,8 @@ def read(path: Path) -> list[Recording]:
             found = _velox(path)
         elif suffix == ".mrc" and path.with_suffix(".xml").exists():
             found = _velox_4d(path)
+        elif suffix == ".mrc" and volume_info(path):
+            raise ReadError(f"{path.name} is a 3D volume. Use Open to view it in 3D.")
         elif suffix in (".tif", ".tiff") and (about := _captured(path)) is not None:
             found = _capture(path, about)
         elif suffix in OTHER:

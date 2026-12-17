@@ -1,0 +1,29 @@
+{
+  "features": [
+    "whole",
+    "weakest_depth",
+    "spread",
+    "texture",
+    "smoothed",
+    "inside"
+  ],
+  "weights": [
+    3.553314423981132,
+    8.693435624776285,
+    -3.8466780124940803,
+    12.502203524140956,
+    -3.506840244729201,
+    -0.33870984947385563
+  ],
+  "bias": -9.16070298667829,
+  "synthetic_metrics": {
+    "train": 2400,
+    "test": 720,
+    "positives": 235,
+    "auc": 0.9832243913138846,
+    "brier": 0.046897603244485095,
+    "accepted": 223,
+    "false_accepts": 19,
+    "false_rejections": 31
+  }
+}
