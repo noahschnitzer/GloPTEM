@@ -53,6 +53,7 @@ To choose another location or port, run `gloptem setup --sessions ./sessions --p
 | `gloptem live <session> --host <scope-ip> --watch <folder>` | Follow a session as it happens. Read-only, but have the operator present |
 | `gloptem import <session> <files or folders>` | Make a session from `.emd`, `.dm4`, `.dm3`, `.mrc` and other files |
 | `gloptem simulate <session>` | Save a made-up session with a tilt and a slip, matched and solved. Takes about 30 seconds |
+| `gloptem stitch <session>` | Join the cells of the session's latest grid into one TIFF in the session folder. `--out` chooses the file |
 | `gloptem focus <session>` | List where the focus was set. `--at X Y` predicts the defocus at a stage position in um; `--check` tests the predictions |
 | `gloptem check --host <scope-ip>` | Read the microscope state once. Read-only, but have the operator present |
 
@@ -182,6 +183,21 @@ Nothing here deletes a file or a record, and everything can be undone.
   **Move**, then drag it on the map to where it belongs. **Register near here** then matches it again, only in an area
   twice its size around that place. **Register in a box** matches it only inside a box you drag on the map. Each
   replaces the image's earlier placement.
+- **Grid**, in the Registration tab, divides the selected image into rows and columns of overlapping cells, to image
+  each with more pixels. **Plan grid** divides all of it, **Plan in a box** only the part you drag a box over. It images
+  nothing. The section then gives the stage x and y for the next cell, worked out from where the last cell was found,
+  so the move error and drift so far are allowed for. Move the stage there and take the cell as usual. GloPTEM
+  matches it in the image it divides and with its neighbours, so they meet without seams. On the map, cells waiting
+  are dashed, joined ones green, and one that landed too far off to overlap its neighbours red: take it again.
+  **Stitch** joins the cells into one TIFF in the session folder, from the raw files, and draws it on the map.
+  `gloptem stitch <session>` does the same from the command line.
+- **Take with the microscope**, in the Grid section of a session with **Microscope logging** on, takes the cells for
+  you, with the operator present. First set the field of view to the planned cell width in Velox; the run refuses
+  anything more than 10 % off. For each cell still to take, it moves the stage in x and y to where the panel says, scans
+  it on HAADF with the planned pixels and dwell, saves it into `gloptem-grid-<id>` in the first watched folder, and
+  waits until it is placed. It stops at a cell too far off, at any error, and on **Stop**, and puts the stage back where
+  it started. Stop ends it after the step under way; cancel a scan from the AutoScript icon. Not yet tried on the
+  microscope.
 - **Incomplete scans:** a scan stopped early has an orange outline on the map, and the list shows how much of it was
   scanned. **Remove all** above the list removes every one. To have it done automatically, choose **Remove incomplete images** in the advanced settings, or add `--remove-incomplete` to
   `gloptem import` or `gloptem live`. A session imported before this was added has to be imported again to find them.

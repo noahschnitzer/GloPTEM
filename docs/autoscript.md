@@ -240,7 +240,12 @@ We found no event or callback that reports images taken in other software. AutoS
 
 ## Moving the stage
 
-**Version 1 of GloPTEM must not move the stage.** This is here so you recognise the calls in review.
+**GloPTEM moves the stage only in a grid run that a person started** (`move_stage` in `autoscript.py`). This is
+here so you recognise the calls in review.
+
+- `absolute_move((x, y))`: client 1.19 turns a tuple of two into a `StagePosition` with only x and y set. Its own tests
+  move one axis this way and check that the others stay put, and read the position straight after the call, so the
+  call seems to wait for the move. **Test both on the microscope.** `move_stage` still waits on `is_moving`.
 
 | Call | What it does |
 |---|---|
@@ -266,7 +271,8 @@ We found no event or callback that reports images taken in other software. AutoS
 ## Rules for our code
 
 1. **Only `src/gloptem/microscope/autoscript.py` imports AutoScript**, and it does so inside a function, so the rest of the app works without it.
-2. **Never assign to a microscope property** in version 1. `x = microscope.optics.scan_rotation` reads. `microscope.optics.scan_rotation = x` changes the instrument.
+2. **Never assign to a microscope property** in version 1. A grid run calls methods (`absolute_move`,
+   `acquire_stem_image`) and assigns nothing. `x = microscope.optics.scan_rotation` reads. `microscope.optics.scan_rotation = x` changes the instrument.
 3. **Blank the beam in a `finally`** if your code unblanks it, so that an error cannot leave the sample exposed.
 4. **Use one connection.** Route all calls through one place, so polling and captures do not collide.
 5. **Use a timeout around waiting for files**, and report failures instead of retrying an exposure automatically.

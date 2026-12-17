@@ -124,3 +124,92 @@ def test_a_long_silence_is_recorded_as_a_gap(monkeypatch):
     monkeypatch.setattr("gloptem.microscope.monitor.read_state", slow)
     _, records, _ = log_of([fake(0.0)] * 3)
     assert any("scan was running" in g for g in events(records, "gap"))
+
+
+class Stage:
+    """Records the moves it is asked for, and is still moving for the first few looks after each."""
+
+    def __init__(self, looks_moving=2, fails=False):
+        self.position = NS(x=1e-6, y=2e-6, z=3e-7, a=0.2, b=None)
+        self.moves, self.looks, self.left, self.fails = [], looks_moving, 0, fails
+
+    def absolute_move(self, position):
+        if self.fails:
+            raise RuntimeError("Stage limit reached")
+        self.moves.append(position)
+        self.left = self.looks
+
+    @property
+    def is_moving(self):
+        self.left -= 1
+        return self.left >= 0
+
+
+def test_a_stage_move_sets_only_x_and_y_and_waits_until_it_is_at_rest():
+    from gloptem.microscope.autoscript import move_stage
+
+    stage, waits = Stage(), []
+    move_stage(NS(specimen=NS(stage=stage)), 4e-6, -5e-6, settle=0.5, sleep=waits.append)
+    assert stage.moves == [(4e-6, -5e-6)]  # a tuple of two: the client moves x and y alone
+    assert waits == [0.1, 0.1, 0.5]
+
+
+def test_a_stage_that_does_not_come_to_rest_or_refuses_is_an_error():
+    from gloptem.microscope.autoscript import move_stage
+
+    times = iter(range(0, 1000, 10))
+    with pytest.raises(TimeoutError):
+        move_stage(
+            NS(specimen=NS(stage=Stage(10**6))),
+            0,
+            0,
+            timeout=60,
+            sleep=lambda s: None,
+            clock=lambda: next(times),
+        )
+    with pytest.raises(RuntimeError, match="limit"):
+        move_stage(NS(specimen=NS(stage=Stage(fails=True))), 0, 0, sleep=lambda s: None)
+
+
+class Acquiring:
+    def __init__(self, metadata):
+        self.calls, self.metadata = [], metadata
+
+    def acquire_stem_image(self, detector, size, dwell):
+        self.calls.append((detector, size, dwell))
+        return NS(data=[[0.0] * size] * (size // 2), metadata=self.metadata)
+
+
+def scope(metadata, mode="Stem"):
+    optics = Optics()
+    optics.optical_mode = mode
+    stage = NS(position=NS(x=1e-6, y=2e-6, z=0.0, a=0.05, b=None), is_moving=False)
+    return NS(
+        specimen=NS(stage=stage), optics=optics, source=NS(acceleration_voltage=NS(value=300e3)),
+        acquisition=Acquiring(metadata),
+    )  # fmt: skip
+
+
+def test_a_stem_image_comes_with_where_it_was_taken():
+    from gloptem.microscope.autoscript import take_stem_image
+
+    at = NS(x=5e-6, y=6e-6, z=0.0, a=0.05, b=None)
+    microscope = scope(NS(stage_settings=NS(stage_position=at)))
+    data, a = take_stem_image(microscope, "HAADF", 8, 2e-6, "cell")
+    assert microscope.acquisition.calls == [("HAADF", 8, 2e-6)]
+    assert data.shape == (4, 8) and a.shape == (8, 4)  # columns, rows
+    assert a.pixel_size == (1e-7 / 8, 1e-7 / 8)  # the field of view over the pixels across it
+    assert (a.stage.x, a.stage.y) == (5e-6, 6e-6) and a.route == "capture" and a.state_match == "embedded"
+    assert a.scan_system == "Velox"  # the same scan as Velox's, so the same calibration"
+    assert a.scan_rotation == 0.1 and a.optics.beam_shift == (1e-9, -2e-9)
+
+
+def test_without_stage_metadata_the_reading_before_is_used_and_tem_mode_is_refused():
+    from gloptem.microscope.autoscript import take_stem_image
+
+    _, a = take_stem_image(scope(None), "HAADF", 8, 2e-6, "cell")
+    assert (a.stage.x, a.stage.y) == (1e-6, 2e-6)
+    tem = scope(None, mode="Tem")
+    with pytest.raises(RuntimeError, match="STEM"):
+        take_stem_image(tem, "HAADF", 8, 2e-6, "cell")
+    assert tem.acquisition.calls == []

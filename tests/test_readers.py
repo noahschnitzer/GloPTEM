@@ -269,3 +269,31 @@ def test_velox_reads_gain_and_bias_for_each_matching_detector(tmp_path):
             velox_image(f, name, np.ones((4, 4, 1), np.uint16), detector=name, detectors=detectors)
     (r,) = read(tmp_path / "a.emd")
     assert r.detector_settings == {"HAADF": {"gain": 1.5, "bias": 0}, "BF": {"gain": 3, "bias": -1}, "DF": {}}
+
+
+def test_an_image_gloptem_took_is_read_back_with_its_whole_record(tmp_path):
+    import tifffile
+
+    from gloptem.capture.readers import write_capture
+    from gloptem.core.models import Acquisition
+
+    taken = Acquisition(
+        name="grid-cell", modality="stem_image", scan_system="autoscript", route="capture",
+        time_start=datetime(2027, 1, 20, 10, tzinfo=UTC), shape=(6, 4), pixel_size=(2e-9, 2e-9),
+        scan_rotation=0.1, dwell_time=2e-6, stage={"x": 1e-6, "y": -2e-6, "alpha": 0.05}, optics={},
+        state_match="embedded",
+    )  # fmt: skip
+    data = np.arange(24, dtype=np.float32).reshape(4, 6)
+    path = write_capture(tmp_path / "cells", data, taken, "HAADF")
+    assert path.name == "grid-cell.tif" and find_files([tmp_path]) == [path]  # nothing half-written is left
+    (again,) = read(path)
+    a = again.acquisition
+    assert a.model_dump(exclude={"id", "recorded_at", "source_path"}) == taken.model_dump(
+        exclude={"id", "recorded_at", "source_path"}
+    )
+    assert a.id == read(path)[0].acquisition.id != taken.id and a.source_path == str(path.resolve())
+    assert np.array_equal(again.images["HAADF"](), data)
+    with pytest.raises(FileExistsError):
+        write_capture(tmp_path / "cells", data, taken, "HAADF")
+    tifffile.imwrite(tmp_path / "other.tif", data)  # anyone else's TIFF is read as before
+    assert read(tmp_path / "other.tif")[0].acquisition.route == "watched"

@@ -4,7 +4,7 @@ import { Corrections } from "./Corrections";
 import { Check, Groups, Incomplete, Removed, Selection } from "./Curate";
 import { Export } from "./Export";
 import { Focus } from "./Focus";
-import { type Correlation, Manual, Registration, type Tool, useRegistration } from "./Registration";
+import { type Correlation, Grid, Manual, Registration, type Tool, useRegistration } from "./Registration";
 import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { FLAG_COLOUR, FLAG_TEXT, type Flag, isIncomplete, placementFlags, scannedPercent } from "./flags";
@@ -21,7 +21,7 @@ import { Viewer } from "./Viewer";
 import { Icon, type IconName, Keys, MOD } from "./icons";
 import { Menu, type MenuAt, type MenuItem } from "./Menu";
 import { type Command, fit, Palette, Shortcuts } from "./Palette";
-import { decide } from "./session";
+import { decide, gridProgress, liveView, type Box, type GridProgress, type Here, type Stitched } from "./session";
 import { copy, toast } from "./Toasts";
 
 const SUPPORT: { [S in Placement["support"]]: string } = {
@@ -196,7 +196,7 @@ const TABS: { id: TabName; label: string; icon: IconName; tip: string }[] = [
 
 const SHORTCUTS: [string, [string, string][]][] = [
   ["Anywhere", [[`${MOD} K`, "Find an action or an image"], ["?", "This list"], ["\\", "Show or hide the side panel"], ["1 2 3 4", "General, Registration, Focus, Log"]]],
-  ["Map", [["S", "Stage only or solved"], ["U", "Uncertainty"], ["M", "Matches"], ["C", "Coverage"], ["K", "Stack unmatched"], ["O", "Overview"], ["A", "Auto contrast"], ["[ ]", "Back or forward a view"], ["⌫", "Up to the image that holds this one"], ["L", "Follow the selection"], ["B", "Keep the survey in the background"]]],
+  ["Map", [["S", "Stage only or solved"], ["U", "Uncertainty"], ["M", "Matches"], ["C", "Coverage"], ["K", "Stack unmatched"], ["G", "Gather into circles"], ["O", "Overview"], ["A", "Auto contrast"], ["[ ]", "Back or forward a view"], ["⌫", "Up to the image that holds this one"], ["L", "Follow the selection"], ["B", "Keep the survey in the background"], ["V", "Live field of view"], ["+ −", "Zoom in or out"], ["Z", "Zoom to a box you drag"]]],
   ["Timeline", [["T", "Show or hide the timeline"], ["P", "Play or pause the session"], [", .", "One image back or forward"]]],
   ["Images", [["↑ ↓", "Previous or next in the list"], ["← →", "Collapse or expand"], ["↵", "Open"], ["F", "Zoom to it"], ["H", "Hide or show it"], [`${MOD} Z`, "Undo hiding or showing"], ["/", "Filter the list"], ["Esc", "Clear the selection"]]],
   ["Mouse", [["Right-click", "Actions for an image, in the list or on the map"], [`${MOD}-click`, "Add to the selection"], ["Shift-click", "Select a range"], ["Double-click", "Open"]]],
@@ -279,6 +279,7 @@ export function App({settings}: {settings?: ReactNode}) {
   useEffect(() => localStorage.setItem("gloptem.follow", follow ? "1" : "0"), [follow]);
   const fromMap = useRef<string | undefined>(undefined);
   const [stacking, setStacking] = useState(true);
+  const [packing, setPacking] = useState(true);
   const { session, solution, timeline, verdicts } = state;
   const author = session?.operator ?? "";
   const registration = useRegistration();
@@ -291,6 +292,42 @@ export function App({settings}: {settings?: ReactNode}) {
   const filterBox = useRef<HTMLInputElement>(null);
   const base = useApi();
   const [tool, setTool] = useState<Tool>();
+  const [area, setArea] = useState<Box>(); // a box drawn on the map for a grid, until it is planned
+  const [progress, setProgress] = useState<GridProgress>();
+  const [stitched, setStitched] = useState<Stitched>(); // the latest grid joined into one image
+  const [showStitched, setShowStitched] = useState(true);
+  const [showGrid, setShowGrid] = useState(true);
+  const [liveFov, setLiveFov] = useState(true); // draw where the microscope is looking now
+  const [here, setHere] = useState<Here>();
+  useEffect(() => {
+    // Every second while there is a position to show, and every 5 s while there is none, as in a session that does not log the microscope.
+    // Not asked at all while it is hidden.
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    if (!liveFov) {
+      setHere(undefined);
+      return;
+    }
+    const look = async () => {
+      const now = await liveView(base);
+      if (!live) return;
+      setHere(now);
+      timer = setTimeout(() => void look(), now ? 1000 : 5000);
+    };
+    void look();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [base, liveFov]);
+  useEffect(() => {
+    let live = true;
+    if (!state.grids.length) setProgress(undefined);
+    else void gridProgress(base).then((p) => live && setProgress(p));
+    return () => {
+      live = false;
+    };
+  }, [base, state.grids.length, state.solution?.version, state.acquisitions.length, state.removed.size]);
   const parts = sameScan(state.acquisitions);
   const inParts = new Set([...parts.values()].flat().map((a) => a.id));
   const whole = state.acquisitions.filter((a) => !inParts.has(a.id));
@@ -531,6 +568,8 @@ export function App({settings}: {settings?: ReactNode}) {
     { id: "matches", section: "View", label: `${links ? "Hide" : "Show"} matches`, icon: "matches", keys: "M", run: () => setLinks((v) => !v) },
     { id: "coverage", section: "View", label: `${coverage ? "Hide" : "Show"} coverage`, icon: "coverage", keys: "C", run: () => setCoverage((v) => !v) },
     { id: "stacking", section: "View", label: `${stacking ? "Stop stacking" : "Stack"} unmatched images`, icon: "stack", keys: "K", run: () => setStacking((v) => !v) },
+    { id: "packing", section: "View", label: `${packing ? "Stop gathering" : "Gather"} nearby images into circles`, icon: "packs", keys: "G", run: () => setPacking((v) => !v) },
+    { id: "live-fov", section: "View", label: `${liveFov ? "Hide" : "Show"} the live field of view`, icon: "live", keys: "V", run: () => setLiveFov((v) => !v) },
     { id: "overview", section: "View", label: "Overview", hint: "fit the map", icon: "overview", keys: "O", run: overview },
     { id: "back", section: "View", label: "Back to the previous view", icon: "prev", keys: "[", run: () => setNav({ to: "back" }) },
     { id: "forward", section: "View", label: "Forward a view", icon: "next", keys: "]", run: () => setNav({ to: "forward" }) },
@@ -555,7 +594,7 @@ export function App({settings}: {settings?: ReactNode}) {
       const p = placements.get(a.id);
       return { id: `image-${a.id}`, section: "Images", label: a.name, hint: `${typeLabel(a, parts.get(a.id))} · ${p ? supportLabel(p) : "not placed"}`, run: () => { setSelected(a.id); setGoTo({ id: a.id }); } };
     }),
-  ], [stageOnly, circles, links, coverage, stacking, follow, backdrop, replay, selected, panel, acquisitions, solution, current]);
+  ], [stageOnly, circles, links, coverage, stacking, packing, liveFov, follow, backdrop, replay, selected, panel, acquisitions, solution, current]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -593,6 +632,8 @@ export function App({settings}: {settings?: ReactNode}) {
         m: () => toggle("Matches", setLinks),
         c: () => toggle("Coverage", setCoverage),
         k: () => toggle("Stacks", setStacking),
+        g: () => toggle("Circles", setPacking),
+        v: () => toggle("Live field of view", setLiveFov),
         o: overview,
         a: () => document.querySelector<HTMLButtonElement>('.map button[aria-label="Auto contrast"]')?.click(),
         f: () => selected && setGoTo({ id: selected }),
@@ -667,6 +708,8 @@ export function App({settings}: {settings?: ReactNode}) {
           <Toggle label="Timeline" icon="recent" keys="T" checked={replay} onChange={showReplay} tip="Replay the session along the bottom of the map, and show only a stretch of it" />
           <Toggle label="Keep the survey" icon="overview" keys="B" checked={backdrop} onChange={setBackdrop} tip="Keep the survey image faintly in the background when it is hidden or outside the timeline, so you can see where everything is" />
           <Toggle label="Stack unmatched" icon="stack" keys="K" checked={stacking} onChange={setStacking} tip="Gather images that could not be matched into a stack on the wider image they lie in" />
+          <Toggle label="Gather into circles" icon="packs" keys="G" checked={packing} onChange={setPacking} tip="Gather nearby images of a similar size into one circle. Off shows every image on its own" />
+          <Toggle label="Live field of view" icon="live" keys="V" checked={liveFov} onChange={setLiveFov} tip="Draw where the microscope is looking now, from the stage reading. Only while the session logs the microscope" />
         </div>
         <button type="button" className="search-button" aria-label="Find an action or an image" data-tip="Find anything" data-tip-body="Actions, panels and every image by name" data-key={`${MOD} K`} onClick={() => setPalette(true)}>
           <Icon name="search" />
@@ -691,7 +734,7 @@ export function App({settings}: {settings?: ReactNode}) {
       <SpecimenMap
         hidden={onMap}
         backdrop={backdrop}
-        {...{ acquisitions, solution, stageOnly, selected, signals, circles, flags, colourOf, kindOf, links, coverage, goTo, fade, stacking, author }}
+        {...{ acquisitions, solution, stageOnly, selected, signals, circles, flags, colourOf, kindOf, links, coverage, goTo, fade, stacking, packing, author }}
         matches={matches.filter((m) => verdicts.get(m.id) !== false)}
         registering={registering}
         onSelect={(id) => {
@@ -706,7 +749,12 @@ export function App({settings}: {settings?: ReactNode}) {
         nav={nav}
         tool={tool}
         onTool={setTool}
+        onArea={setArea}
         onMenu={(id, x, y) => (id ? imageMenu(id, x, y) : mapMenu(x, y))}
+        grid={showGrid ? state.grids.at(-1) : undefined}
+        progress={progress}
+        scope={here}
+        stitched={showStitched && stitched?.plan_id === state.grids.at(-1)?.id ? stitched : undefined}
       />
       {!viewing && replay && (
         <Replay frames={frames} moments={timeline.map((t) => ({ id: t.id, time: t.time, label: t.type === "note" ? `Note: ${t.text}` : `${t.kind}: ${t.detail}` }))} span={span} onSpan={setSpan} playing={playing} onPlay={setPlaying} onHide={() => showReplay(false)} colourOf={colourOf} />
@@ -947,6 +995,19 @@ export function App({settings}: {settings?: ReactNode}) {
               reference={solution.reference_id}
               {...{ tool, author }}
               onTool={setTool}
+            />
+          )}
+          {connected && solution && (
+            <Grid
+              image={acquisitions.find((a) => a.id === selected)}
+              plan={state.grids.at(-1)}
+              {...{ tool, author, area, progress, stitched, showStitched, showGrid }}
+              onShowGrid={setShowGrid}
+              onStitched={setStitched}
+              onShowStitched={setShowStitched}
+              stageFrom={acquisitions.find((a) => a.id === progress?.stage_from)?.name}
+              onTool={setTool}
+              onAreaUsed={() => setArea(undefined)}
             />
           )}
           <Corrections {...{ acquisitions, placements, colourOf, selected }} onSelect={tap} />

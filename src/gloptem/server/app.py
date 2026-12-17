@@ -4,10 +4,12 @@ import asyncio
 import json
 import os
 import tempfile
+import threading
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -27,6 +29,7 @@ from gloptem.core.models import (
     Acquisition,
     AnyRecord,
     Correlation,
+    GridPlan,
     ImageDecision,
     Match,
     MatchDecision,
@@ -125,11 +128,29 @@ class Hub:
 
 
 Source = Callable[[Hub], Coroutine[None, None, None]]
+RUN_ENDING = 120.0  # seconds to wait, when the session closes, for a grid run to end and put the stage back
+
+
+class GridRun:
+    """The one grid run a session may have going, in its own thread."""
+
+    def __init__(self) -> None:
+        self.thread: threading.Thread | None = None
+        self.stop = threading.Event()
+        self.state: dict[str, Any] = {"running": False, "text": "", "done": 0, "total": 0}
+
+
 Focus = Callable[..., Any]  # `view` in focus/view.py, passed in because the areas do not import each other
 Resolve = Callable[[list[AnyRecord]], Solution | None]  # `resolve` in pipeline.py
 ByHand = Callable[..., Match | None]  # `match_by_hand` in geometry/solve.py
 Search = Callable[..., Match | str]  # `match_in_box` in pipeline.py: the match, or why there is none
+Grid = Callable[..., GridPlan]  # `plan_grid` in geometry/grid.py
+Progress = Callable[..., Any]  # `progress` in geometry/grid.py: each cell's state, or None
+Stitch = Callable[..., Any]  # `stitch_grid` in pipeline.py: what it made, or why it could not
 Raw = Callable[..., np.ndarray | None]  # `raw_image` in pipeline.py: None if the raw file is not here
+Live = Callable[..., Any]  # `where_now` in geometry/model.py: where the microscope looks now, or None
+# Takes the latest grid with the microscope, from cli.py: (records, folder, note, stop, state) -> how it ended
+RunGrid = Callable[..., str]
 Decision = Annotated[ImageDecision | MatchDecision, Body(discriminator="type")]
 
 
@@ -161,6 +182,39 @@ class Comment(Model):
     author: str
 
 
+class GridRequest(Model):
+    """A person divides one image into cells, to image each with more pixels and join them."""
+
+    parent_id: str
+    rows: int = Field(ge=1, le=20)
+    columns: int = Field(ge=1, le=20)
+    overlap: float = Field(ge=0.05, le=0.4)
+    pixels: int = Field(ge=256, le=16384)
+    dwell_time: float = Field(gt=0, le=1e-3)
+    box: tuple[Vec2, Vec2] | None = Field(
+        None, description="Opposite corners on the map, metres, of the part to divide. None: all of it"
+    )
+    author: str
+
+
+class StitchRequest(Model):
+    """A person asks for the cells of the latest grid joined into one image."""
+
+    detector: str | None = Field(None, description="As the previews name it. None: each image's first")
+
+
+class StitchResult(Model):
+    plan_id: str
+    file: str = Field(description="The TIFF's name, in the session folder")
+    used: int
+    total: int
+    missing: tuple[str, ...] = Field(description="Cells taken but left out, as their raw file was not found")
+    shape: tuple[int, int] = Field(description="Columns and rows")
+    corners: tuple[Vec2, Vec2, Vec2, Vec2] = Field(
+        description="Of the picture on the map, metres: bottom left, top left, top right, bottom right"
+    )
+
+
 class HandPlacement(Model):
     """A person put the middle of one image at a place on another."""
 
@@ -184,17 +238,29 @@ def create_app(
     watched: Sequence[Path] = (),
     search: Search | None = None,
     raw: Raw | None = None,
+    grid: Grid | None = None,
+    progress: Progress | None = None,
+    stitched: Stitch | None = None,
+    run: RunGrid | None = None,
+    live: Live | None = None,
     cube: cube_routes.Opener | None = None,
 ) -> FastAPI:
-    """session: the folder to serve previews from. Without it there are none. watched: where raw files are."""
+    """session: the folder to serve previews from. Without it there are none. watched: where raw files are.
+
+    run: only for a session that logs the microscope. Without it, a grid is taken by hand.
+    """
     hub = Hub(store, ActivityLog(session))
     log_key = uuid4().hex  # entries are numbered afresh each time a session is opened
+    grid_run = GridRun()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         hub.activity.add("program", "Session opened" if source else "Saved session opened")
         task = asyncio.create_task(source(hub)) if source else None
         yield
+        if grid_run.thread and grid_run.thread.is_alive():  # it still puts the stage back
+            grid_run.stop.set()
+            await asyncio.to_thread(grid_run.thread.join, RUN_ENDING)
         if task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -294,6 +360,143 @@ def create_app(
                 raise HTTPException(404, "That image cannot be placed there.")
             earlier = replaced(hub.records(), hand.acquisition_id, hand.author)
             await act_on(*earlier, match, MatchDecision(match_id=match.id, accepted=True, author=hand.author))
+
+    @app.post("/api/grids")
+    async def plan(request: Request, wanted: GridRequest) -> GridPlan:
+        """Save a grid of cells over one image. Nothing is imaged: this is only the plan."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        parent = next(
+            (r for r in hub.records() if isinstance(r, Acquisition) and r.id == wanted.parent_id), None
+        )
+        if not grid or parent is None:
+            raise HTTPException(404, "That image is not in this session.")
+        placed = None
+        if wanted.box is not None:
+            solved = max(
+                (r for r in hub.records() if isinstance(r, Solution)), key=lambda s: s.version, default=None
+            )
+            placed = (
+                next((p for p in solved.placements if p.acquisition_id == parent.id), None)
+                if solved
+                else None
+            )
+        to_specimen = np.array(placed.pixel_to_specimen) if placed and placed.pixel_to_specimen else None
+        try:
+            made = grid(parent, **wanted.model_dump(exclude={"parent_id"}), to_specimen=to_specimen)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+        async with deciding:
+            await act_on(made)
+        return made
+
+    @app.get("/api/grids/progress")
+    async def grid_progress() -> Any:
+        """Each cell of the latest grid: waiting, taken, joined or off, and the stage reading to aim at it."""
+        found = await asyncio.to_thread(progress, hub.records()) if progress else None
+        if found is None:
+            raise HTTPException(404, "No grid is planned, or the image it divides is not placed yet.")
+        return found
+
+    @app.post("/api/grids/stitch")
+    async def stitch_cells(request: Request, wanted: StitchRequest) -> StitchResult:
+        """Join the latest grid's cells from their raw files into a TIFF, with a picture of it for the map."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        if not stitched or session is None:
+            raise HTTPException(404, "Stitching needs the session's raw files.")
+        made = await asyncio.to_thread(stitched, hub.records(), session, watched, wanted.detector)
+        if isinstance(made, str):
+            raise HTTPException(422, made)
+        done = StitchResult(
+            plan_id=made.plan_id,
+            file=made.file.name,
+            used=made.used,
+            total=made.total,
+            missing=made.missing,
+            shape=made.shape,
+            corners=made.corners,
+        )
+        detail = f"{done.shape[0]} x {done.shape[1]} pixels, in {done.file}"
+        hub.activity.add("program", f"Joined {done.used} of {done.total} grid cells into one image", detail)
+        return done
+
+    @app.get("/api/grids/stitched")
+    async def stitched_picture() -> FileResponse:
+        """The picture of the latest grid's joined image, made by POST /api/grids/stitch."""
+        plan = next((r for r in reversed(hub.records()) if isinstance(r, GridPlan)), None)
+        picture = session / f"grid-{plan.id[:8]}.png" if session and plan else None
+        if picture is None or not picture.is_file():
+            raise HTTPException(404, "The latest grid has not been joined yet.")
+        return FileResponse(picture, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/live")
+    async def live_view() -> Any:
+        """Where the microscope is looking now, on the map, from the latest stage reading. Metres."""
+        here = await asyncio.to_thread(live, hub.records()) if live else None
+        if here is None:  # the usual answer without a microscope; a 404 each second filled the console
+            return Response(status_code=204)
+        return here
+
+    @app.get("/api/grids/run")
+    async def run_state() -> dict[str, Any]:
+        """Whether this session can take a grid with the microscope, and how a run is getting on."""
+        return {"available": run is not None, **grid_run.state}
+
+    @app.post("/api/grids/run")
+    async def start_run(request: Request) -> dict[str, Any]:
+        """A person starts taking the latest grid's cells with the microscope. Nothing else starts a run."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        if run is None:
+            raise HTTPException(
+                404, "Turn on Microscope logging for this session to take a grid automatically."
+            )
+        folder = next((f for f in watched if f.is_dir()), None)
+        if folder is None:
+            raise HTTPException(409, "The cells are saved into a watched folder, and this session has none.")
+        if grid_run.thread and grid_run.thread.is_alive():
+            raise HTTPException(409, "A grid run is already going.")
+        plan = next((r for r in reversed(hub.records()) if isinstance(r, GridPlan)), None)
+        if plan is None:
+            raise HTTPException(404, "Plan a grid first.")
+        loop, take = asyncio.get_running_loop(), run
+
+        async def snapshot() -> list[AnyRecord]:
+            return hub.records()
+
+        def records() -> list[AnyRecord]:
+            return asyncio.run_coroutine_threadsafe(snapshot(), loop).result(60)
+
+        def note(*entry: Any, **more: Any) -> None:
+            loop.call_soon_threadsafe(partial(hub.activity.add, *entry, **more))
+
+        def state(now: Any) -> None:  # `RunState` in pipeline.py
+            grid_run.state = dict(vars(now))
+
+        def work(stop: threading.Event) -> None:
+            try:
+                take(records, folder / f"gloptem-grid-{plan.id[:8]}", note, stop, state)
+            except Exception as e:  # connecting, mostly; the run reports its own
+                text = f"Could not start: {type(e).__name__}: {e}"
+                note("problem", "Grid run ended", text)
+                grid_run.state = {"running": False, "text": text, "done": 0, "total": 0}
+
+        grid_run.stop = threading.Event()
+        grid_run.state = {"running": True, "text": "Connecting to the microscope", "done": 0, "total": 0}
+        grid_run.thread = threading.Thread(target=work, args=(grid_run.stop,), daemon=True)
+        grid_run.thread.start()
+        return {"available": True, **grid_run.state}
+
+    @app.post("/api/grids/run/stop")
+    async def stop_run(request: Request) -> dict[str, Any]:
+        """Ends the run after what it is doing now. A scan under way finishes; cancel it on the microscope."""
+        if urlsplit(request.headers.get("origin", "")).hostname not in LOCAL:
+            raise HTTPException(403, "Open GloPTEM in a local browser.")
+        grid_run.stop.set()
+        if grid_run.thread and grid_run.thread.is_alive():
+            grid_run.state = {**grid_run.state, "text": "Stopping after this step"}
+        return {"available": run is not None, **grid_run.state}
 
     @app.post("/api/searches")
     async def search_box(request: Request, wanted: BoxSearch) -> None:

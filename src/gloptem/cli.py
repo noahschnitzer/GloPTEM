@@ -10,11 +10,13 @@ from gloptem.core.models import GloptemRecord
 from gloptem.core.store import Store
 
 
-def serve(store: Store, port: int, source=None, session: Path | None = None, watched=()) -> None:
+def serve(store: Store, port: int, source=None, session: Path | None = None, watched=(), run=None) -> None:
     import uvicorn
 
+    from gloptem.geometry.grid import plan_grid, progress
+    from gloptem.geometry.model import where_now
     from gloptem.geometry.solve import match_by_hand
-    from gloptem.pipeline import focus_view, match_in_box, open_cube, raw_image, resolve
+    from gloptem.pipeline import focus_view, match_in_box, open_cube, raw_image, resolve, stitch_grid
     from gloptem.server.app import STATIC, create_app
 
     if not STATIC.is_dir():
@@ -31,12 +33,38 @@ def serve(store: Store, port: int, source=None, session: Path | None = None, wat
             watched,
             match_in_box,
             raw_image,
+            plan_grid,
+            progress,
+            stitch_grid,
+            run,
+            where_now,
             open_cube,
         ),
         host="127.0.0.1",
         port=port,
         log_level="warning",
     )
+
+
+def grid_runner(host: str, port: int):
+    """A grid run on the microscope at host, for the Grid panel's Start button. It connects only for the run.
+
+    Only a person starts it. It moves the stage in x and y and takes STEM images; nothing else.
+    """
+
+    def run(records, folder, note, stop, state) -> str:
+        from gloptem.microscope.autoscript import connect, move_stage, read_state, take_stem_image
+        from gloptem.pipeline import DETECTOR, Scope, run_grid
+
+        with connect(host, port) as microscope:
+            scope = Scope(
+                read=lambda: read_state(microscope),
+                move=lambda x, y: move_stage(microscope, x, y),
+                take=lambda pixels, dwell, name: take_stem_image(microscope, DETECTOR, pixels, dwell, name),
+            )
+            return run_grid(records, scope, folder, note, stop, state)
+
+    return run
 
 
 def demo(args: argparse.Namespace) -> None:
@@ -463,9 +491,37 @@ def live(args: argparse.Namespace) -> None:
         sys.exit(str(e))
     print(f"{'Continuing' if resuming else 'Starting'} {args.session}. Press Ctrl+C to stop.")
     try:
-        serve(store, args.port, source, args.session, args.watch)
+        serve(
+            store,
+            args.port,
+            source,
+            args.session,
+            args.watch,
+            grid_runner(args.host, args.microscope_port) if args.host else None,
+        )
     finally:
         store.close()
+
+
+def stitch(args: argparse.Namespace) -> None:
+    """Join the cells of the latest grid into one TIFF, from the raw files, at the places found for them."""
+    from gloptem.pipeline import stitch_grid
+
+    store = Store(args.session)
+    try:
+        records = [r.record for r in store.all()]
+    finally:
+        store.close()
+    made = stitch_grid(records, args.session, args.watch, args.detector)
+    if isinstance(made, str):
+        sys.exit(made)
+    file = made.file
+    if args.out:
+        file = made.file.replace(args.out)
+    columns, rows = made.shape
+    for name in made.missing:
+        print(f"Left out {name}: its raw file or detector was not found")
+    print(f"Joined {made.used} of {made.total} cells into {file}: {columns} x {rows} pixels")
 
 
 def check(args: argparse.Namespace) -> None:
@@ -559,8 +615,10 @@ def setup(args: argparse.Namespace) -> None:
     import uvicorn
 
     from gloptem.capture import past
+    from gloptem.geometry.grid import plan_grid, progress
+    from gloptem.geometry.model import where_now
     from gloptem.geometry.solve import match_by_hand
-    from gloptem.pipeline import focus_view, match_in_box, open_cube, raw_image, resolve
+    from gloptem.pipeline import focus_view, match_in_box, open_cube, raw_image, resolve, stitch_grid
     from gloptem.server.app import STATIC
     from gloptem.server.setup import create_setup_app
 
@@ -579,6 +637,11 @@ def setup(args: argparse.Namespace) -> None:
             raw_image,
             open_cube,
             windows=args.windows,
+            grid=plan_grid,
+            progress=progress,
+            stitched=stitch_grid,
+            runner=grid_runner,
+            live=where_now,
         ),
         host="127.0.0.1",
         port=args.port,
@@ -664,6 +727,13 @@ def main() -> None:
     p.add_argument("--leave-out", action="append", default=[], metavar="IMAGE", help="was not in focus")
     p.add_argument("--confirm", action="append", default=[], metavar="IMAGE", help="was in focus")
     p.set_defaults(run=focus)
+
+    p = commands.add_parser("stitch", help="join the cells of a session's latest grid into one TIFF")
+    p.add_argument("session", type=Path)
+    p.add_argument("--out", type=Path, help="the file to write; by default in the session folder")
+    p.add_argument("--detector", help="as named in the map; by default the first one")
+    p.add_argument("--watch", type=Path, action="append", default=[], help="where the raw files are now")
+    p.set_defaults(run=stitch)
 
     p = commands.add_parser("check", help="read the microscope state once; read-only")
     p.add_argument("--host", required=True)

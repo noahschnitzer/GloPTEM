@@ -188,6 +188,7 @@ that raise errors.
 
 - **No stage moves, and no changes to lenses, deflectors or detectors** in version 1.
 - **Only a person triggers an exposure.** GloPTEM can suggest a linking image; the operator decides.
+- **Except a grid run**, which a person starts from the Grid panel in a session that logs the microscope. It moves the stage in x and y, within the grid plus one cell, and takes STEM images, nothing else. It stops at the first cell too far off, at any error and on Stop, never retries, and puts the stage back where it started. See [docs/plans/grid-acquisition.md](docs/plans/grid-acquisition.md).
 - **The responsible operator is present** whenever GloPTEM connects.
 - Microscope addresses, AutoScript packages and manuals are never committed.
 

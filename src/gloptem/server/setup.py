@@ -24,12 +24,28 @@ from starlette.types import Receive, Scope, Send
 
 from gloptem.core import bundle
 from gloptem.core.store import Store
-from gloptem.server.app import LOCAL, STATIC, ByHand, Focus, Raw, Resolve, Search, Source, create_app
+from gloptem.server.app import (
+    LOCAL,
+    STATIC,
+    ByHand,
+    Focus,
+    Grid,
+    Live,
+    Progress,
+    Raw,
+    Resolve,
+    RunGrid,
+    Search,
+    Source,
+    Stitch,
+    create_app,
+)
 from gloptem.server.cube import Opener
 from gloptem.server.dialog import Dialog, What
 from gloptem.server.dialog import kind as dialog_kind
 
 Prepare = Callable[[argparse.Namespace], tuple[Store, Source]]
+Runner = Callable[[str, int], RunGrid]  # `grid_runner` in cli.py: a grid run on the microscope at host, port
 SETTINGS = "gloptem.local.json"
 PREFIX = "/api/s/"  # /api/s/<key>/previews reaches /api/previews of that open session
 MAX_OPEN = 8
@@ -183,8 +199,16 @@ def create_setup_app(
     raw: Raw | None = None,
     cube: Opener | None = None,
     windows: bool = False,
+    grid: Grid | None = None,
+    progress: Progress | None = None,
+    stitched: Stitch | None = None,
+    runner: Runner | None = None,
+    live: Live | None = None,
 ) -> FastAPI:
-    """windows: choose files in the computer's own window. Only right if this runs where the person is."""
+    """windows: choose files in the computer's own window. Only right if this runs where the person is.
+
+    runner: gives a session that logs the microscope a grid run on it.
+    """
     root = root.expanduser().resolve()
     opened: dict[str, Opened] = {}
     dialog = Dialog()
@@ -250,6 +274,13 @@ def create_setup_app(
                     list(map(Path, settings.watch)),
                     search,
                     raw,
+                    grid,
+                    progress,
+                    stitched,
+                    runner(settings.host, settings.microscope_port)
+                    if runner and settings.host and settings.mode != "view"
+                    else None,
+                    live,
                     cube,
                 )
                 if settings.mode != "view":

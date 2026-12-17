@@ -222,3 +222,37 @@ def test_only_plausible_pairs_are_compared():
         assert 3 * np.sqrt(covariance[0, 0]) == 512
     assert area((300, 400), 20, overview=True)[0][0, 2] == 236  # a useful position is still used
     assert isinstance(area((300, 400), 20, scale=0.02, overview=True), str)  # still too small
+
+
+def test_neighbours_are_joined_exactly_from_the_strip_they_share(specimen):
+    """Two cells of a grid, cut from one array, so the answer is known to the pixel."""
+    from gloptem.matching.overlap import match_overlap
+
+    first, second = specimen[:512, :512], specimen[40:552, 430:942]  # 82 columns shared: 16%
+    truth = np.array([[1.0, 0, 430], [0, 1, 40]])
+    found = match_overlap(first, second, truth + [[0, 0, 6], [0, 0, -5]], np.eye(2) * 16)
+    assert found is not None and found.reason == ""
+    corners = np.array([[0, 512, 0, 512], [0, 0, 512, 512], [1, 1, 1, 1]])
+    np.testing.assert_allclose(found.child_to_parent @ corners, truth @ corners, atol=0.2)
+    match_record = to_record(found, "first", "second")
+    assert match_record is not None and match_record.child_to_parent[0][2] == pytest.approx(430, abs=0.2)
+
+    below = specimen[430:942, 20:532]  # the neighbour underneath
+    found = match_overlap(first, below, [[1.0, 0, 26], [0, 1, 426]], np.eye(2) * 16)
+    assert found is not None and found.reason == ""
+    assert found.child_to_parent[:, 2] == pytest.approx([20, 430], abs=0.2)
+
+
+def test_neighbours_that_share_too_little_or_nothing_useful_are_refused(specimen):
+    from gloptem.matching.overlap import match_overlap
+
+    first = specimen[:512, :512]
+    assert match_overlap(first, specimen[:512, 500:1012], [[1.0, 0, 500], [0, 1, 0]], np.eye(2) * 4) is None
+    blank = np.random.default_rng(1).normal(size=(512, 512))
+    found = match_overlap(first, blank, [[1.0, 0, 430], [0, 1, 40]], np.eye(2) * 16)
+    assert to_record(found, "first", "second") is None
+    lattice = lattice_only(np.random.default_rng(2), 1024)
+    found = match_overlap(
+        lattice[:512, :512], lattice[40:552, 430:942], [[1.0, 0, 433], [0, 1, 38]], np.eye(2) * 400
+    )
+    assert to_record(found, "first", "second") is None

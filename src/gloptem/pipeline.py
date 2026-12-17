@@ -3,20 +3,24 @@
 Like cli.py, this connects the other areas. They do not import it.
 """
 
+import threading
 from bisect import bisect_left
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from time import monotonic
 
 import numpy as np
+import tifffile
 
 from gloptem.capture.cube import Cube
 from gloptem.capture.past import raw_files
-from gloptem.capture.readers import ReadError, Recording, link, read
+from gloptem.capture.readers import ReadError, Recording, link, read, write_capture
 from gloptem.capture.state import fill
+from gloptem.capture.stitch import stitch
 from gloptem.core import previews
 from gloptem.core.decisions import removed
 from gloptem.core.models import (
@@ -24,16 +28,19 @@ from gloptem.core.models import (
     AnyRecord,
     Calibration,
     Correlation,
+    GridPlan,
     ImageDecision,
     Match,
     Solution,
     StateSample,
 )
 from gloptem.focus.view import view
+from gloptem.geometry.grid import taken
 from gloptem.geometry.model import assumed_calibration, stage_to_map
 from gloptem.geometry.solve import predicted_match, solve
 from gloptem.matching.choose import search_area
 from gloptem.matching.match import match, to_record
+from gloptem.matching.overlap import match_overlap
 
 CLOSER = 1.5  # how much narrower an image must be to count as a closer view
 CACHE_BYTES = 96 * 1024**2  # retain recently decoded detector images, including previews
@@ -151,6 +158,78 @@ def raw_image(a: Acquisition, session: Path, watched: Sequence[Path], detector: 
     return None
 
 
+SHOWN = 2048  # pixels on the longer side of the stitched grid drawn on the map
+
+
+@dataclass(frozen=True)
+class Stitched:
+    plan_id: str
+    file: Path  # the joined image at the cells' own pixel size, as 32-bit TIFF
+    picture: Path  # a PNG of it for the map, at most SHOWN pixels across; transparent where no cell reached
+    corners: tuple[
+        tuple[float, float], ...
+    ]  # of the picture on the map, metres: bottom left, top left, top right,
+    # bottom right
+    used: int  # cells joined
+    total: int  # cells in the plan
+    missing: tuple[str, ...]  # names of cells taken but left out, as their raw file or detector was not found
+    shape: tuple[int, int]  # columns and rows of the TIFF
+
+
+def stitch_grid(
+    records: list[AnyRecord], session: Path, watched: Sequence[Path], detector: str | None = None
+) -> Stitched | str:
+    """Join the cells of the latest grid, from their raw files, where the solution places them.
+
+    Writes grid-<plan>.tif and grid-<plan>.png into the session folder. Returns why not, if it cannot.
+    detector: as the previews name it; by default each image's first.
+    """
+    plan = next((r for r in reversed(records) if isinstance(r, GridPlan)), None)
+    solution = max((r for r in records if isinstance(r, Solution)), key=lambda s: s.version, default=None)
+    if plan is None or solution is None:
+        return "This session has no grid, or nothing placed yet."
+    gone = removed(records)
+    images = {r.id: r for r in records if isinstance(r, Acquisition) and r.id not in gone}
+    cells = taken(plan, solution, list(images.values()))
+    shown = previews.available(session)
+    placed = {p.acquisition_id: p.pixel_to_specimen for p in solution.placements}
+    tiles, missing = [], []
+    for _, id in sorted(cells.items()):
+        named = detector or next(iter(shown.get(id, [])), None)
+        image = raw_image(images[id], session, watched, named) if named else None
+        if image is None or placed[id] is None:
+            missing.append(images[id].name)
+            continue
+        tiles.append((image, np.array(placed[id])))
+    if not tiles:
+        if missing:
+            return f"The raw files of the cells taken are not here: {', '.join(missing)}."
+        return "No image has been taken for any cell of the grid yet."
+    joined, to_specimen = stitch(tiles, plan.field_of_view / plan.pixels)
+    file = session / f"grid-{plan.id[:8]}.tif"
+    # Where each pixel is on the specimen, in metres, so the result can be placed again.
+    tifffile.imwrite(file, joined.astype(np.float32), metadata={"pixel_to_specimen": to_specimen.tolist()})
+    rows, columns = joined.shape
+    covered = np.isfinite(joined)
+    low, high = np.percentile(joined[covered], previews.CONTRAST)
+    grey = np.clip((np.where(covered, joined, low) - low) / max(high - low, 1e-30) * 255, 0, 255)
+    small = previews.shrink(previews.shrink(grey, SHOWN).T, SHOWN).T
+    opacity = previews.shrink(previews.shrink(covered * 255.0, SHOWN).T, SHOWN).T
+    picture = session / f"grid-{plan.id[:8]}.png"
+    picture.write_bytes(previews.png(np.rint(small).astype(np.uint8), np.rint(opacity).astype(np.uint8)))
+    corners = [to_specimen @ [u, v, 1] for u, v in ((0, rows), (0, 0), (columns, 0), (columns, rows))]
+    return Stitched(
+        plan_id=plan.id,
+        file=file,
+        picture=picture,
+        corners=tuple((float(x), float(y)) for x, y in corners),
+        used=len(tiles),
+        total=len(plan.cells),
+        missing=tuple(missing),
+        shape=(columns, rows),
+    )
+
+
 def open_cube(a: Acquisition, session: Path, watched: Sequence[Path]) -> Cube | None:
     """The spectra or patterns of one acquisition, read lazily from its raw file. None if it is not here."""
     own = session / (a.source_path or "")
@@ -199,6 +278,7 @@ class Pipeline:
         self._restored: set[str] = set()  # brought back, and not yet compared with other images
         self._records: list[AnyRecord] = []  # all that the solver needs
         self._matched: set[str] = set()
+        self._joined: set[tuple[str, str]] = set()  # neighbouring cells of a grid already compared
         self._version = 0  # of the last solution published
         self.recordings: dict[str, Recording] = {}
         self.solution: Solution | None = None
@@ -214,6 +294,7 @@ class Pipeline:
             if r.acquisition.id in saved:
                 self.recordings[r.acquisition.id] = r
         self._matched = {r.child_id for r in records if isinstance(r, Match)}
+        self._joined = {(r.parent_id, r.child_id) for r in records if isinstance(r, Match)}
         self.solution = max(
             (r for r in records if isinstance(r, Solution)), key=lambda s: s.version, default=None
         )
@@ -237,7 +318,7 @@ class Pipeline:
         if self._note_decisions():
             self._show()
         restored, self._restored = self._restored, set()
-        if self._compare and restored and self._match_images(restored):
+        if self._compare and (bool(restored and self._match_images(restored)) | self._join_cells()):
             self._show()
 
     def _note_decisions(self) -> bool:
@@ -316,7 +397,7 @@ class Pipeline:
                 self._accept(m)
         self._solve()
         self._show()  # at once, from the stage and any drawn region; comparing images can take a minute
-        if self._compare and self._match_images(set(new)):
+        if self._compare and (self._match_images(set(new)) | self._join_cells()):
             self._show()
         return fresh
 
@@ -387,6 +468,61 @@ class Pipeline:
             self._queue([])
         return len(self._matched) > before
 
+    def _join_cells(self) -> bool:
+        """Match each cell of the latest grid with those beside and above it, through the strip they share.
+
+        Each cell is first placed in the image the grid divides. This makes neighbours meet without seams.
+        """
+        plan = next((r for r in reversed(self._records) if isinstance(r, GridPlan)), None)
+        if plan is None or self.solution is None:
+            return False
+        gone = removed(self._records)
+        imaged = [
+            r.acquisition for r in self.recordings.values() if r.images and r.acquisition.id not in gone
+        ]
+        cells = taken(plan, self.solution, imaged)
+        found = False
+        for (row, column), second in sorted(cells.items()):
+            for first in (cells.get((row, column - 1)), cells.get((row - 1, column))):
+                if first is None or (first, second) in self._joined:
+                    continue
+                self._joined.add((first, second))
+                joined = self._join(self.recordings[first], self.recordings[second])
+                if joined is not None:
+                    self._add(joined)
+                    found = True
+        if found:
+            self._solve()
+        return found
+
+    def _join(self, first: Recording, second: Recording) -> Match | None:
+        a, b = first.acquisition, second.acquisition
+        around = solve(
+            self._records, a.id
+        )  # with the first as reference, so the covariance is the pair's own
+        expected = predicted_match(around, a.id, b.id) if around else None
+        if expected is None or not (a.shape and b.shape and a.pixel_size and b.pixel_size):
+            return None
+        told, covariance = expected
+        if a.scan_rotation == b.scan_rotation:
+            # Cells scanned alike are scaled and turned alike. The solver's estimate of that, from the coarser
+            # parent, is worse, and the strip is far from the middle, where the error would show.
+            middle = np.array(b.shape) / 2
+            linear = np.eye(2) * b.pixel_size[0] / a.pixel_size[0]
+            told = np.column_stack([linear, told @ [*middle, 1] - linear @ middle])
+        shared = next((d for d in second.images if d in first.images), None)
+        one = self._image(first, shared or next(iter(first.images)))
+        two = self._image(second, shared or next(iter(second.images)))
+        start, pair = monotonic(), f"{b.name} ↔ {a.name}"
+        if self._progress:
+            self._progress("Joining grid cells", pair)
+        attempt = match_overlap(one, two, told, covariance, "same" if shared else "either")
+        if self._correlation:
+            outcome = (attempt.reason or "Accepted") if attempt else "Not enough overlap"
+            score = attempt.correlation if attempt else None
+            self._correlation(Correlation(pair, "Finished", 1, 1, score, monotonic() - start, outcome))
+        return to_record(attempt, a.id, b.id)
+
     def _match(self, parent: Recording, child: Recording) -> Match | None:
         p, a = parent.acquisition, child.acquisition
         assert self.solution and p.shape and a.shape
@@ -425,3 +561,171 @@ class Pipeline:
 def _field(r: Recording) -> float:
     a = r.acquisition
     return a.shape[0] * a.pixel_size[0] if a.shape and a.pixel_size else 0.0
+
+
+# --- Taking a grid with the microscope ---------------------------------------------------------------------
+
+SETTLED = 120.0  # seconds, after a cell is saved, for it to be read and placed
+DETECTOR = "HAADF"
+
+
+@dataclass(frozen=True)
+class Scope:
+    """What a grid run needs from the microscope. cli.py makes one from microscope/autoscript.py."""
+
+    read: Callable[[], StateSample]
+    move: Callable[[float, float], None]  # stage x and y, metres; returns once the stage is at rest
+    take: Callable[[int, float, str], tuple[np.ndarray, Acquisition]]  # pixels, dwell, name
+
+
+@dataclass(frozen=True)
+class RunState:
+    """How a grid run is getting on, for the Grid panel."""
+
+    running: bool
+    text: str
+    done: int = 0  # cells taken in this run
+    total: int = 0  # cells this run set out to take
+
+
+Note = Callable[..., None]  # `ActivityLog.add`, handed over to the server's event loop
+
+
+def run_grid(
+    records: Callable[[], list[AnyRecord]],
+    scope: Scope,
+    folder: Path,
+    note: Note,
+    stop: threading.Event,
+    state: Callable[[RunState], None] = lambda s: None,
+    detector: str = DETECTOR,
+    poll: float = 1.0,
+    settled: float = SETTLED,
+) -> str:
+    """Take the cells of the latest grid not yet taken, one by one, and say how the run ended.
+
+    A person started it. For each cell the stage goes where `progress` says, worked out from where the last
+    cell was found, and the image is saved into `folder`, a watched folder, as a TIFF read back like any other
+    file. The next move waits until the cell is placed. The run ends at the first cell found further off
+    than half the overlap, at any error, and when `stop` is set, and is never retried. Moves stay within the
+    grid plus one cell. The stage goes back to where it started, whatever happened.
+    """
+    from gloptem.geometry.grid import SAME_SIZE, progress
+
+    now = records()
+    plan = next((r for r in reversed(now) if isinstance(r, GridPlan)), None)
+    first = progress(now)
+    if plan is None or first is None:
+        return "No grid is planned, or the image it divides is not placed yet."
+    reading = scope.read()
+    if reading.optical_mode != "Stem":
+        return f"The microscope is not in STEM mode ({reading.optical_mode or 'unknown'})."
+    view = reading.scan_field_of_view
+    if view is None or abs(view / plan.field_of_view - 1) > SAME_SIZE:
+        shown = "unknown" if view is None else f"{view * 1e6:.2f} µm"
+        return (
+            f"Set the field of view to {plan.field_of_view * 1e6:.2f} µm, as planned, before starting. "
+            f"It is {shown}."
+        )
+    if reading.stage.x is None or reading.stage.y is None:
+        return "Cannot read the stage position."
+    if any(c.stage is None for c in first.cells):
+        return "There is no stage reading to work out the moves from."
+    aims = np.array([c.stage for c in first.cells if c.stage is not None])
+    low, high = aims.min(axis=0) - plan.field_of_view, aims.max(axis=0) + plan.field_of_view
+    todo = [(c.row, c.column) for c in first.cells if c.state in ("waiting", "off")]
+    if not todo:
+        return "Every cell is taken already."
+
+    start = (reading.stage.x, reading.stage.y)
+    where = lambda key: f"Row {key[0] + 1}, column {key[1] + 1}"  # noqa: E731
+    done, moved, ended, failed = 0, False, "Every cell is taken.", False
+    seconds = len(todo) * plan.pixels**2 * plan.dwell_time
+    note(
+        "microscope",
+        f"Grid run started: {len(todo)} of {len(first.cells)} cells",
+        f"{plan.pixels} pixels at {plan.dwell_time * 1e6:g} µs, about {seconds:.0f} s of scanning",
+    )
+    try:
+        for key in todo:
+            if stop.is_set():
+                ended = "Stopped."
+                break
+            state(RunState(True, f"{where(key)}: moving the stage", done, len(todo)))
+            now = records()
+            cells = progress(now)
+            if cells is None or cells.plan_id != plan.id:
+                ended = "The grid was planned again, so the run stopped."
+                break
+            aim = next(c.stage for c in cells.cells if (c.row, c.column) == key)
+            if aim is None or not (np.all(low <= aim) and np.all(aim <= high)):
+                ended = f"{where(key)} would take the stage outside the grid, so the run stopped."
+                break
+            note("microscope", f"Stage to x {aim[0] * 1e6:.3f} µm, y {aim[1] * 1e6:.3f} µm", where(key))
+            moved = True
+            scope.move(*aim)
+            if stop.is_set():
+                ended = "Stopped."
+                break
+            state(RunState(True, f"{where(key)}: scanning", done, len(todo)))
+            name = f"grid-{plan.id[:8]}-r{key[0] + 1}c{key[1] + 1}-{datetime.now(UTC):%H%M%S}"
+            note("microscope", f"STEM image {name}", f"{detector}, {plan.pixels} pixels")
+            data, acquisition = scope.take(plan.pixels, plan.dwell_time, name)
+            write_capture(folder, data, acquisition, detector)
+            state(RunState(True, f"{where(key)}: placing it", done, len(todo)))
+            placed = _placed(records, name, stop, poll, settled)
+            if placed is None:
+                ended = (
+                    "Stopped."
+                    if stop.is_set()
+                    else f"{name} was saved but not placed within {settled:.0f} s, so the run stopped."
+                )
+                break
+            done += 1
+            after = progress(placed)
+            cell = next((c for c in after.cells if (c.row, c.column) == key), None) if after else None
+            if cell is None or cell.acquisition_id != _named(placed, name):
+                # Not on its cell, so the next move would be aimed blind. Usually it was not matched.
+                ended = (
+                    f"{name} was placed, but not on {where(key)}, so the run stopped. Check it on the map."
+                )
+                failed = True
+                break
+            if cell.state == "off" and cell.offset is not None:
+                off = float(np.hypot(*cell.offset))
+                ended = (
+                    f"{where(key)} landed {off * 1e9:.0f} nm from the plan, more than half the overlap, "
+                    "so the run stopped. Start again to take it again, or plan again."
+                )
+                break
+    except Exception as e:  # a cancelled scan raises too: it is the operator's decision, never retried
+        ended, failed = f"Stopped by an error: {type(e).__name__}: {e}", True
+    finally:
+        if moved:
+            try:
+                scope.move(*start)
+                note("microscope", "Stage back to where the grid run started")
+            except Exception as e:
+                ended, failed = f"{ended} The stage could not be moved back: {type(e).__name__}: {e}", True
+        note("problem" if failed else "microscope", "Grid run ended", ended)
+        state(RunState(False, ended, done, len(todo)))
+    return ended
+
+
+def _named(records: list[AnyRecord], name: str) -> str | None:
+    return next((r.id for r in records if isinstance(r, Acquisition) and r.name == name), None)
+
+
+def _placed(
+    records: Callable[[], list[AnyRecord]], name: str, stop: threading.Event, poll: float, settled: float
+) -> list[AnyRecord] | None:
+    """The records once the image of that name has a place, or None if it has none in time."""
+    deadline = monotonic() + settled
+    while not stop.is_set() and monotonic() < deadline:
+        now = records()
+        image = next((r for r in now if isinstance(r, Acquisition) and r.name == name), None)
+        solution = max((r for r in now if isinstance(r, Solution)), key=lambda s: s.version, default=None)
+        if image and solution and any(p.acquisition_id == image.id for p in solution.placements):
+            return now
+        stop.wait(poll)
+    return None

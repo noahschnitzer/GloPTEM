@@ -8,6 +8,7 @@ belong on the specimen; that is the solver's job.
 | `match.py` | `find` uses the region selected in GloPTEM, or searches the whole image. `match` compares two images around any prediction. `to_record` turns a good result into a `Match`, and a doubtful one into `None` |
 | `choose.py` | `search_area` decides whether two images are worth comparing, and how widely to search. The overview is searched whatever the stage says |
 | `linking.py` | `linking_image` decides whether an image needs a linking image, and suggests its field of view |
+| `overlap.py` | `match_overlap` finds where two images of the same scale meet, such as cells of a grid, from the strip they share |
 | `evaluate.py` | Scores the matcher on pairs with known answers |
 
 ## Using it
@@ -35,6 +36,11 @@ has been tried and before the stage moves. It only suggests; a person decides wh
 `match` first takes the predicted rotation and scale as right, which needs one comparison rather than about 35. On
 2026-12-16, 23 real matches were all within 0.06 degrees and 0.3% of the metadata. If the child is not found beyond
 doubt (`QUICK_LEAD`), everything the sigmas allow is searched, so a wrong rotation costs time and not the match.
+
+`match_overlap(first, second, predicted, covariance)` cuts out the strip of `second` predicted to lie inside `first` and
+finds it with `match`, so the same refusals apply. It keeps the predicted rotation and scale: a thin strip fixes where
+it is far better than how it is turned. So pass a rotation and scale that are right, such as those from the metadata
+for two images scanned alike. Taking them from a coarse parent left neighbours 2 to 3 nm apart on simulated cells.
 
 ## Keep
 

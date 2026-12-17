@@ -217,6 +217,34 @@ class Match(Record):
         return self
 
 
+class GridCell(Model):
+    """One cell of a grid, as a square in its parent's pixels. Rows go down and columns across the parent."""
+
+    row: int = Field(ge=0)
+    column: int = Field(ge=0)
+    centre: Vec2 = Field(description="In the parent's pixels")
+    size: Positive = Field(description="Width and height, in the parent's pixels")
+
+
+class GridPlan(Record):
+    """Cells to image over one image, each with more pixels, to join into a wider view than any one image.
+
+    Neighbouring cells overlap, so that each can be matched with the next. Cells are taken row by row, each
+    row in the same direction.
+    """
+
+    type: Literal["grid_plan"] = "grid_plan"
+    parent_id: str
+    rows: int = Field(ge=1)
+    columns: int = Field(ge=1)
+    overlap: float = Field(ge=0, lt=0.5, description="Fraction of a cell shared with each neighbour")
+    pixels: int = Field(gt=0, description="Pixels across each cell")
+    dwell_time: Positive
+    field_of_view: Positive = Field(description="Width of each cell on the specimen, metres")
+    cells: tuple[GridCell, ...] = Field(min_length=1)
+    author: str
+
+
 class MatchDecision(Record):
     """A person accepts or rejects a match. The latest decision for a match applies."""
 
@@ -305,6 +333,7 @@ AnyRecord = Annotated[
     | Match
     | MatchDecision
     | ImageDecision
+    | GridPlan
     | Solution,
     Field(discriminator="type"),
 ]

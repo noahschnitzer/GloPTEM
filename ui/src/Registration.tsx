@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useApi } from "./api";
-import type { Acquisition } from "./records";
-import { searchInBox } from "./session";
+import { formatLength } from "./format";
+import type { Acquisition, GridPlan } from "./records";
+import { gridRun, nextCell, planGrid, searchInBox, startGridRun, stitchGrid, stopGridRun, type Box, type CellState, type GridProgress, type GridRun, type Stitched } from "./session";
 
 export type Correlation = {
   pair: string;
@@ -159,7 +160,7 @@ export function Registration({ status }: { status: Progress }) {
 }
 
 /** What the map does with a drag: move the selected image, or draw a box to register it in. */
-export type Tool = "move" | "box";
+export type Tool = "move" | "box" | "area";
 
 /** Placing the selected image by hand when registration did not find it, and registering it again near there. */
 export function Manual({ image, reference, tool, author, onTool }: { image?: Acquisition; reference: string; tool?: Tool; author: string; onTool: (tool?: Tool) => void }) {
@@ -190,5 +191,156 @@ export function Manual({ image, reference, tool, author, onTool }: { image?: Acq
       </div>
       {problem && <small role="alert">{problem}</small>}
     </section>
+  );
+}
+
+/** Divide the selected image into cells, to image each with more pixels and join them into one wider view. */
+export function Grid({ image, plan, author, tool, onTool, area, onAreaUsed, progress, stageFrom, stitched, onStitched, showStitched, onShowStitched, showGrid, onShowGrid }: { image?: Acquisition; plan?: GridPlan; author: string; tool?: Tool; onTool: (tool?: Tool) => void; area?: Box; onAreaUsed: () => void; progress?: GridProgress; stageFrom?: string; stitched?: Stitched; onStitched: (s: Stitched) => void; showStitched: boolean; onShowStitched: (show: boolean) => void; showGrid: boolean; onShowGrid: (show: boolean) => void }) {
+  const base = useApi();
+  const [grid, setGrid] = useState({ rows: 3, columns: 3, overlap: 15, pixels: 2048, dwell: 2 });
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const set = (key: keyof typeof grid) => (e: { target: { value: string } }) => setGrid({ ...grid, [key]: Number(e.target.value) });
+  const cells = grid.rows * grid.columns;
+  const seconds = cells * grid.pixels ** 2 * grid.dwell * 1e-6; // scan time alone; flyback adds more
+  const shown = plan && plan.parent_id === image?.id ? plan : undefined;
+  const save = async (box?: Box) => {
+    setBusy(true);
+    const { rows, columns, overlap, pixels, dwell } = grid;
+    setProblem((await planGrid(base, { parent_id: image!.id, rows, columns, overlap: overlap / 100, pixels, dwell_time: dwell * 1e-6, box }, author)) ?? undefined);
+    setBusy(false);
+  };
+  useEffect(() => {
+    if (!area) return;
+    onAreaUsed();
+    if (image) void save(area); // planned as soon as the box is drawn
+  }, [area]);
+  return (
+    <section className="grid-plan">
+      <h2>Grid</h2>
+      <small className="hint">{image ? <>Divide <strong>{image.name}</strong> into cells, each imaged with more pixels.</> : "Select an image to divide into a grid."}</small>
+      <div className="grid-fields">
+        <label>Rows <input type="number" min={1} max={20} value={grid.rows} onChange={set("rows")} /></label>
+        <label>Columns <input type="number" min={1} max={20} value={grid.columns} onChange={set("columns")} /></label>
+        <label>Overlap % <input type="number" min={5} max={40} value={grid.overlap} onChange={set("overlap")} /></label>
+        <label>Pixels <input type="number" min={256} max={16384} step={256} value={grid.pixels} onChange={set("pixels")} /></label>
+        <label>Dwell µs <input type="number" min={0.1} max={1000} step={0.1} value={grid.dwell} onChange={set("dwell")} /></label>
+      </div>
+      <small>{cells} cells, at least {seconds < 120 ? `${Math.round(seconds)} s` : `${Math.round(seconds / 60)} min`} of scanning</small>
+      {shown && <small>Planned: cells {formatLength(shown.field_of_view)} across, pixels {formatLength(shown.field_of_view / shown.pixels)}</small>}
+      <div className="manual-buttons">
+        <button type="button" disabled={!image || busy || !!tool} onClick={() => save()}
+          title="Divide all of the image">{shown ? "Plan again" : "Plan grid"}</button>
+        <button type="button" disabled={!image || busy} aria-pressed={tool === "area"} onClick={() => onTool(tool === "area" ? undefined : "area")}
+          title="Draw a box on the map, and divide only the part of the image inside it">Plan in a box</button>
+        <label title="Draw the grid's cells on the map"><input type="checkbox" checked={showGrid} disabled={!plan} onChange={(e) => onShowGrid(e.target.checked)} /> Show grid</label>
+      </div>
+      {problem && <small role="alert">{problem}</small>}
+      {plan && progress?.plan_id === plan.id && (
+        <Run {...{ plan, progress, stageFrom, onStitched, showStitched, onShowStitched }} stitched={stitched?.plan_id === plan.id ? stitched : undefined} />
+      )}
+    </section>
+  );
+}
+
+const micrometres = (v: number) => `${(v * 1e6).toFixed(3)} µm`; // as the microscope shows the stage
+
+/** Taking the grid by hand: how far it has got, and where to put the stage for the next cell. */
+function Run({ plan, progress, stageFrom, stitched, onStitched, showStitched, onShowStitched }: { plan: GridPlan; progress: GridProgress; stageFrom?: string; stitched?: Stitched; onStitched: (s: Stitched) => void; showStitched: boolean; onShowStitched: (show: boolean) => void }) {
+  const base = useApi();
+  const [joining, setJoining] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  const join = async () => {
+    setJoining(true);
+    setProblem(undefined);
+    const made = await stitchGrid(base);
+    if (typeof made === "string") setProblem(made);
+    else onStitched(made);
+    setJoining(false);
+  };
+  const count = (...states: CellState["state"][]) => progress.cells.filter((c) => states.includes(c.state)).length;
+  const next = nextCell(progress);
+  const where = (c: CellState) => `Row ${c.row + 1}, column ${c.column + 1}`;
+  return (
+    <div className="grid-run" role="group" aria-label="Grid progress">
+      <small>
+        {count("taken", "joined", "off")} of {progress.cells.length} taken, {count("joined")} joined to a neighbour
+        {count("off") > 0 && <>, <strong className="off">{count("off")} too far off</strong></>}
+      </small>
+      {next ? (
+        <div className="grid-next" role="status">
+          {next.state === "off" && next.offset ? (
+            <small role="alert">
+              {where(next)} landed {formatLength(Math.hypot(...next.offset))} from the plan, more than half the{" "}
+              {formatLength(plan.overlap * plan.field_of_view)} it shares with each neighbour. Take it again.
+            </small>
+          ) : (
+            <small>Next: {where(next)}</small>
+          )}
+          {next.stage ? (
+            <span className="stage">Stage x {micrometres(next.stage[0])}, y {micrometres(next.stage[1])}</span>
+          ) : (
+            <small className="hint">No stage reading to work it out from yet.</small>
+          )}
+          {stageFrom && <small className="hint">From where {stageFrom} was found, so its move error and drift are allowed for.</small>}
+        </div>
+      ) : (
+        <small role="status">Every cell is taken.</small>
+      )}
+      <Automatic plan={plan} left={count("waiting", "off")} />
+      <div className="manual-buttons">
+        <button type="button" disabled={joining || count("taken", "joined", "off") === 0} onClick={join}
+          title="Join the cells taken so far into one image, from their raw files, where they were found">{joining ? "Stitching…" : stitched ? "Stitch again" : "Stitch"}</button>
+      </div>
+      {problem && <small role="alert">{problem}</small>}
+      {stitched && (
+        <div className="grid-stitched" role="status" aria-label="Stitched">
+          <small>
+            Joined {stitched.used} of {stitched.total} cells into <code>{stitched.file}</code>, {stitched.shape[0]} × {stitched.shape[1]} pixels.
+            {stitched.missing.length > 0 && <> Left out, as their raw files were not found: {stitched.missing.join(", ")}.</>}
+          </small>
+          <label><input type="checkbox" checked={showStitched} onChange={(e) => onShowStitched(e.target.checked)} /> Show on the map</label>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Taking the grid with the microscope, in a session that logs it. A person starts it; Stop ends it. */
+function Automatic({ plan, left }: { plan: GridPlan; left: number }) {
+  const base = useApi();
+  const [run, setRun] = useState<GridRun>();
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    const look = () => void gridRun(base).then((r) => live && setRun(r));
+    look();
+    const timer = setInterval(look, 1500);
+    return () => { live = false; clearInterval(timer); };
+  }, [base]);
+  if (!run?.available) return null;
+  const seconds = left * plan.pixels ** 2 * plan.dwell_time; // scan time alone; moves and flyback add more
+  const start = async () => {
+    const ask = `Take ${left} cell${left === 1 ? "" : "s"} with the microscope? GloPTEM will move the stage in x and y `
+      + `and scan each cell, about ${Math.ceil(seconds)} s of scanning, then put the stage back. `
+      + `The field of view must already be ${formatLength(plan.field_of_view)}. The operator must be present.`;
+    if (!window.confirm(ask)) return;
+    setProblem(await startGridRun(base));
+    setRun(await gridRun(base));
+  };
+  const stop = async () => {
+    setProblem(await stopGridRun(base));
+    setRun(await gridRun(base));
+  };
+  return (
+    <div className="grid-auto" role="group" aria-label="Automatic grid">
+      {run.running ? (
+        <button type="button" className="danger" onClick={stop} title="End the run after the current step. Cancel a scan under way on the microscope">Stop</button>
+      ) : (
+        <button type="button" disabled={left === 0} onClick={start} title="Move the stage to each cell still to take and scan it">Take with the microscope</button>
+      )}
+      {run.text && <small role="status">{run.running && run.total ? `${run.done} of ${run.total}. ` : ""}{run.text}</small>}
+      {problem && <small role="alert">{problem}</small>}
+    </div>
   );
 }

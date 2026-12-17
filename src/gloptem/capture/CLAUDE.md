@@ -6,6 +6,7 @@
 | `past.py` | `inspect` says what an earlier experiment holds, and which export covers it. `raw_files` finds its files after a move |
 | `state.py` | `fill` adds the stage position from the state log to a file that has none |
 | `readers.py` | `read` turns one file into `Recording`s. `link` connects scans to the survey images they were drawn on, and gives each spectrum image the ADF taken with it |
+| `stitch.py` | `stitch` joins images into one at their solved places, blending where they overlap. Used by `gloptem stitch` |
 | `cube.py` | `Cube` looks inside an EELS or 4D-STEM scan: the average, a position or box, and a virtual image from an energy window or a ring of the pattern |
 
 A `Recording` holds the `Acquisition` record, functions that load its images, the lazy 4D-STEM array (rows, columns, then the
@@ -19,6 +20,7 @@ pattern) or EELS array (rows, columns, then the energy, whatever order the file 
 | Velox `.emd` | Metres and radians | UTC | `Scan.ScanArea`, as fractions of the full field |
 | Velox 4D-STEM `.mrc` + `.xml` | None | With time zone | None |
 | Nion Swift `.dm3` | Metres and radians | With time zone, when present | None |
+| GloPTEM's own `.tif` (`write_capture`) | Metres and radians, read at the scan | UTC | None |
 | Others | None | Sometimes | None |
 
 ## Keep

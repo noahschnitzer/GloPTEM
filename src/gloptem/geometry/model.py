@@ -10,10 +10,12 @@ moves along lab axes whatever the tilt. Drift during a scan is not modelled yet.
 """
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 import numpy as np
 
-from gloptem.core.models import Acquisition, AnyRecord, Calibration, Solution, Surface
+from gloptem.core.decisions import removed
+from gloptem.core.models import Acquisition, AnyRecord, Calibration, Solution, StateSample, Surface
 
 Array = np.ndarray
 
@@ -154,6 +156,61 @@ def stage_to_map(records: list[AnyRecord], acquisition_id: str) -> Array | None:
     ]
     linear = np.column_stack(steps)
     return np.column_stack([linear, np.array(position) - linear @ (a.stage.x, a.stage.y)])
+
+
+@dataclass(frozen=True)
+class Here:
+    """Where the microscope is looking now, on the map, from the latest reading. Metres."""
+
+    centre: tuple[float, float]
+    corners: tuple[tuple[float, float], ...]  # the scan field, if its size was read; else empty
+    field_of_view: float | None
+    stage: tuple[float, float]
+    moving: bool | None
+    age: float  # seconds since the reading; long during a scan, which holds up readings
+    from_image: str  # the placed image the stage reading is worked out from
+
+
+def where_now(records: list[AnyRecord], now: datetime | None = None) -> Here | None:
+    """The latest stage reading, put on the map through the latest image placed by matching.
+
+    That image carries the slips and drift found so far, as `stage_to_map` says. The scan field is drawn
+    square, turned as that image is: a scan rotation changed since then is not shown. None without a reading
+    or a placed image.
+    """
+    state = next((r for r in reversed(records) if isinstance(r, StateSample) and r.stage.x is not None), None)
+    solution = max((r for r in records if isinstance(r, Solution)), key=lambda s: s.version, default=None)
+    if state is None or solution is None or state.stage.y is None:
+        return None
+    placed = {p.acquisition_id: p for p in solution.placements if p.support != "predicted"}
+    gone = removed(records)
+    images = [r for r in records if isinstance(r, Acquisition) and r.id in placed and r.id not in gone]
+    for a in sorted(images, key=lambda a: a.time_start, reverse=True):
+        chart = stage_to_map(records, a.id)
+        if chart is None:
+            continue
+        stage = np.array([state.stage.x, state.stage.y])
+        centre = chart @ [*stage, 1]
+        corners: tuple[tuple[float, float], ...] = ()
+        affine = placed[a.id].pixel_to_specimen
+        if state.scan_field_of_view and affine is not None:
+            axes = np.array(affine)[:, :2]
+            u, v = (axes / np.linalg.norm(axes, axis=0) * state.scan_field_of_view / 2).T
+            corners = tuple(
+                (float(x), float(y))
+                for x, y in (centre - u + v, centre + u + v, centre + u - v, centre - u - v)
+            )
+        age = ((now or datetime.now(UTC)) - state.time).total_seconds()
+        return Here(
+            centre=(float(centre[0]), float(centre[1])),
+            corners=corners,
+            field_of_view=state.scan_field_of_view,
+            stage=(float(stage[0]), float(stage[1])),
+            moving=state.stage_moving,
+            age=max(0.0, age),
+            from_image=a.name,
+        )
+    return None
 
 
 def motion_for(

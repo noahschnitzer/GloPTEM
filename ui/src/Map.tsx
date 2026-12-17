@@ -1,6 +1,6 @@
 import { LinearInterpolator, type OrthographicViewState, OrthographicView } from "@deck.gl/core";
 import { PathStyleExtension, type PathStyleExtensionProps } from "@deck.gl/extensions";
-import { IconLayer, LineLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
+import { BitmapLayer, IconLayer, LineLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
 import DeckGL from "@deck.gl/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FLAG_COLOUR, type Flag, isIncomplete } from "./flags";
@@ -14,10 +14,10 @@ import { pack } from "./packing";
 import { type Deck, Decks, Fan } from "./Fan";
 import { type Stacked, stacks } from "./stacks";
 import type { Tool } from "./Registration";
-import { placeByHand, searchInBox } from "./session";
+import { nextCell, placeByHand, searchInBox, type Box, type CellState, type GridProgress, type Here, type Stitched } from "./session";
 import { type Member, Packs } from "./Packs";
 import { usePreviewImages } from "./previews";
-import type { Acquisition, Match, Placement, Solution } from "./records";
+import type { Acquisition, GridPlan, Match, Placement, Solution } from "./records";
 import { COLOURS, MODALITY_NAMES } from "./colours";
 import { icon, type Kind, Shape } from "./symbols";
 import { inside } from "./layers";
@@ -31,6 +31,7 @@ interface Item {
   centre: Point;
   uncertainty: Point[];
   alternatives: Quad[]; // the outline moved to each other position that fits about as well
+  toMap: ((x: number, y: number) => Point) | null; // its pixels to the map
 }
 
 const UM = 1e6; // the map is drawn in micrometres
@@ -66,15 +67,16 @@ function toItem(acquisition: Acquisition, placement: Placement, blend: number): 
   const affine = mix(placement.pixel_to_specimen, placement.stage_pixel_to_specimen, blend);
   const centre: Point = [position[0] * UM, position[1] * UM];
   let outline: Quad | null = null;
+  let toMap: Item["toMap"] = null;
   if (affine && acquisition.shape) {
     const [[a, b, tx], [c, d, ty]] = affine;
     const [w, h] = acquisition.shape;
-    const toMap = (x: number, y: number): Point => [(a * x + b * y + tx) * UM, (c * x + d * y + ty) * UM];
+    toMap = (x: number, y: number): Point => [(a * x + b * y + tx) * UM, (c * x + d * y + ty) * UM];
     outline = [toMap(0, 0), toMap(w, 0), toMap(w, h), toMap(0, h)];
   }
   const shifted = (to: Point): Quad => outline!.map(([x, y]) => [x + to[0] * UM - centre[0], y + to[1] * UM - centre[1]]) as Quad;
   const alternatives = outline && blend === 0 ? placement.alternatives.map((a) => shifted(a as Point)) : [];
-  return { acquisition, placement, outline, centre, uncertainty: ellipse(centre, placement.absolute), alternatives };
+  return { acquisition, placement, outline, centre, uncertainty: ellipse(centre, placement.absolute), alternatives, toMap };
 }
 
 /** Whether a point lies inside a drawn outline, which is always convex. */
@@ -161,7 +163,7 @@ const DASH: { [S in Placement["support"]]: [number, number] } = {
   manual: [1.5, 3],
 };
 
-function Legend({ kinds, incomplete }: { kinds: Kind[]; incomplete: boolean }) {
+function Legend({ kinds, incomplete, live }: { kinds: Kind[]; incomplete: boolean; live: boolean }) {
   const line = (dash: string, colour = "#ededed") => (
     <svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" stroke={colour} strokeWidth="2" strokeDasharray={dash} /></svg>
   );
@@ -174,6 +176,7 @@ function Legend({ kinds, incomplete }: { kinds: Kind[]; incomplete: boolean }) {
       <li>{line("1.5 3", "#85858b")}Other position that fits</li>
       <li>{line("", "#85858b")}Match between two images</li>
       {incomplete && <li>{line("", `rgb(${FLAG_COLOUR})`)}Incomplete scan</li>}
+      {live && <li>{line("", "rgb(235, 80, 235)")}Microscope now; amber while moving</li>}
       <li><svg width="26" height="14" aria-hidden="true"><circle cx="13" cy="7" r="5.5" fill="none" stroke={`rgb(${FLAG_COLOUR})`} strokeWidth="2" /></svg>Flagged</li>
     </ul>
   );
@@ -380,21 +383,41 @@ interface Props {
   registering?: Registering;
   /** Gather unmatched images into stacks */
   stacking: boolean;
+  packing: boolean; // close images of a similar size share one circle
   author: string;
   /** Chosen in the Registration tab: what a drag on the map does to the selected image */
   tool?: Tool;
   onTool: (tool?: Tool) => void;
+  /** A box drawn with the "area" tool, for a grid over the selected image */
+  onArea?: (box: Box) => void;
   /** A right click on the map, with the image under the pointer if there is one */
   onMenu?: (id: string | undefined, x: number, y: number) => void;
   /** The image that holds each image, as the list nests them: for the path above the map and going up a level */
   parentOf?: Map<string, string>;
   /** Back, forward or up a level, each time a new object is given */
   nav?: { to: Nav };
+  /** The latest grid planned, drawn over the image it divides */
+  grid?: GridPlan;
+  /** How far that grid has got: each cell is drawn by its state */
+  progress?: GridProgress;
+  /** Its cells joined into one image, drawn over them */
+  stitched?: Stitched;
+  /** Where the microscope is looking now: its scan field, drawn over everything */
+  scope?: Here;
 }
 
 export type Nav = "back" | "forward" | "up";
 
-export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, onTap, signals, hidden, backdrop, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, author, tool, onTool, onMenu, parentOf, nav }: Props) {
+type Cell = { quad: Quad; state: CellState["state"]; next: boolean };
+/** Waiting cells dashed in amber, taken ones grey, joined ones green, and cells too far off red */
+const CELL_COLOURS: Record<CellState["state"], [number, number, number, number]> = {
+  waiting: [240, 200, 90, 220],
+  taken: [215, 215, 215, 220],
+  joined: [110, 200, 140, 235],
+  off: [235, 90, 70, 255],
+};
+
+export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSelect, onTap, signals, hidden, backdrop, circles, flags, colourOf, kindOf, matches, links, coverage, goTo, fade, registering, stacking, packing, author, tool, onTool, onArea, onMenu, parentOf, nav, grid, progress, stitched, scope }: Props) {
   const base = useApi();
   const box = useRef<HTMLDivElement>(null);
   const pointer = useRef<Point | undefined>(undefined); // where the pointer is on the map, in micrometres
@@ -434,7 +457,9 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   // host: the image to place it on. Without one, the smallest wider image under the pointer, as for Move.
   const [placing, setPlacing] = useState<{ id: string; host?: string; at?: Point; problem?: string; busy?: boolean }>();
   // A box drawn where an image should be, to look for it only there.
-  const [boxing, setBoxing] = useState<{ id: string; from?: Point; to?: Point; problem?: string; busy?: boolean }>();
+  const [boxing, setBoxing] = useState<{ id: string; from?: Point; to?: Point; problem?: string; busy?: boolean; area?: boolean }>();
+  // The magnifier: while on, a drag draws a box, and letting go zooms to it. It stays on until turned off.
+  const [magnify, setMagnify] = useState<{ from?: Point; to?: Point }>();
 
   // Views left by a jump, to go back to as in a browser. Panning and zooming by hand are not jumps.
   const viewNow = useRef(view);
@@ -577,7 +602,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   });
   // The selected image, and images being registered, always stay out of circles.
   const loose = new Set([selected, registering?.child, registering?.parent].filter((id): id is string => !!id));
-  const packs = view ? pack(members, scale, loose) : [];
+  const packs = view && packing ? pack(members, scale, loose) : [];
   const working = registering && !registering.outcome ? registering.child : undefined;
   const pulse = usePulse(!!working);
   const isChild = (i: Item) => i.acquisition.id === registering?.child;
@@ -690,17 +715,80 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
   };
   const search = async (from: Point, to: Point) => {
     if (!boxing || boxing.busy) return;
-    if (Math.abs(to[0] - from[0]) * scale < 8 || Math.abs(to[1] - from[1]) * scale < 8) return setBoxing({ id: boxing.id });
+    if (Math.abs(to[0] - from[0]) * scale < 8 || Math.abs(to[1] - from[1]) * scale < 8) return setBoxing({ id: boxing.id, area: boxing.area });
+    const corners: Box = [[from[0] / UM, from[1] / UM], [to[0] / UM, to[1] / UM]];
+    if (boxing.area) {
+      setBoxing(undefined);
+      onTool(undefined);
+      return onArea?.(corners);
+    }
     setBoxing({ ...boxing, from, to, busy: true, problem: undefined });
-    const corners: [[number, number], [number, number]] = [[from[0] / UM, from[1] / UM], [to[0] / UM, to[1] / UM]];
     const problem = await searchInBox(base, boxing.id, corners, author);
     setBoxing(problem ? { id: boxing.id, from, to, problem } : undefined);
     if (!problem) onTool(undefined);
   };
+  // Steps of half a zoom level, about the middle of the view. Not remembered as jumps, as for the wheel.
+  const zoomBy = (step: number) => {
+    const now = viewNow.current;
+    if (!now) return;
+    const zoom = Math.min(Math.max((now.zoom as number) + step, now.minZoom ?? -4), now.maxZoom ?? 24);
+    jump({ ...plain(now), zoom }, false);
+  };
+  const magnified = (from: Point, to: Point) => {
+    setMagnify({});
+    if (Math.abs(to[0] - from[0]) * scale < 8 || Math.abs(to[1] - from[1]) * scale < 8) return; // a click, not a box
+    jump({ ...fit([from, to], size[0], size[1], 1), minZoom: -4, maxZoom: 24 });
+  };
+  // The magnifier follows the pointer itself, not deck.gl's drag, and turns a point on the screen into one on the map by
+  // the view alone: only where the view is, nothing about the specimen.
+  const onMap = (e: { clientX: number; clientY: number }): Point | undefined => {
+    const now = viewNow.current;
+    const rect = box.current?.getBoundingClientRect();
+    if (!now || !rect) return undefined;
+    const s = 2 ** (now.zoom as number);
+    const [x, y] = now.target as number[];
+    return [x! + (e.clientX - rect.left - rect.width / 2) / s, y! - (e.clientY - rect.top - rect.height / 2) / s];
+  };
+  const startMagnify = (e: React.PointerEvent) => {
+    if (!magnify || e.button !== 0 || (e.target as Element).closest("button, input, select, details, .fan, .placing")) return;
+    const from = onMap(e);
+    if (!from) return;
+    e.preventDefault();
+    setMagnify({ from, to: from });
+    const move = (m: PointerEvent) => {
+      const to = onMap(m);
+      if (to) setMagnify({ from, to });
+    };
+    const up = (u: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      magnified(from, onMap(u) ?? from);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   useEffect(() => {
-    const id = selected && selected !== reference ? selected : undefined;
+    if (tool) setMagnify(undefined); // another tool takes the drag
+  }, [tool]);
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      const typing = t.isContentEditable || ["TEXTAREA", "SELECT"].includes(t.tagName) || (t.tagName === "INPUT" && !["checkbox", "radio"].includes((t as HTMLInputElement).type)) || !!t.closest("dialog[open], [role=menu]");
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "+" || e.key === "=") zoomBy(0.5);
+      else if (e.key === "-" || e.key === "_") zoomBy(-0.5);
+      else if (e.key === "z" || e.key === "Z") setMagnify((m) => (m || tool ? undefined : {}));
+      else if (e.key === "Escape" && magnify) setMagnify(undefined); // otherwise Escape is the page's, to clear the selection
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, [tool, !!magnify]);
+  useEffect(() => {
+    const id = selected && (tool === "area" || selected !== reference) ? selected : undefined; // any image can be divided
     setPlacing((p) => (tool === "move" && id ? { id } : p?.host ? p : undefined));
-    setBoxing((b) => (tool === "box" && id ? { id } : b?.busy ? b : undefined));
+    setBoxing((b) => ((tool === "box" || tool === "area") && id ? { id, area: tool === "area" } : b?.busy ? b : undefined));
   }, [tool]);
   useEffect(() => {
     if (!placing && !boxing) return;
@@ -735,6 +823,18 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     onTap(marker ?? imageAt(at));
   };
 
+  // The grid's cells move with the image they divide.
+  const divided = grid && items.find((i) => i.acquisition.id === grid.parent_id)?.toMap;
+  const known = progress && grid && progress.plan_id === grid.id ? progress : undefined;
+  const next = nextCell(known);
+  const cells: Cell[] = divided
+    ? grid.cells.map(({ row, column, centre: [x, y], size }) => {
+        const h = size / 2;
+        const state = known?.cells.find((c) => c.row === row && c.column === column)?.state ?? "waiting";
+        const quad: Quad = [divided(x - h, y - h), divided(x + h, y - h), divided(x + h, y + h), divided(x - h, y + h)];
+        return { quad, state, next: next?.row === row && next.column === column };
+      })
+    : [];
   const layers = [
     ...(survey && !coverage && image(survey)
       ? [new ContrastLayer({
@@ -888,6 +988,61 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
     ...(held && moved && image(held)
       ? [new ContrastLayer({ id: "held", image: image(held)!.bitmap, ...transform(path(held)!), bounds: [moved[3], moved[0], moved[1], moved[2]], opacity: 0.75 })]
       : []),
+    ...(stitched
+      ? (() => {
+          const [bottomLeft, topLeft, topRight, bottomRight] = stitched.corners.map(([x, y]): [number, number] => [x * UM, y * UM]);
+          return [new BitmapLayer({ id: "stitched", image: stitched.url, bounds: [bottomLeft!, topLeft!, topRight!, bottomRight!] })];
+        })()
+      : []),
+    new PolygonLayer<Cell, PathStyleExtensionProps<Cell>>({
+      id: "grid-cells",
+      data: [...cells].sort((a, b) => Number(a.next) - Number(b.next) || Number(a.state === "off") - Number(b.state === "off")), // on top
+      getPolygon: (c) => c.quad,
+      getFillColor: (c) => (c.next ? [240, 200, 90, 45] : [0, 0, 0, 0]),
+      getLineColor: (c) => CELL_COLOURS[c.state],
+      getLineWidth: (c) => (c.next ? 3 : c.state === "off" ? 2.5 : 1.5),
+      lineWidthUnits: "pixels",
+      getDashArray: (c) => (c.state === "waiting" && !c.next ? [4, 3] : [0, 0]),
+      extensions: [new PathStyleExtension({ dash: true })],
+      updateTriggers: { getFillColor: known, getLineColor: known, getLineWidth: known, getDashArray: known },
+    }),
+    // Magenta while still, amber while the stage moves. Dashed once the reading is old, as during a scan, which holds readings up.
+    new PolygonLayer<Here, PathStyleExtensionProps<Here>>({
+      id: "live-field",
+      data: scope?.corners.length ? [scope] : [],
+      getPolygon: (h) => h.corners.map(([x, y]): Point => [x * UM, y * UM]),
+      getFillColor: (h) => (h.moving ? [240, 170, 60, 30] : [235, 80, 235, 30]),
+      getLineColor: (h) => (h.moving ? [240, 170, 60, 255] : [235, 80, 235, 255]),
+      getLineWidth: 2.5,
+      lineWidthUnits: "pixels",
+      getDashArray: (h) => (h.age > 3 ? [6, 4] : [0, 0]),
+      extensions: [new PathStyleExtension({ dash: true })],
+      updateTriggers: { getFillColor: scope?.moving, getLineColor: scope?.moving, getDashArray: scope && scope.age > 3 },
+    }),
+    new ScatterplotLayer<Here>({
+      id: "live-centre",
+      data: scope ? [scope] : [],
+      getPosition: (h) => [h.centre[0] * UM, h.centre[1] * UM],
+      getRadius: 5,
+      radiusUnits: "pixels",
+      filled: false,
+      stroked: true,
+      getLineColor: (h) => (h.moving ? [240, 170, 60, 255] : [235, 80, 235, 255]),
+      getLineWidth: 2,
+      lineWidthUnits: "pixels",
+      updateTriggers: { getLineColor: scope?.moving },
+    }),
+    new PolygonLayer<Quad, PathStyleExtensionProps<Quad>>({
+      id: "zoom-box",
+      data: magnify?.from && magnify.to ? [[magnify.from, [magnify.to[0], magnify.from[1]], magnify.to, [magnify.from[0], magnify.to[1]]] as Quad] : [],
+      getPolygon: (q) => q,
+      getFillColor: [237, 237, 237, 20],
+      getLineColor: [237, 237, 237, 230],
+      getLineWidth: 1.5,
+      lineWidthUnits: "pixels",
+      getDashArray: [5, 4],
+      extensions: [new PathStyleExtension({ dash: true })],
+    }),
     new PolygonLayer<Quad, PathStyleExtensionProps<Quad>>({
       id: "search-box",
       data: boxing?.from && boxing.to ? [[boxing.from, [boxing.to[0], boxing.from[1]], boxing.to, [boxing.from[0], boxing.to[1]]] as Quad] : [],
@@ -934,6 +1089,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
         e.preventDefault();
         onMenu(imageAt(pointer.current), e.clientX, e.clientY);
       }}
+      onPointerDownCapture={startMagnify}
       onPointerLeave={() => {
         pointer.current = undefined;
         if (readout.current) readout.current.textContent = "";
@@ -948,7 +1104,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             // Double-click zoom makes every single click wait ~300 ms to rule out a double click.
             // Moving an image or drawing a box takes the drag; the wheel still zooms.
             // A flung drag coasts to a stop. The wheel and pinch are handled above, for the trackpad.
-            controller={{ doubleClickZoom: false, dragPan: !placing && !boxing, scrollZoom: false, inertia: still() ? false : 300 }}
+            controller={{ doubleClickZoom: false, dragPan: !placing && !boxing && !magnify, scrollZoom: false, inertia: still() ? false : 300 }}
             layers={layers}
             onClick={(info) =>
               click(
@@ -964,9 +1120,11 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
               }
               if (placing && !placing.busy && info.coordinate) setPlacing({ ...placing, at: info.coordinate as Point });
             }}
-            onDragStart={(info) => {
-              const at = info.coordinate as Point | undefined;
-              if (boxing && !boxing.busy && at) setBoxing({ id: boxing.id, from: at, to: at });
+            onDragStart={(info, event) => {
+              // A box starts where the button went down, not where the drag was first noticed.
+              const down = info.viewport?.unproject([info.x - event.deltaX, info.y - event.deltaY]);
+              const at = (down?.slice(0, 2) ?? info.coordinate) as Point | undefined;
+              if (boxing && !boxing.busy && at) setBoxing({ id: boxing.id, area: boxing.area, from: at, to: at });
             }}
             onDrag={(info) => {
               const at = info.coordinate as Point | undefined;
@@ -979,7 +1137,7 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
               if (placing && at) void put(at);
               if (boxing?.from && at) void search(boxing.from, at);
             }}
-            getCursor={({ isHovering }) => (placing || boxing ? "crosshair" : isHovering ? "pointer" : "grab")}
+            getCursor={({ isHovering }) => (placing || boxing ? "crosshair" : magnify ? "zoom-in" : isHovering ? "pointer" : "grab")}
           />
           <Packs
             {...{ packs, project, open, spread, selected, matches, signals, colourOf }}
@@ -1009,11 +1167,20 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             <span className="readout" ref={readout} aria-hidden="true" />
           </div>
           <ScaleBar perPixel={1 / (2 ** (view.zoom as number) * UM)} />
-          <Legend kinds={[...new Set(visible.map((i) => kindOf(i.acquisition)))].sort()} incomplete={visible.some((i) => isIncomplete(i.acquisition))} />
+          <Legend kinds={[...new Set(visible.map((i) => kindOf(i.acquisition)))].sort()} incomplete={visible.some((i) => isIncomplete(i.acquisition))} live={!!scope} />
           <div className="map-buttons">
             <div className="tool-group">
               <button type="button" className="icon-button" aria-label="Overview" data-tip="Overview" data-tip-body="Fit the whole map in view" data-key="O" onClick={() => show(reference)}>
                 <Icon name="overview" />
+              </button>
+              <button type="button" className="icon-button" aria-label="Zoom in" data-tip="Zoom in" data-tip-body="About the middle of the view" data-key="+" onClick={() => zoomBy(0.5)}>
+                <Icon name="plus" />
+              </button>
+              <button type="button" className="icon-button" aria-label="Zoom out" data-tip="Zoom out" data-key="−" onClick={() => zoomBy(-0.5)}>
+                <Icon name="minus" />
+              </button>
+              <button type="button" className="icon-button" aria-label="Zoom to a box" aria-pressed={!!magnify} data-tip="Zoom to a box" data-tip-body="While on, drag a box on the map: letting go zooms to it. Click again or press Esc to stop" data-key="Z" disabled={!!tool} onClick={() => setMagnify(magnify ? undefined : {})}>
+                <Icon name="magnify" />
               </button>
               <button type="button" className="icon-button" aria-label="Zoom to selected" data-tip="Zoom to selected" data-key="F" onClick={() => show(selected)} disabled={!selected}>
                 <Icon name="target" />
@@ -1078,9 +1245,9 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
             </div>
           )}
           {boxing && (
-            <div className="placing" role="group" aria-label="Register in a box">
+            <div className="placing" role="group" aria-label={boxing.area ? "Grid in a box" : "Register in a box"}>
               <span role="status">
-                {boxing.busy ? <>Registering <strong>{names.get(boxing.id)}</strong> in the box. This can take a minute.</> : <>Drag a box where <strong>{names.get(boxing.id)}</strong> should be. It is registered only there.</>}
+                {boxing.area ? <>Drag a box over the part of <strong>{names.get(boxing.id)}</strong> to divide into a grid.</> : boxing.busy ? <>Registering <strong>{names.get(boxing.id)}</strong> in the box. This can take a minute.</> : <>Drag a box where <strong>{names.get(boxing.id)}</strong> should be. It is registered only there.</>}
                 {boxing.problem && <span role="alert"> {boxing.problem}</span>}
               </span>
               {!boxing.busy && <button type="button" onClick={() => { setBoxing(undefined); onTool(undefined); }}>Cancel</button>}
