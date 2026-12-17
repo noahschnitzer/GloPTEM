@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from scipy import ndimage as ndi
@@ -129,13 +130,25 @@ def warp(data, m, xyz):
     )
 
 
-def refine(parent, child, centre):
-    """Two smoothing levels. Optimisation variables in pixels and hundredths of a radian."""
+def inside(data, m, xyz):
+    """Where each sample lands in `data`, and whether it lands in it at all."""
+    coords = m[:3, :3] @ xyz + m[:3, 3, None]
+    within = np.all((coords >= 0) & (coords <= np.array(data.shape)[:, None] - 1), axis=0)
+    return ndi.map_coordinates(data, coords, output=np.float64, order=1, mode="nearest"), within
+
+
+def refine(parent, child, centre, angles=None):
+    """Two smoothing levels. Optimisation variables in pixels and hundredths of a radian from the start.
+
+    Only samples that land inside the reference count, so a field hanging over an edge is fitted on the part
+    that is there. A pose that leaves less than `MIN_INSIDE` of the field in the reference scores nothing.
+    """
+    angles = np.zeros(3) if angles is None else angles
     xyz = points(child)
     x = np.zeros(6)
 
     def transform(v):
-        return matrix(parent, child, centre + v[:3], v[3:] * 0.01)
+        return matrix(parent, child, centre + v[:3], angles + v[3:] * 0.01)
 
     for sigma in (1.25, 0.45):
         p = ndi.gaussian_filter(parent.data, sigma)
@@ -143,7 +156,10 @@ def refine(parent, child, centre):
         target = warp(c, np.eye(4), xyz)
 
         def loss(v, p=p, target=target):
-            return -ncc(target, warp(p, transform(v), xyz))
+            values, within = inside(p, transform(v), xyz)
+            if within.mean() < MIN_INSIDE:
+                return 0.0
+            return -ncc(target[within], values[within])
 
         fit = minimize(
             loss,
@@ -156,27 +172,117 @@ def refine(parent, child, centre):
     return transform(x)
 
 
-def align(parent, child, xp=np):
-    ratio = child.pitch / parent.pitch
-    extent = (np.array(child.data.shape) - 1) * ratio
-    size = np.rint(extent).astype(int) + 1
-    if min(size) < 5 or np.any(size > parent.data.shape):
+MIN_INSIDE = 0.3  # of a field's samples that must lie in the reference for a pose to count
+MIN_OVERLAP = 0.35  # of a field's volume that a position must overlap the reference
+SPREAD = (8, -8, 16, -16, 24, -24, 32, -32, 40, -40)  # in-plane turns to try when the first search is unsure
+SWITCH = 0.05  # how much better another turn must score than none
+CLEAR = (0.3, 0.12)  # a peak this high, and this far above the best rival, needs no other rotation
+
+
+def template(parent, child, angles):
+    """The field on the reference's voxel grid, turned by `angles`, and which voxels of it are covered."""
+    r = Rotation.from_rotvec(angles).as_matrix()
+    a = np.diag(1 / parent.pitch) @ r @ np.diag(child.pitch)  # field index -> reference index, linear part
+    cc = (np.array(child.data.shape) - 1) / 2
+    corners = np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)]) * cc
+    span = np.ptp(corners @ a.T, axis=0)
+    size = np.ceil(span).astype(int) + 1
+    if min(size) < 5:
         raise ValueError(f"Field spans {size} reference voxels. Check voxel sizes and binning.")
+    inverse = np.linalg.inv(a)
+    offset = cc - inverse @ ((size - 1) / 2)
+    ratio = child.pitch / parent.pitch
     smoothed = ndi.gaussian_filter(child.data, 0.45 / ratio)
-    template = ndi.affine_transform(
-        smoothed,
-        np.diag(1 / ratio),
-        offset=(extent - size + 1) / 2 / ratio,
-        output_shape=tuple(size),
-        order=1,
-        mode="nearest",
-    )
-    best, phase, peak, rival = coarse(parent.data, template, xp)
-    half = (size - 1) / 2
-    start = matrix(parent, child, best + half, np.zeros(3))
-    fitted = refine(parent, child, best + half)
+    shape = tuple(int(n) for n in size)
+    data = ndi.affine_transform(smoothed, inverse, offset=offset, output_shape=shape, order=1, cval=0.0)
+    covered = ndi.affine_transform(np.ones(child.data.shape, "f"), inverse, offset=offset, output_shape=shape)
+    return data.astype("f"), covered > 0.999
+
+
+def search(parent, data, covered, xp=np):
+    """Normalised correlation over the voxels both volumes cover, for every shift with enough overlap.
+
+    Returns the template's first corner in reference indices (negative if it hangs over), the best score and
+    the best rival's score at least a few voxels away. Scores are correlation times the fraction
+    of the template that overlaps, so a lucky match on a sliver does not beat a full overlap. Where the whole
+    template is inside, a score is the correlation itself.
+    """
+    shape = np.array(parent.shape)
+    full = tuple(int(n + k - 1) for n, k in zip(shape, data.shape, strict=True))
+    import scipy.fft as sfft
+
+    def forward(a) -> Any:
+        return sfft.rfftn(a, s=full, workers=-1) if xp is np else xp.fft.rfftn(a, s=full)
+
+    def back(a) -> Any:
+        return sfft.irfftn(a, s=full, workers=-1) if xp is np else xp.fft.irfftn(a, s=full)
+
+    p = xp.asarray(parent, dtype="f")
+    p = p - p.mean()
+    m = xp.asarray(covered, dtype="f")
+    t = xp.asarray(data, dtype="f") * m
+    t = (t - t.sum() / m.sum()) * m
+    one = xp.ones(p.shape, dtype="f")
+    fm, ft, ft2 = forward(m), forward(t), forward(t * t)
+    fp, fp2, f1 = forward(p), forward(p * p), forward(one)
+
+    def over(a, b):  # sum over the overlap of a[x + shift] * b[x], for every shift
+        return back(a * b.conj())
+
+    n = over(f1, fm)
+    sp, sp2, st, st2, spt = over(fp, fm), over(fp2, fm), over(f1, ft), over(f1, ft2), over(fp, ft)
+    total = float(m.sum())
+    ok = n >= MIN_OVERLAP * total
+    safe = xp.maximum(n, 1.0)
+    var_p = xp.maximum(sp2 - sp * sp / safe, 0.0)
+    var_t = xp.maximum(st2 - st * st / safe, 0.0)
+    scores = (spt - sp * st / safe) / xp.sqrt(xp.maximum(var_p * var_t, 1e-12))
+    ok &= (var_p > 1e-7 * safe * float(p.var())) & (var_t > 1e-9 * safe)
+    scores = xp.where(ok, scores, -1.0)
+    rank = xp.where(ok, scores * xp.maximum(n, 0.0) / total, -np.inf)
+    rank = np.asarray(rank.get() if hasattr(rank, "get") else rank)
+    scores = np.asarray(scores.get() if hasattr(scores, "get") else scores)
+    best = np.array(np.unravel_index(int(rank.argmax()), rank.shape))
+    peak = float(rank[tuple(best)])
+    rank[tuple(slice(max(0, b - 4), b + 5) for b in best)] = -np.inf
+    rival = float(rank.max())
+    origin = np.where(best >= shape, best - np.array(full), best)
+    return origin, peak, rival if np.isfinite(rival) else None
+
+
+def align(parent, child, xp=np):
+    """Place a field in the reference. Returns the poses of each stage, the peak and its best rival.
+
+    A first search assumes the same orientation. If its peak is weak or ambiguous, the field is also turned
+    in-plane in steps and the best-supported turn is refined, so a field taken with the stage rotated can
+    still be found. Fields thicker than the reference, or hanging over its edge, are fitted on the overlap.
+    """
+    flat = np.zeros(3)
+    data, covered = template(parent, child, flat)
+    first = (flat, (data, covered), *search(parent.data, data, covered, xp))
+    tries = [first]
+    if first[3] < CLEAR[0] or first[4] is None or first[3] - first[4] < CLEAR[1]:
+        for degrees in SPREAD:
+            angles = np.array([np.radians(degrees), 0.0, 0.0])
+            turned = template(parent, child, angles)
+            tries.append((angles, turned, *search(parent.data, *turned, xp)))
+    # No turn is the prior: another must beat it clearly, or weak similar peaks would pick one at random.
+    best = max(tries, key=lambda t: t[3])
+    angles, (data, _), origin, peak, rival = best if best[3] > first[3] + SWITCH else first
+    centre = origin + (np.array(data.shape) - 1) / 2
+    fitted = refine(parent, child, centre, angles)
+    translation = matrix(parent, child, first[2] + (np.array(first[1][0].shape) - 1) / 2, flat)
     return (
-        {"phase": matrix(parent, child, phase + half, np.zeros(3)), "coarse": start, "rigid": fitted},
+        {"phase": phase(parent, child, translation, xp), "coarse": translation, "rigid": fitted},
         peak,
         rival,
     )
+
+
+def phase(parent, child, fallback, xp=np):
+    """The phase-correlation baseline. It needs the whole field in the reference; if not, the fallback."""
+    data, _ = template(parent, child, np.zeros(3))
+    if np.any(np.array(data.shape) > parent.data.shape):
+        return fallback
+    _, found, _, _ = coarse(parent.data, data, xp)
+    return matrix(parent, child, found + (np.array(data.shape) - 1) / 2, np.zeros(3))

@@ -6,7 +6,7 @@
 
 ## Starting point
 
-The branch includes 3D MRC import, CPU and CUDA translation search, rigid refinement, a learned review flag and a browser viewer. The [synthetic benchmark](../../examples/tomography/benchmark.json) covers 14 known placements. Mean three-slab SSIM was 0.354 for phase correlation, 0.459 for translation alone and 0.805 after rigid refinement. The unrelated control was flagged. The simulated fields share an underlying density, so these numbers only establish performance on this fixture.
+The branch includes 3D MRC import, CPU and CUDA translation search, rigid refinement, a learned review flag and a browser viewer. The [synthetic benchmark](../../examples/tomography/benchmark.json) covers 14 known placements. Mean three-slab SSIM was 0.380 for phase correlation, 0.455 for translation alone and 0.805 after rigid refinement. The unrelated control was flagged. The simulated fields share an underlying density, so these numbers only establish performance on this fixture.
 
 **Experimental validation is the next priority.** Keep the current implementation as the baseline. Record its commit before changing the solver. Use one reconstruction family throughout the first run. Keep the low-magnification volume and the second reconstruction family for follow-up checks.
 

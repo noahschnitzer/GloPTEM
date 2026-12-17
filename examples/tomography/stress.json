@@ -66,16 +66,16 @@
   {
     "seed": 411,
     "case": "large rotation",
-    "rms_voxels": 0.8470998072711794,
-    "score": 0.9034921760024063,
-    "accurate": true,
+    "rms_voxels": 47.842647358831734,
+    "score": 0.0005073448597054941,
+    "accurate": false,
     "passed": false
   },
   {
     "seed": 411,
     "case": "unrelated",
     "rms_voxels": null,
-    "score": 0.00016976555643495172,
+    "score": 0.00022885891998933032,
     "accurate": false,
     "passed": false
   },
@@ -106,8 +106,8 @@
   {
     "seed": 412,
     "case": "large rotation",
-    "rms_voxels": 0.04225953395242925,
-    "score": 0.9989646497409045,
+    "rms_voxels": 0.0417831426769792,
+    "score": 0.9989641834515349,
     "accurate": true,
     "passed": true
   },
@@ -115,7 +115,7 @@
     "seed": 412,
     "case": "unrelated",
     "rms_voxels": null,
-    "score": 0.0003428282035660399,
+    "score": 0.000341930371231603,
     "accurate": false,
     "passed": false
   },
@@ -146,8 +146,8 @@
   {
     "seed": 413,
     "case": "large rotation",
-    "rms_voxels": 0.038820984508310834,
-    "score": 0.9994387379857719,
+    "rms_voxels": 0.03896105124348284,
+    "score": 0.9994387258781896,
     "accurate": true,
     "passed": true
   },
@@ -155,7 +155,7 @@
     "seed": 413,
     "case": "unrelated",
     "rms_voxels": null,
-    "score": 0.00026824575014281176,
+    "score": 0.0005774352792090465,
     "accurate": false,
     "passed": false
   },
@@ -195,7 +195,7 @@
     "seed": 414,
     "case": "unrelated",
     "rms_voxels": null,
-    "score": 0.00011579476935917664,
+    "score": 0.00014558849040881028,
     "accurate": false,
     "passed": false
   },

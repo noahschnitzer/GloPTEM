@@ -9,6 +9,7 @@ import numpy as np
 
 from gloptem.volume.confidence import FEATURES, features, predict
 from gloptem.volume.registration import align, backend, load
+from gloptem.volume.uncertainty import overlaps, reasons, summary
 
 
 def preview(grid, limit):
@@ -32,6 +33,7 @@ def review(
     reference, scale = preview(parent, 160)
     rows = []
     fields = []
+    grids = []
     report = dict(
         reference=str(reference_path),
         backend=xp.__name__,
@@ -46,6 +48,8 @@ def review(
         values = features(parent, child, methods["rigid"])
         score = predict(values)
         passed = score >= 0.8 and (rival is None or peak - rival >= 0.03)
+        grids.append((child, methods["rigid"]))
+        spread = summary(parent, child, methods["rigid"])
         original = {
             name: (parent.original @ m @ np.linalg.inv(child.original)).tolist()
             for name, m in methods.items()
@@ -59,7 +63,9 @@ def review(
             rival=rival,
             features=dict(zip(FEATURES, values.tolist(), strict=True)),
             seconds=perf_counter() - start,
+            **spread,
             stride=child.stride.tolist(),
+            shape_voxels=(np.array(child.data.shape) * child.stride).tolist(),
             pitch_angstrom_zyx=(child.pitch / child.stride).tolist(),
         )
         rows.append(row)
@@ -70,6 +76,10 @@ def review(
                 score=score,
                 passed=passed,
                 ncc=float(values[0]),
+                inside=float(values[5]),
+                edge_nm=spread["edge_nm"],
+                sigma_nm=spread["sigma_nm"],
+                sigma_deg=spread["sigma_deg"],
                 image=image,
                 methods={name: (np.linalg.inv(scale) @ m @ step).tolist() for name, m in methods.items()},
             )
@@ -77,6 +87,27 @@ def review(
         if out is None:
             continue
         print(f"{path.name} · {'pass' if passed else 'review'} · score {score:.3f}", flush=True)
+        (out / "transforms.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    # Fields that share ground should agree with each other, which does not depend on the reference.
+    shared = overlaps(parent, grids) if len(grids) > 1 else [[] for _ in grids]
+    for n, (row, field) in enumerate(zip(rows, fields, strict=True)):
+        names = [fields[o - 1]["name"] for o, _, _ in shared[n]]
+        row["overlaps"] = [
+            dict(field=a, correlation=c, samples=k) for a, (_, c, k) in zip(names, shared[n], strict=True)
+        ]
+        why = reasons(
+            np.array([row["features"][f] for f in FEATURES]),
+            row["score"],
+            row["peak"],
+            row["rival"],
+            row["edge_nm"],
+            float(parent.pitch.min()) / 10,
+            [(o, c) for o, c, _ in shared[n] if rows[o - 1]["passed"]],  # only trusted neighbours count
+        )
+        row["reasons"] = why
+        field["reasons"] = why
+        field["overlaps"] = [dict(n=o, name=fields[o - 1]["name"], correlation=c) for o, c, _ in shared[n]]
+    if out is not None:
         (out / "transforms.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return dict(version=1, title=title, reference=reference, fields=fields)
 
@@ -101,6 +132,21 @@ def demo(args):
 
 
 def commands(parser):
+    from gloptem.volume import agree, export
+
+    p = parser.add_parser(
+        "compare-3d", help="compare two registration reports of the same fields (WARP and IsoNet)"
+    )
+    p.add_argument("first", type=Path)
+    p.add_argument("second", type=Path)
+    p.add_argument("--out", type=Path, required=True, help="where to write agreement.json")
+    p.set_defaults(run=agree.run)
+    p = parser.add_parser(
+        "export-3d", help="write each field resampled into the reference frame as MRC files"
+    )
+    p.add_argument("report", type=Path, help="transforms.json from register-3d")
+    p.add_argument("--out", type=Path, required=True)
+    p.set_defaults(run=export.run)
     for name in ("register-3d", "demo-3d"):
         demo_mode = name == "demo-3d"
         p = parser.add_parser(name, help="run the synthetic 3D demo" if demo_mode else "register MRC volumes")

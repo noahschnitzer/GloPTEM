@@ -1,0 +1,194 @@
+[
+  {
+    "seed": 510,
+    "case": "rotated 25\u00b0",
+    "rms_voxels": 0.08361812726135194,
+    "score": 0.9977385213532626,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 510,
+    "case": "rotated 40\u00b0",
+    "rms_voxels": 0.05243847031202756,
+    "score": 0.9948800018268067,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 510,
+    "case": "cut off at the edge",
+    "rms_voxels": 0.12184324244896881,
+    "score": 0.9997954919893823,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 510,
+    "case": "reference thinner than the field",
+    "rms_voxels": 0.2758737913021131,
+    "score": 0.9992410461655628,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 511,
+    "case": "rotated 25\u00b0",
+    "rms_voxels": 0.026598175920337256,
+    "score": 0.9983728915872636,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 511,
+    "case": "rotated 40\u00b0",
+    "rms_voxels": 0.0425774275426587,
+    "score": 0.9941894690919592,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 511,
+    "case": "cut off at the edge",
+    "rms_voxels": 0.047024785916899854,
+    "score": 0.9997816218390201,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 511,
+    "case": "reference thinner than the field",
+    "rms_voxels": 0.11746979681242599,
+    "score": 0.9981919219931913,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 512,
+    "case": "rotated 25\u00b0",
+    "rms_voxels": 0.06046303897429305,
+    "score": 0.9979816373992214,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 512,
+    "case": "rotated 40\u00b0",
+    "rms_voxels": 0.042941100499369084,
+    "score": 0.9963896115947234,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 512,
+    "case": "cut off at the edge",
+    "rms_voxels": 0.09731360522214169,
+    "score": 0.9994069246582777,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 512,
+    "case": "reference thinner than the field",
+    "rms_voxels": 0.10214220792974794,
+    "score": 0.9984097780151391,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 513,
+    "case": "rotated 25\u00b0",
+    "rms_voxels": 0.07600771168965086,
+    "score": 0.998834081480513,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 513,
+    "case": "rotated 40\u00b0",
+    "rms_voxels": 0.057320619305462964,
+    "score": 0.9967802224345407,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 513,
+    "case": "cut off at the edge",
+    "rms_voxels": 0.042443406995473366,
+    "score": 0.999686827582983,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 513,
+    "case": "reference thinner than the field",
+    "rms_voxels": 0.5723474541398674,
+    "score": 0.9974875214688287,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 514,
+    "case": "rotated 25\u00b0",
+    "rms_voxels": 0.07624381547326378,
+    "score": 0.9988667305338307,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 514,
+    "case": "rotated 40\u00b0",
+    "rms_voxels": 0.05535694145608215,
+    "score": 0.9982609344271416,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 514,
+    "case": "cut off at the edge",
+    "rms_voxels": 0.12285914666438831,
+    "score": 0.9995627428955511,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 514,
+    "case": "reference thinner than the field",
+    "rms_voxels": 0.2876571046199818,
+    "score": 0.9993873905480039,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 515,
+    "case": "rotated 25\u00b0",
+    "rms_voxels": 0.030578253849702367,
+    "score": 0.9985332294651381,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 515,
+    "case": "rotated 40\u00b0",
+    "rms_voxels": 0.0553475625028714,
+    "score": 0.9955412274947171,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 515,
+    "case": "cut off at the edge",
+    "rms_voxels": 0.12658968338101903,
+    "score": 0.9997211299314956,
+    "accurate": true,
+    "passed": true
+  },
+  {
+    "seed": 515,
+    "case": "reference thinner than the field",
+    "rms_voxels": 0.06515748539866546,
+    "score": 0.9993067484374608,
+    "accurate": true,
+    "passed": true
+  }
+]

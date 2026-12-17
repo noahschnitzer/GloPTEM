@@ -26,12 +26,25 @@ standalone demo. To enable GPU search on a CUDA 12 workstation with the runtime 
 installed, add `python -m pip install -e '.[cuda]'` and specify `--device cuda`.
 The automatic backend falls back to NumPy if the CUDA smoke test is unavailable.
 
-1. Drag the maximum intensity projection to rotate it. Scroll to zoom.
-2. Choose field 05. Switch from phase correlation to translation only, then rigid refinement.
-3. Move the reference/field slider back and forth. Look for the same structures in all three
-   planes. Change the depth of each slice independently.
-4. Inspect the orange control. The solver always proposes a pose, even for an unrelated
-   field. Its low score is a reason to inspect the match before using it.
+The review is a workspace. The 3D view, the slice and the evidence are floating windows: drag one by its title
+bar, resize it from any edge or corner (each has a minimum size), expand it with ⤢ or a double-click on its bar,
+and let them overlap. The side panel lists the windows. Click a name to bring that window to the front and flash
+its edge, untick it to hide it, or choose **Arrange** to put them all back. Below the windows it lists the data:
+the wide field (the reference) first, then every volume placed in it.
+
+1. In the 3D view, drag to orbit and shift-drag (or right-drag) to pan. On a trackpad, two-finger scrolling
+   orbits, pinching zooms, and shift with two-finger scrolling pans. A mouse wheel zooms. Double-click resets.
+   If the direction feels backwards, tick **Invert scroll**.
+2. Click a field's name in the side panel, or click its box in 3D. Switch the placement from phase correlation to
+   translation only, then rigid refinement.
+3. In the slice, choose the plane (XY, XZ or YZ) and move the depth slider, or scroll over the slice. The yellow
+   plane in the 3D view marks it. Compare the reference and the field with **Blend**, **Overlay** (reference in
+   magenta, field in green) or **Difference**.
+4. To look at a few volumes, choose **None**, then tick them. Use ★ to mark volumes you find interesting and
+   **★ Marked** to show only those. **! Review** shows only the placements with a red mark. Click the wide field
+   to see just the reference in the slice.
+5. Inspect the orange control. The solver always proposes a pose, even for an unrelated field. Its low score and
+   the reasons in the evidence window are a reason to inspect the match before using it.
 
 ## Open raw MRC files from the Start screen
 
@@ -70,6 +83,43 @@ gloptem register-3d medium.mrc high/*.mrc --device cuda --out sessions/real3d
   are searched. The initial search assumes common orientation, accurate scale and similar
   contrast. Severe rotations, cropped thickness, missing structure, repeated texture and
   nonrigid distortions can all cause failure. The solver does not search arbitrary rotations.
+
+## Checking and exporting a registration
+
+Each field in `transforms.json` and in the review carries more than a pass or review label.
+
+- `sigma_nm`, `sigma_deg` and `edge_nm` give the 1σ uncertainty of the pose, from the curvature of the correlation
+  at the fit: per axis in nm and degrees, and the displacement at the worst corner of the field. The formula is
+  inflated by a factor measured on synthetic fields (`INFLATE` in `volume/uncertainty.py`), so it covers about 90%
+  of them there. It has not been checked on experimental volumes. Treat it as relative until it has.
+- `reasons` says in words why a field should be looked at: part of it outside the reference, weak or unevenly
+  distributed agreement, a rival position that scores almost as well, a large uncertainty, or disagreement with an
+  overlapping field that passed.
+- `overlaps` lists the correlation between each field and the fields it overlaps, sampled at the same reference
+  points. It does not use the reference, so it is an independent check.
+
+```bash
+# the WARP and IsoNet reconstructions of the same fields: how far apart are the two answers?
+gloptem compare-3d sessions/warp/transforms.json sessions/isonet/transforms.json --out sessions/agreement.json
+# each field resampled onto the reference grid, with the reference over the same box (origin set for ChimeraX)
+gloptem export-3d sessions/real3d/transforms.json --out sessions/real3d/aligned
+```
+
+`compare-3d` pairs fields by file name, or by order if the names differ, and assumes both reconstructions share a
+physical origin. `export-3d` writes `<field>_in_reference.mrc` and `<field>_reference_crop.mrc`; voxels the field
+does not cover are zero.
+
+### Harder placements
+
+The search also handles a field turned in-plane, a field that hangs over the reference's edge and a reference
+thinner than the field. If the first search (same orientation) is weak or ambiguous, the field is turned in steps
+of 8° up to 40° and refined from the best-supported turn, which has to beat no turn by a clear margin. Positions are
+searched with a masked correlation over the voxels both volumes cover, weighted by the fraction that overlaps.
+
+`python scripts/stress_hard.py out.json` runs these cases. On six specimens each, 0 of 24 placements were within one
+reference voxel before and 24 of 24 are now, with no false accepts. The original stress cases are unchanged except
+that one of six large three-axis rotations (about 14°, 18° and 14°) is now missed rather than barely hit. Both
+times it was flagged.
 
 ## How it works
 
@@ -116,8 +166,8 @@ transfer functions. These are controlled software tests.
 
 | Method | Mean RFI 3D SSIM | Median RMS displacement (nm) | Median rotation error |
 |---|---:|---:|---:|
-| Phase correlation | 0.354 | 0.708 | 6.62° |
-| Translation only | 0.459 | 0.658 | 6.62° |
+| Phase correlation | 0.380 | 0.728 | 6.62° |
+| Translation only | 0.455 | 0.658 | 6.62° |
 | Rigid refinement | 0.805 | 0.023 | 0.17° |
 
 The RMS value is measured over a regular interior grid and then summarised across 14 fields.
@@ -127,6 +177,7 @@ The model used 2,400 candidate transforms on 20 training specimens. On 720 candi
 six different specimens, ROC AUC was 0.983 and Brier score 0.047. At threshold 0.8 it passed
 19 of 485 incorrect candidates and flagged 31 of 235 correct candidates.
 A separate end-to-end run on six further specimens included standard, noisy, limited-tilt
-and larger-rotation fields plus unrelated controls. All 24 related poses had RMS error under
-one reference voxel. The review rule flagged one of these and all six unrelated fields.
+and larger-rotation fields plus unrelated controls. 23 of the 24 related poses had RMS error
+under one reference voxel. The one that did not (a rotation of about 14°, 18° and 14° about
+the three axes) and all six unrelated fields were flagged for review.
 No experimental Challenge 1.6 volumes have been scored yet.

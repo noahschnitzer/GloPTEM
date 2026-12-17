@@ -41,15 +41,43 @@ def acquire(density, rng, noise, tilt):
     return signal + noise * rng.standard_normal(signal.shape, dtype=np.float32)
 
 
-def sample(scene, rng, angle=7.0, noise=0.5, tilt=58.0, unrelated=False):
-    centre = rng.uniform([17, 25, 26], np.array(scene.shape) - [18, 26, 27])
-    rot = Rotation.from_euler("xyz", rng.uniform(-angle, angle, 3), degrees=True).as_matrix()
+def sample(scene, rng, angle=7.0, noise=0.5, tilt=58.0, unrelated=False, inplane=None, centre=None):
+    """A field cut from the scene. `inplane` turns it about the depth axis, `centre` says where it sits."""
+    where = rng.uniform([17, 25, 26], np.array(scene.shape) - [18, 26, 27])
+    angles = rng.uniform(-angle, angle, 3)
+    if inplane is not None:
+        angles[0] = inplane
+    centre = where if centre is None else np.asarray(centre, float)
+    rot = Rotation.from_euler("xyz", angles, degrees=True).as_matrix()
     matrix = np.eye(4)
     matrix[:3, :3] = np.diag(1 / PITCH) @ rot @ np.diag(PITCH / 2)
     matrix[:3, 3] = centre - matrix[:3, :3] @ ((np.array(FIELD) - 1) / 2)
     source = specimen(rng) if unrelated else scene
     crop = ndi.affine_transform(source, matrix, output_shape=FIELD, order=1)
     return acquire(crop, rng, noise, tilt), None if unrelated else matrix
+
+
+CASES = ["rotated 25°", "rotated 40°", "cut off at the edge", "reference thinner than the field"]
+
+
+def failure(label, scene, rng):
+    """The reference array, and the field's data and true pose, for one named failure."""
+    middle = np.array(scene.shape) / 2
+    if label.startswith("rotated"):
+        data, truth = sample(scene, rng, 3, 0.55, 60, inplane=float(label.split()[1].rstrip("°")))
+        return acquire(scene, rng, 0.45, 65), data, truth
+    if label == "cut off at the edge":
+        # The field is 22 reference planes deep and centred 5 planes in, so about half hangs outside.
+        centre = [5.0, middle[1], middle[2]]
+        data, truth = sample(scene, rng, 4, 0.55, 60, centre=centre)
+        return acquire(scene, rng, 0.45, 65), data, truth
+    centre = [middle[0], middle[1], middle[2]]
+    data, truth = sample(scene, rng, 4, 0.55, 60, centre=centre)
+    thin = acquire(scene[int(middle[0]) - 8 : int(middle[0]) + 8], rng, 0.45, 65)
+    assert truth is not None
+    truth = truth.copy()
+    truth[0, 3] -= int(middle[0]) - 8  # the slab starts there
+    return thin, data, truth
 
 
 def generate(out: Path, seed: int = 1601, count: int = 14):

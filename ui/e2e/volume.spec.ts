@@ -17,8 +17,9 @@ test("3D review uses the bundled renderer and leaves the launcher available", as
   const review = page.frameLocator('dialog.volume-review iframe');
   await expect(review.locator("title")).toHaveJSProperty("textContent", "GloPTEM · Volume review");
   await expect(review.locator("#stats")).toHaveText("Rigid NCC 0.230 · Review");
-  for (const axis of ["XY","XZ","YZ"]) {
-    const slider = review.getByLabel(axis + " slice");
+  for (const plane of ["0", "1", "2"]) {
+    await review.locator("#plane").selectOption(plane);
+    const slider = review.getByLabel("Slice position");
     await expect(slider).toBeVisible();
     await slider.fill("0");
     await expect(slider).toHaveValue("0");
