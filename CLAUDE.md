@@ -214,6 +214,7 @@ Probe shape, Gatan data and anything else in PLAN.md outside these lists has no 
 | Joining images into one | `stitch` in `capture/stitch.py`; for a grid's cells from their raw files, `stitch_grid` in `pipeline.py` |
 | Saving a whole session as one file, and opening it again | `write`, `unpack` in `core/bundle.py`; the Export menu and `gloptem open <file>` |
 | Opening files from an earlier experiment, and finding their export | `inspect`, `raw_files` in `capture/past.py` |
+| Looking inside an EELS or 4D-STEM scan: spectrum, pattern, virtual image | `Cube` in `capture/cube.py`, the `/cube` routes in `server/cube.py`, and `Cube.tsx` |
 | Telling the operator that something happened | A record if it is data. Otherwise `hub.activity.add` (`core/activity.py`), shown in the Log tab |
 | Test or demo data | `examples/session/records.jsonl` |
 | TypeScript record types | `ui/src/records.ts` (generated) |

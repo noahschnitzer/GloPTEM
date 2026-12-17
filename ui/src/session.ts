@@ -196,7 +196,7 @@ export type Here = { centre: [number, number]; corners: [number, number][]; fiel
 export async function liveView(base: string): Promise<Here | undefined> {
   try {
     const response = await fetch(`${base}/live`);
-    return response.ok ? await response.json() : undefined;
+    return response.status === 200 ? await response.json() : undefined; // 204: nothing to show yet
   } catch {
     return undefined;
   }

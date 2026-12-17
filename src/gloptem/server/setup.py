@@ -40,6 +40,7 @@ from gloptem.server.app import (
     Stitch,
     create_app,
 )
+from gloptem.server.cube import Opener
 from gloptem.server.dialog import Dialog, What
 from gloptem.server.dialog import kind as dialog_kind
 
@@ -196,6 +197,7 @@ def create_setup_app(
     past: Past | None = None,
     search: Search | None = None,
     raw: Raw | None = None,
+    cube: Opener | None = None,
     windows: bool = False,
     grid: Grid | None = None,
     progress: Progress | None = None,
@@ -279,6 +281,7 @@ def create_setup_app(
                     if runner and settings.host and settings.mode != "view"
                     else None,
                     live,
+                    cube,
                 )
                 if settings.mode != "view":
                     temporary = folder / f".{uuid4().hex}.tmp"

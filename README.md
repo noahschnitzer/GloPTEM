@@ -78,6 +78,27 @@ The image and the FFT use the full resolution of the raw file if it can be found
 reaches less far. The image is turned as it was recorded, not as on the map. Comments cannot be edited or deleted; they are
 saved with the session, and go into the log and exports.
 
+### Inside an EELS or 4D-STEM scan
+
+For these, the FFT card is replaced by two others, because an FFT means little for them. The **virtual image** (one number for each
+scan position) is top left, the image recorded with the scan (the ADF) is top right, and the spectrum or diffraction pattern is
+stretched along the bottom. This is for looking, not for analysis, and it reads the raw file, so it needs the file to be where it
+was or in a watched folder. Click the virtual image to see one position, drag to average a box, or press **Whole scan** for the
+average (of a sample of at most 1,000 positions, so that it stays quick). The bottom card shows what you chose:
+
+- **EELS:** the spectrum. Drag across it to choose the energies the virtual image adds up, and **All energies** to go back.
+- **4D-STEM:** the diffraction pattern, with the ring that the virtual image adds up, which starts as the undiffracted disc.
+  Click to move the centre, type the inner and outer radius, or use **Bright field** and **Dark field**.
+
+The first look at a scan reads the file into memory (about a second for 270 MB), shown by a spinner and a clock. After that, moving a
+mask takes milliseconds, and the card's header says how long each virtual image took. If an update takes longer than a moment, the
+picture is shaded yellow until the new one arrives. A scan too big for memory is read again for each
+new mask, which can take a long time, and the spinner says so.
+
+The map and the Image card show the image recorded at the same time as an EELS scan (the HAADF taken with it), not the sum of its
+spectrum, which is noisy. That image is also what is matched against the survey. Without one, the summed spectrum is used. A 4D-STEM
+scan has no picture until it has an image taken with it, because making its virtual image reads the whole file.
+
 ## Log
 
 The **Log** tab shows what is running now, then everything that has happened, newest first: files, comparisons and why they

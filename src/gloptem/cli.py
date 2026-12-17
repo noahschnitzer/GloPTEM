@@ -16,7 +16,7 @@ def serve(store: Store, port: int, source=None, session: Path | None = None, wat
     from gloptem.geometry.grid import plan_grid, progress
     from gloptem.geometry.model import where_now
     from gloptem.geometry.solve import match_by_hand
-    from gloptem.pipeline import focus_view, match_in_box, raw_image, resolve, stitch_grid
+    from gloptem.pipeline import focus_view, match_in_box, open_cube, raw_image, resolve, stitch_grid
     from gloptem.server.app import STATIC, create_app
 
     if not STATIC.is_dir():
@@ -38,6 +38,7 @@ def serve(store: Store, port: int, source=None, session: Path | None = None, wat
             stitch_grid,
             run,
             where_now,
+            open_cube,
         ),
         host="127.0.0.1",
         port=port,
@@ -617,7 +618,7 @@ def setup(args: argparse.Namespace) -> None:
     from gloptem.geometry.grid import plan_grid, progress
     from gloptem.geometry.model import where_now
     from gloptem.geometry.solve import match_by_hand
-    from gloptem.pipeline import focus_view, match_in_box, raw_image, resolve, stitch_grid
+    from gloptem.pipeline import focus_view, match_in_box, open_cube, raw_image, resolve, stitch_grid
     from gloptem.server.app import STATIC
     from gloptem.server.setup import create_setup_app
 
@@ -634,6 +635,7 @@ def setup(args: argparse.Namespace) -> None:
             past,
             match_in_box,
             raw_image,
+            open_cube,
             windows=args.windows,
             grid=plan_grid,
             progress=progress,

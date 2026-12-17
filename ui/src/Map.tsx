@@ -778,13 +778,13 @@ export function SpecimenMap({ acquisitions, solution, stageOnly, selected, onSel
       if (e.key === "+" || e.key === "=") zoomBy(0.5);
       else if (e.key === "-" || e.key === "_") zoomBy(-0.5);
       else if (e.key === "z" || e.key === "Z") setMagnify((m) => (m || tool ? undefined : {}));
-      else if (e.key === "Escape") setMagnify(undefined);
+      else if (e.key === "Escape" && magnify) setMagnify(undefined); // otherwise Escape is the page's, to clear the selection
       else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
-  }, [tool]);
+  }, [tool, !!magnify]);
   useEffect(() => {
     const id = selected && (tool === "area" || selected !== reference) ? selected : undefined; // any image can be divided
     setPlacing((p) => (tool === "move" && id ? { id } : p?.host ? p : undefined));

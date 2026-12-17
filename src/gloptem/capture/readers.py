@@ -65,6 +65,8 @@ class Recording:
     acquisition: Acquisition
     images: dict[str, Loader] = field(default_factory=dict)  # real-space images, by detector
     patterns: Loader | None = None  # 4D-STEM as a lazy array: rows, columns, then the pattern
+    spectra: Loader | None = None  # EELS as a lazy array: rows, columns, then the energy loss
+    energy: tuple[float, float] | None = None  # eV of the first channel, and eV from one channel to the next
     region: Region | None = None
     warnings: tuple[str, ...] = ()
     local_time: datetime | None = (
@@ -202,6 +204,8 @@ def _gms(path: Path) -> list[Recording]:
                 if axes.modality == "stem_image"
                 else {},
                 patterns=(lambda data=data: data) if axes.modality == "4dstem" else None,
+                spectra=_spectra(data, signal["axes"]) if axes.modality == "eels" else None,
+                energy=_energy(signal["axes"]) if axes.modality == "eels" else None,
                 region=region,
                 warnings=tuple([*warnings, *axes.warnings]),
                 local_time=local if utc is None else None,
@@ -209,6 +213,24 @@ def _gms(path: Path) -> list[Recording]:
             )
         )
     return found
+
+
+def _spectra(data, axes: list[dict]) -> Loader | None:
+    """A spectrum image as rows, columns, energy. Not for a line scan or a stack of them."""
+    kinds = [_kind(a) for a in axes]
+    if len(axes) != 3 or kinds.count("energy") != 1:
+        return None
+    energy = kinds.index("energy")
+    rows, columns = (i for i in range(3) if i != energy)
+    return lambda: np.moveaxis(data, (rows, columns, energy), (0, 1, 2))
+
+
+def _energy(axes: list[dict]) -> tuple[float, float] | None:
+    for a in axes:
+        if _kind(a) == "energy":
+            factor = 1e3 if _unit(a) == "kev" else 1.0
+            return float(a.get("offset", 0.0)) * factor, float(a["scale"]) * factor
+    return None
 
 
 def _tags(original: dict, n: int) -> dict:
@@ -630,6 +652,7 @@ def link(recordings: list[Recording]) -> tuple[list[Recording], list[Match]]:
     The matches come from the recorded regions, not from comparing images. They are marked "manual" because a
     person drew the region.
     """
+    recordings = [_with_image(r, recordings) for r in recordings]
     known = {r.acquisition.id: r for r in recordings}
     offsets = {}
     for r in recordings:
@@ -663,6 +686,45 @@ def link(recordings: list[Recording]) -> tuple[list[Recording], list[Match]]:
                 r = replace(r, warnings=(*r.warnings, problem))
         linked.append(replace(r, acquisition=a))
     return linked, matches
+
+
+def _with_image(r: Recording, recordings: list[Recording]) -> Recording:
+    """The picture to show and match a spectrum image by: the ADF taken with it, else its summed spectrum.
+
+    The sum of an EELS scan is noisy and depends on the energy range, so the image recorded at the same time,
+    over the same pixels, is better evidence of where it is. A 4D-STEM scan gets none unless there is one:
+    its own virtual image needs the whole file, so it is made when someone asks (`capture/cube.py`).
+    """
+    if r.images or not (r.spectra or r.patterns):
+        return r
+    a = r.acquisition
+    options = [
+        c
+        for c in recordings
+        if c.images
+        and c.acquisition.modality == "stem_image"
+        and c.acquisition.scan_system == a.scan_system
+        and a.shape is not None
+        and c.acquisition.shape == a.shape
+        and _same_pixels(c.acquisition.pixel_size, a.pixel_size)
+        and (r.region is None or c.region == r.region)
+        and not any("not marked as a STEM image" in w for w in c.warnings)
+        and (a.stage.x is None or c.acquisition.stage.x is None or _still(a, c.acquisition))
+    ]
+    if options:
+        nearest = min(options, key=lambda c: abs((c.acquisition.time_start - a.time_start).total_seconds()))
+        return replace(r, images=dict(nearest.images))
+    if r.spectra is not None:
+        spectra = r.spectra
+        return replace(r, images={SUMMED: lambda: np.asarray(spectra().sum(axis=2), dtype=float)})
+    return r
+
+
+SUMMED = "Summed spectrum"
+
+
+def _same_pixels(a: tuple[float, float] | None, b: tuple[float, float] | None) -> bool:
+    return a is not None and b is not None and bool(np.allclose(a, b, rtol=1e-3))
 
 
 def _velox_survey(a: Acquisition, recordings: list[Recording]) -> Recording | None:

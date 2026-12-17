@@ -41,6 +41,7 @@ from gloptem.core.models import (
 )
 from gloptem.core.spectrum import spectrum
 from gloptem.core.store import Store
+from gloptem.server import cube as cube_routes
 
 STATIC = Path(__file__).parent / "static"
 LOCAL = ["localhost", "127.0.0.1"]
@@ -242,6 +243,7 @@ def create_app(
     stitched: Stitch | None = None,
     run: RunGrid | None = None,
     live: Live | None = None,
+    cube: cube_routes.Opener | None = None,
 ) -> FastAPI:
     """session: the folder to serve previews from. Without it there are none. watched: where raw files are.
 
@@ -432,8 +434,8 @@ def create_app(
     async def live_view() -> Any:
         """Where the microscope is looking now, on the map, from the latest stage reading. Metres."""
         here = await asyncio.to_thread(live, hub.records()) if live else None
-        if here is None:
-            raise HTTPException(404, "No stage reading, or no image placed to put it on the map.")
+        if here is None:  # the usual answer without a microscope; a 404 each second filled the console
+            return Response(status_code=204)
         return here
 
     @app.get("/api/grids/run")
@@ -654,6 +656,9 @@ def create_app(
         if made is None:
             raise HTTPException(404, "There is no picture to transform.")
         return picture(*made)
+
+    if cube and session:
+        cube_routes.add_routes(app, acquisition, lambda a: cube(a, session, watched))
 
     if STATIC.is_dir():
         app.mount("/", StaticFiles(directory=STATIC, html=True))

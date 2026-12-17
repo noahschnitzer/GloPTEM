@@ -26,6 +26,7 @@ React, TypeScript and deck.gl. It shows what the backend worked out.
 | `src/Fan.tsx` | Their decks on the map, and the fan a deck opens into |
 | `src/Focus.tsx` | The Focus panel, over the map's images. Asks and answers in stage coordinates, using `to_map` from the server |
 | `src/Viewer.tsx` | One image over the map, with its FFT, metadata and comments as cards |
+| `src/Cube.tsx` | The virtual image and the spectrum or diffraction pattern, for EELS and 4D-STEM. `CubeView` holds their shared state and hands the two bodies to `Viewer.tsx`, which lays them out as cards (no FFT card for these). Draws in SVG so that the picture and what is marked on it share one scale |
 | `src/Log.tsx` | The Log tab: what is running, and the history from `/api/log`, asked for only while it is shown |
 | `src/Export.tsx` | The Export menu in the header. A download link to `/api/export`; the server builds the file |
 | `src/Corrections.tsx` | How far matching moved each image from the stage reading, over time |

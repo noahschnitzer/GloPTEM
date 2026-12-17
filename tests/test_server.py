@@ -493,7 +493,7 @@ def test_a_grid_run_is_started_and_stopped_only_by_a_local_page(tmp_path):
     assert "grid_plan" in started[0][1]
 
 
-def test_live_says_where_the_microscope_is_looking_or_404(tmp_path):
+def test_live_says_where_the_microscope_is_looking_or_nothing(tmp_path):
     here = {"centre": [1e-6, 2e-6], "corners": [], "field_of_view": None}
 
     async def run(live):
@@ -502,12 +502,13 @@ def test_live_says_where_the_microscope_is_looking_or_404(tmp_path):
             def call():
                 try:
                     with urllib.request.urlopen(f"http://{address}/api/live", timeout=5) as response:
-                        return response.status, json.loads(response.read())
+                        body = response.read()
+                        return response.status, json.loads(body) if body else None
                 except urllib.error.HTTPError as e:
                     return e.code, None
 
             return await asyncio.to_thread(call)
 
-    assert asyncio.run(run(None))[0] == 404  # not passed in
-    assert asyncio.run(run(lambda records: None))[0] == 404  # no reading, or nothing placed
+    assert asyncio.run(run(None)) == (204, None)  # not passed in
+    assert asyncio.run(run(lambda records: None)) == (204, None)  # no reading, or nothing placed
     assert asyncio.run(run(lambda records: here)) == (200, here)
