@@ -15,6 +15,12 @@ tested only with a stand-in, not on the microscope.
 | [examples/autoscript_read_state.py](examples/autoscript_read_state.py) | Read-only example that logs the microscope state |
 | [src/gloptem/core/models.py](src/gloptem/core/models.py) | The shared records that every part depends on |
 
+## Specimen twin
+
+Choose **Launch specimen twin demo** on the Start screen, or run `gloptem twin-demo --out sessions/twin`
+and open `sessions/twin/index.html`. The [walkthrough](docs/specimen-twin.md) explains replay,
+spatial queries, simulated scans and saving a portable snapshot.
+
 ## Challenge 1.6 · Multiscale electron tomography
 
 Open [examples/tomography/index.html](examples/tomography/index.html) locally after cloning, or download

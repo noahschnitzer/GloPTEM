@@ -661,6 +661,12 @@ def main() -> None:
     from gloptem.volume.pipeline import commands as volume_commands
 
     volume_commands(commands)
+    from gloptem.volume.twin import demo as twin_demo
+
+    p = commands.add_parser("twin-demo", help="build a standalone synthetic specimen twin")
+    p.add_argument("--out", type=Path, required=True)
+    p.set_defaults(run=twin_demo)
+
     p = commands.add_parser("phantom-3d", help="generate multiscale synthetic MRC volumes with known poses")
     p.add_argument("out", type=Path)
     p.add_argument("--seed", type=int, default=1601)

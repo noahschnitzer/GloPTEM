@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { App } from "./App";
-import { ReviewDialog, reviewHtml, VolumeReport } from "./VolumeReport";
+import { ReviewDialog, type Report, VolumeReport } from "./VolumeReport";
 import { ApiBase } from "./api";
 import "./setup.css";
 
@@ -168,7 +168,7 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
   const [found, setFound] = useState<Found>();
   const [reference, setReference] = useState("");
   const [register, setRegister] = useState(true);
-  const [review, setReview] = useState("");
+  const [review, setReview] = useState<Report>();
   const volumes = found?.volumes ?? [];
   const volumeMode = page === "open" && !!reference;
   const [all, setAll] = useState(false);
@@ -247,8 +247,8 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
     setError("");
     try {
       const query = new URLSearchParams({ path: chosen, reference, register: String(register) });
-      const payload = await api<unknown>("/volume?" + query, {});
-      if (id === looking.current) setReview(reviewHtml(payload));
+      const payload = await api<Report>("/volume?" + query, {});
+      if (id === looking.current) setReview(payload);
     } catch (e) {
       if (id === looking.current) setError((e as Error).message);
     } finally { setBusy(false); }
@@ -301,7 +301,7 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
           <button onClick={() => { setForm(next(choices)); setLogging(false); setError(""); setPage("live"); }}><Icon name="scope" /><b>Live acquisition</b>
             <span>Follow files as the microscope saves them</span></button>
         </div>
-        <VolumeReport />
+        <VolumeReport demo={() => api<Report>("/twin-demo", {})} />
         {asking && <div className="row">
           <button disabled={waiting} onClick={() => void browse("open", "folder")}><Icon name="folder" />Choose a folder</button>
           <button disabled={waiting} onClick={() => void browse("open", "file")}><Icon name="file" />Choose a file</button>
@@ -391,7 +391,7 @@ function Setup({choices, resume, started}: {choices: Choices; resume?: string; s
         {hint && <p>{hint}</p>}
       </form>}
     </div>
-    {review && <ReviewDialog html={review} close={() => setReview("")} />}
+    {review && <ReviewDialog report={review} close={() => setReview(undefined)} />}
     {/* Outside the form, or its own form would submit this one */}
     {picker !== undefined && <Picker files={picker === "open"} cancel={() => setPicker(undefined)}
       initial={picker === "open" ? "~" : form.watch[picker] || "~"}

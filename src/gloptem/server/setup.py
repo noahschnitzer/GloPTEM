@@ -11,6 +11,7 @@ from collections.abc import Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import asdict, dataclass
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
@@ -360,6 +361,17 @@ def create_setup_app(
         except OSError as e:
             raise HTTPException(400, f"Cannot read {target}. ({e.strerror})") from e
         return {**asdict(found), "path": str(target), "name": folder_name(found.name, root)}
+
+    @lru_cache(maxsize=1)
+    def synthetic_twin():
+        from gloptem.volume.twin import demo_payload
+
+        return demo_payload()
+
+    @app.post("/api/setup/twin-demo")
+    def twin_demo(request: Request):
+        local(request)
+        return synthetic_twin()
 
     @app.post("/api/setup/volume")
     def open_volume(request: Request, path: str, reference: str, register: bool = True):

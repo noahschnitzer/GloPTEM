@@ -1,0 +1,1288 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>GloPTEM · Specimen twin</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #0a1016;
+      --surface: #111b25;
+      --edge: #263542;
+      --mint: #70e4c5;
+      --orange: #ffb76e;
+      --purple: #b4a1ff;
+      --dim: #a0b1c0;
+      --white: #eff6fa;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--white);
+      font:
+        14px/1.45 system-ui,
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    main {
+      max-width: 1670px;
+      margin: auto;
+      padding: 0 2.4vw 20px;
+    }
+    header,
+    .row,
+    .tools,
+    .rail {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header {
+      height: 66px;
+      border-bottom: 1px solid var(--edge);
+    }
+    .brand {
+      letter-spacing: -0.6px;
+      font-size: 19px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .brand svg {
+      color: var(--mint);
+    }
+    .sep {
+      height: 22px;
+      border-left: 1px solid #405061;
+      margin: 0 5px;
+    }
+    .push {
+      margin-left: auto;
+    }
+    h1 {
+      font-size: 23px;
+      letter-spacing: -0.7px;
+      margin: 0;
+      font-weight: 570;
+    }
+    h2 {
+      font-size: 14px;
+      margin: 0;
+      font-weight: 600;
+    }
+    small,
+    .dim {
+      color: var(--dim);
+      font-size: 12px;
+    }
+    .tag,
+    .eyebrow {
+      font: 600 10px/1.4 system-ui;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+    }
+    .tag {
+      color: var(--orange);
+      background: #35291d;
+      padding: 5px 9px;
+      border-radius: 5px;
+    }
+    .eyebrow {
+      color: var(--dim);
+    }
+    .tools {
+      padding: 18px 0;
+      flex-wrap: wrap;
+    }
+    .tools .dim {
+      padding-left: 12px;
+      border-left: 1px solid var(--edge);
+    }
+    button,
+    select {
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+      color: inherit;
+      border-radius: 7px;
+      border: 1px solid #354553;
+      background: #1a2835;
+      padding: 7px 11px;
+    }
+    button:hover:not(:disabled),
+    select:hover {
+      background: #2a4051;
+    }
+    button:disabled {
+      opacity: 0.44;
+      cursor: default;
+    }
+    input {
+      accent-color: var(--mint);
+      min-width: 0;
+      cursor: pointer;
+    }
+    input[type="range"] {
+      width: 100%;
+      margin: 0;
+    }
+    button:focus-visible,
+    canvas:focus-visible {
+      outline: 2px solid var(--mint);
+    }
+    .primary {
+      background: var(--mint);
+      color: #092721;
+      border-color: transparent;
+      font-weight: 650;
+    }
+    .primary:hover:not(:disabled) {
+      background: #aaf7e1;
+    }
+    button.plain {
+      border: 0;
+      background: transparent;
+      color: var(--dim);
+      padding: 4px 7px;
+    }
+    #workspace {
+      display: grid;
+      grid-template-columns: minmax(245px, 1fr) minmax(390px, 1.75fr) minmax(254px, 1fr);
+      gap: 14px;
+    }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--edge);
+      border-radius: 13px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .cap,
+    .inset {
+      padding: 14px 16px;
+    }
+    .cap {
+      border-bottom: 1px solid var(--edge);
+      min-height: 49px;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+    }
+    #space,
+    #map {
+      touch-action: none;
+    }
+    #space {
+      cursor: grab;
+      background: radial-gradient(ellipse at center, #192936, #0a121b);
+    }
+    #space:active {
+      cursor: grabbing;
+    }
+    #map {
+      cursor: crosshair;
+      max-height: clamp(335px, 51vh, 710px);
+      width: auto;
+      max-width: 100%;
+      margin: auto;
+    }
+    #mapwrap {
+      background: #060c12;
+      position: relative;
+    }
+    #mapwrap .scale {
+      position: absolute;
+      left: 12px;
+      bottom: 12px;
+      background: #0a111adb;
+      padding: 5px 9px;
+      font-size: 11px;
+      pointer-events: none;
+    }
+    #scale {
+      height: 3px;
+      background: white;
+      margin-bottom: 3px;
+    }
+    #events {
+      height: clamp(160px, 23vh, 320px);
+      overflow: auto;
+      padding: 0 9px 7px;
+      scrollbar-width: thin;
+    }
+    #events button {
+      display: flex;
+      align-items: center;
+      width: 100%;
+      border: 0;
+      gap: 9px;
+      background: none;
+      text-align: left;
+      padding: 7px 8px;
+      color: #d6e3ee;
+    }
+    #events button:hover,
+    #events button.current {
+      background: #203542;
+    }
+    #events button.future {
+      opacity: 0.5;
+    }
+    #events button.hold {
+      color: var(--orange);
+    }
+    #events button small {
+      margin-left: auto;
+    }
+    .dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      background: currentColor;
+      border-radius: 50%;
+      flex: none;
+    }
+    #overview .inset {
+      border-top: 1px solid var(--edge);
+      padding-bottom: 9px;
+    }
+    #layer {
+      display: flex;
+      gap: 4px;
+      overflow: auto;
+      padding: 10px;
+    }
+    #layer button {
+      flex: 1;
+      white-space: nowrap;
+      background: none;
+      border-color: transparent;
+      color: var(--dim);
+      padding: 6px;
+    }
+    #layer button[aria-pressed="true"] {
+      color: var(--mint);
+      background: #183831;
+      border: 1px solid #2e5d53;
+    }
+    #slice {
+      display: flex;
+      flex-direction: column;
+    }
+    #slice .inset {
+      margin-top: auto;
+    }
+    #legend {
+      margin: 9px 0 0;
+      min-height: 34px;
+    }
+    #depth {
+      flex: 1;
+    }
+    #zread {
+      min-width: 64px;
+      text-align: right;
+    }
+    .mint {
+      color: var(--mint);
+    }
+    .purple {
+      color: var(--purple);
+    }
+    .orange {
+      color: var(--orange);
+    }
+    #position {
+      font:
+        13px ui-monospace,
+        monospace;
+      line-height: 1.7;
+      color: var(--mint);
+      padding: 11px 15px 4px;
+    }
+    #matches {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+      padding: 7px 15px 12px;
+      min-height: 47px;
+    }
+    #matches button {
+      padding: 3px 6px;
+      font-size: 12px;
+      border: 1px solid #366057;
+      background: #152f2e;
+      color: #94f3d7;
+    }
+    #signals {
+      border-top: 1px solid var(--edge);
+      padding: 12px 15px 8px;
+    }
+    #signals canvas {
+      background: #0a121b;
+      border-radius: 7px;
+      margin: 7px 0 12px;
+    }
+    #spectrum {
+      height: clamp(74px, 11vh, 144px);
+    }
+    #pattern {
+      width: clamp(96px, 15vh, 180px);
+      margin: 9px auto;
+    }
+    #scan {
+      padding: 11px 15px;
+      border-top: 1px solid var(--edge);
+    }
+    #scan button {
+      flex: 1;
+      font-size: 12px;
+      padding: 7px 4px;
+    }
+    #scan .row {
+      gap: 6px;
+      margin: 9px 0;
+    }
+    #scan button:first-child {
+      color: var(--orange);
+    }
+    #scan button + button {
+      color: var(--purple);
+    }
+    #timeline {
+      margin-top: 14px;
+      padding: 15px 17px;
+    }
+    .rail {
+      gap: 15px;
+    }
+    #play {
+      min-width: 90px;
+    }
+    #steps {
+      flex: 1;
+      position: relative;
+    }
+    #ticks {
+      display: flex;
+      justify-content: space-between;
+      margin: 4px 6px 0;
+    }
+    #ticks i {
+      width: 3px;
+      height: 6px;
+      border-radius: 2px;
+    }
+    #current {
+      min-width: 185px;
+    }
+    #current strong {
+      display: block;
+      font-size: 13px;
+    }
+    #current small {
+      display: block;
+    }
+    #foot {
+      margin: 12px 2px;
+      flex-wrap: wrap;
+    }
+    #foot small {
+      font-size: 12px;
+    }
+    #eventText {
+      color: var(--mint);
+    }
+    #stats {
+      font-size: 12px;
+    }
+    @media (max-width: 1020px) {
+      #workspace {
+        grid-template-columns: minmax(0, 1fr) minmax(270px, 0.62fr);
+      }
+      #overview {
+        grid-row: 2;
+        grid-column: span 2;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+      #overview .cap,
+      #overview .inset {
+        grid-column: span 2;
+      }
+      #overview .inset {
+        display: none;
+      }
+      #events {
+        height: 270px;
+      }
+      #layer button {
+        font-size: 12px;
+      }
+    }
+    @media (max-width: 740px) {
+      #workspace {
+        display: flex;
+        flex-direction: column;
+      }
+      #overview {
+        order: 3;
+        display: block;
+      }
+      #events {
+        height: 145px;
+      }
+      header {
+        height: auto;
+        padding: 12px 0;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .tools {
+        gap: 6px;
+      }
+      .tools .dim,
+      .sep {
+        display: none;
+      }
+      #timeline {
+        position: sticky;
+        bottom: 4px;
+        background: #111b25f7;
+      }
+      .rail {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      #steps {
+        min-width: 110px;
+      }
+      #current {
+        min-width: 100%;
+        display: flex;
+        gap: 10px;
+      }
+      #layer button {
+        font-size: 12px;
+      }
+      #foot {
+        gap: 5px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div class="brand">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6M6 12h12m-6-6v12" />
+        </svg>
+        GloPTEM
+      </div>
+      <span class="sep"></span><span>Specimen twin</span>
+      <span class="tag push" id="badge">Synthetic demo</span><button id="reset">Reset</button>
+    </header>
+    <div class="tools">
+      <h1 id="name"></h1>
+      <span class="dim" id="dims"></span><span class="push" id="stats"></span>
+    </div>
+    <div id="workspace">
+      <section id="overview">
+        <div class="cap row">
+          <h2>3D context</h2>
+          <small class="push">Drag to rotate</small>
+        </div>
+        <canvas
+          id="space"
+          width="654"
+          height="480"
+          aria-label="Rotatable specimen with current section"
+        ></canvas>
+        <div class="row inset">
+          <h2>Acquisitions</h2>
+          <small class="push">Select to locate</small>
+        </div>
+        <div id="events"></div>
+      </section>
+      <section id="slice">
+        <div id="layer">
+          <button data-layer="fusion">Structure</button>
+          <button data-layer="count">Coverage</button>
+          <button data-layer="chem" class="sim">EELS</button>
+          <button data-layer="orient" class="sim">4D-STEM</button>
+          <button data-layer="dose" class="sim">Exposure</button>
+        </div>
+        <div id="mapwrap">
+          <canvas
+            tabindex="0"
+            id="map"
+            width="864"
+            height="768"
+            aria-label="XY plane. Click or use the arrow keys to move the probe"
+          ></canvas>
+          <div class="scale">
+            <div id="scale"></div>
+            <span id="scaleText"></span>
+          </div>
+        </div>
+        <div class="inset">
+          <div class="row">
+            <label for="depth">Z slice</label><input type="range" id="depth" min="0" /><strong
+              class="mint"
+              id="zread"
+            ></strong>
+          </div>
+          <p id="legend" class="dim"></p>
+        </div>
+      </section>
+      <section id="probe">
+        <div class="cap row">
+          <h2>Probe</h2>
+          <small class="push">Click the section</small>
+        </div>
+        <div id="position"></div>
+        <div id="matches"></div>
+        <div id="signals" class="sim">
+          <div class="row">
+            <h2 class="orange">EELS</h2>
+            <small id="chemState" class="push"></small>
+          </div>
+          <canvas width="520" height="160" id="spectrum" aria-label="Simulated energy-loss spectrum"></canvas>
+          <div class="row">
+            <h2 class="purple">4D-STEM</h2>
+            <small id="diffState" class="push"></small>
+          </div>
+          <canvas width="180" height="180" id="pattern" aria-label="Simulated diffraction pattern"></canvas>
+        </div>
+        <div id="scan" class="sim">
+          <div class="row"><strong id="exposure"></strong><small>relative exposure</small></div>
+          <div class="row">
+            <button id="addChem">+ EELS scan</button><button id="addDiff">+ 4D-STEM scan</button>
+          </div>
+          <small>Simulate a projected scan here. No instrument connection.</small>
+        </div>
+        <div id="measurements" class="inset" hidden></div>
+      </section>
+    </div>
+    <section id="timeline">
+      <div class="rail">
+        <button class="primary" id="play">▶ Replay</button
+        ><button class="plain" id="prev" aria-label="Previous acquisition">◀</button>
+        <div id="steps">
+          <input type="range" min="1" id="time" aria-label="Acquisition history" />
+          <div id="ticks"></div>
+        </div>
+        <button class="plain" id="next" aria-label="Next acquisition">▶</button>
+        <div id="current"><strong id="eventText"></strong><small id="eventCount"></small></div>
+      </div>
+    </section>
+    <div id="foot" class="row">
+      <small id="disclosure"></small><button class="push" id="save">Export probe record</button
+      ><button id="snapshot">Save twin</button>
+    </div>
+  </main>
+  <script type="application/json" id="saved-state">
+    {}
+  </script>
+  <script type="application/json" id="twin-data">
+    __TWIN_DATA__
+  </script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    // Capture the clean template before rendering so snapshots do not accumulate DOM or previous states.
+    const savedNode = $("saved-state"),
+      saved = JSON.parse(savedNode.textContent);
+    savedNode.textContent = "{}";
+    const stateMarker = savedNode.outerHTML,
+      source = document.documentElement.outerHTML;
+    const payload = JSON.parse($("twin-data").textContent);
+    const { reference: r, fields, simulation: sim } = payload;
+    const [D, H, W] = r.shape,
+      [pz, py, px] = r.pitch.map((n) => n / 10);
+    const decode = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+    const data = decode(r.bytes),
+      strength = sim && decode(sim.strength),
+      orientation = sim && decode(sim.orientation);
+    const clamp = (v, n) => Math.max(0, Math.min(n - 1, Math.round(v)));
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const transform = (m, p) => m.slice(0, 3).map((row) => row[3] + dot(row, p));
+    function inverse(m) {
+      const [a, b, c] = m;
+      const cross = (u, v) => [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+      ];
+      const cols = [cross(b, c), cross(c, a), cross(a, b)],
+        det = dot(a, cols[0]);
+      if (Math.abs(det) < 1e-12) throw Error("Degenerate field transform");
+      return [0, 1, 2].map((i) => {
+        const row = cols.map((col) => col[i] / det);
+        return [...row, -dot(row, [a[3], b[3], c[3]])];
+      });
+    }
+    const palette = {
+      survey: "#b8c9d6",
+      volume: "#70e4c5",
+      chem: "#ffb76e",
+      orient: "#b4a1ff",
+      review: "#ffb76e",
+    };
+    const corners = (shape) =>
+      Array.from({ length: 8 }, (_, k) => shape.map((n, i) => (k & (1 << i) ? n - 1 : 0)));
+    const origin = [D, H, W].map((n) => (n - 1) / 2);
+    const events = [{ type: "survey", label: "Reference volume", centre: origin }];
+    function scan(type, x, y, radius) {
+      const box = [
+        Math.max(0, x - radius),
+        Math.max(0, y - radius),
+        Math.min(W, x + radius),
+        Math.min(H, y + radius),
+      ];
+      return { type, box, label: type === "chem" ? "EELS map" : "4D-STEM scan", centre: [null, y, x] };
+    }
+    for (const [i, f] of fields.entries()) {
+      const m = f.methods.rigid;
+      events.push({
+        type: f.passed ? "volume" : "review",
+        label: f.name.replace(/\.mrc$/i, ""),
+        field: f,
+        centre: transform(
+          m,
+          f.image.shape.map((n) => (n - 1) / 2),
+        ),
+        inverse: inverse(m),
+        corners: corners(f.image.shape).map((p) => transform(m, p)),
+      });
+      if (sim && i === 2) events.push(scan("chem", 67, 54, 32));
+      if (sim && i === 4) events.push(scan("orient", 99, 80, 27));
+      if (sim && i === 7) events.push(scan("chem", 93, 86, 28));
+      if (sim && i === 11) events.push(scan("orient", 48, 49, 25));
+    }
+    const initialLength = events.length;
+    let x,
+      y,
+      z,
+      t,
+      selected,
+      layer = "fusion",
+      timer = null,
+      angle = 0.47,
+      tilt = 0.62;
+    const active = () => events.slice(0, t);
+    const volumes = () => active().filter((e) => e.type === "volume");
+    const size = W * H;
+    let coverage, structure, chem, orient, exposure;
+    const fine = (event, z, y, x) => {
+      const g = event.field.image,
+        [d, h, w] = g.shape,
+        m = event.inverse;
+      const a = m[0][0] * z + m[0][1] * y + m[0][2] * x + m[0][3];
+      if (a < 0 || a > d - 1) return -1;
+      const b = m[1][0] * z + m[1][1] * y + m[1][2] * x + m[1][3];
+      if (b < 0 || b > h - 1) return -1;
+      const c = m[2][0] * z + m[2][1] * y + m[2][2] * x + m[2][3];
+      if (c < 0 || c > w - 1) return -1;
+      const values = (g.data ??= decode(g.bytes));
+      return values[(Math.round(a) * h + Math.round(b)) * w + Math.round(c)];
+    };
+    function rebuild() {
+      coverage = new Uint16Array(size);
+      structure = data.slice(z * size, (z + 1) * size);
+      chem = new Uint16Array(size);
+      orient = new Uint16Array(size);
+      exposure = new Float32Array(size);
+      exposure.fill(1);
+      const sum = new Float32Array(size);
+      for (const event of active()) {
+        if (event.type === "volume") {
+          for (let j = 0; j < H; j++)
+            for (let i = 0; i < W; i++) {
+              const v = fine(event, z, j, i);
+              if (v >= 0) {
+                const k = j * W + i;
+                coverage[k]++;
+                sum[k] += v;
+              }
+            }
+        }
+        if (event.box) {
+          const [x0, y0, x1, y1] = event.box;
+          for (let j = y0; j < y1; j++)
+            for (let i = x0; i < x1; i++) {
+              const k = j * W + i;
+              if (event.type === "chem") {
+                chem[k]++;
+                exposure[k] += 3;
+              } else {
+                orient[k]++;
+                exposure[k] += 2;
+              }
+            }
+        }
+      }
+      for (let k = 0; k < size; k++)
+        if (coverage[k]) structure[k] = 0.25 * structure[k] + (0.75 * sum[k]) / coverage[k];
+    }
+    const map = $("map"),
+      ctx = map.getContext("2d"),
+      texture = document.createElement("canvas");
+    texture.width = W;
+    texture.height = H;
+    const tex = texture.getContext("2d");
+    const ratio = (H * py) / (W * px);
+    map.width = Math.max(1, Math.round(864 / Math.max(1, ratio)));
+    map.height = Math.max(1, Math.round(map.width * ratio));
+    const sx = map.width / W,
+      sy = map.height / H;
+    const legends = {
+      fusion: "Mint marks registered detail at this depth. Fields under review are excluded.",
+      count: "Number of high-magnification fields at this depth. Brighter mint means more overlap.",
+      chem: "Projected synthetic EELS feature strength. Amber is stronger. Grey areas have no EELS scan.",
+      orient: "Projected synthetic diffraction orientation. Colour gives the angle. Grey areas have no scan.",
+      dose: "Relative projected exposure from the reference (1), EELS (+3) and 4D-STEM (+2). Excludes tomography fields.",
+    };
+    function drawMap() {
+      const image = tex.createImageData(W, H);
+      for (let k = 0; k < size; k++) {
+        const v = structure[k],
+          n = coverage[k],
+          g = v * 0.39;
+        let rgb = [g, g * 1.13, g * 1.24];
+        if (layer === "fusion") rgb = n ? [v * 0.77, v * 1.03 + 24, v + 12] : [v * 0.9, v * 0.98, v * 1.08];
+        if (layer === "count" && n) rgb = [16 + v * 0.18, 80 + n * 37 + v * 0.17, 84 + n * 23 + v * 0.16];
+        if (layer === "chem" && chem[k]) {
+          const c = strength[k];
+          rgb = [90 + c * 0.71, 42 + c * 0.62, 29 + c * 0.18];
+        }
+        if (layer === "orient" && orient[k]) {
+          const a = (orientation[k] * Math.PI * 2) / 255;
+          rgb = [148 + 85 * Math.cos(a), 112 + 86 * Math.sin(a), 235 - 60 * Math.sin(a)];
+        }
+        if (layer === "dose") {
+          const e = exposure[k] - 1;
+          rgb = [g + e * 37, g * 0.77 + e * 11 + Math.max(0, e - 5) * 27, g + 80 - 6 * e];
+        }
+        image.data.set([...rgb, 255], 4 * k);
+      }
+      tex.putImageData(image, 0, 0);
+      ctx.drawImage(texture, 0, 0, map.width, map.height);
+      if (layer === "fusion" || layer === "count") {
+        ctx.strokeStyle = "#85fbeaaa";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let j = 0; j < H; j++)
+          for (let i = 0; i < W; i++) {
+            const k = j * W + i;
+            if (!coverage[k]) continue;
+            const left = i * sx,
+              top = j * sy;
+            if (!i || !coverage[k - 1]) {
+              ctx.moveTo(left, top);
+              ctx.lineTo(left, top + sy);
+            }
+            if (i === W - 1 || !coverage[k + 1]) {
+              ctx.moveTo(left + sx, top);
+              ctx.lineTo(left + sx, top + sy);
+            }
+            if (!coverage[k - W]) {
+              ctx.moveTo(left, top);
+              ctx.lineTo(left + sx, top);
+            }
+            if (!coverage[k + W]) {
+              ctx.moveTo(left, top + sy);
+              ctx.lineTo(left + sx, top + sy);
+            }
+          }
+        ctx.stroke();
+      }
+      for (const e of active())
+        if (e.box && (layer === e.type || layer === "dose" || selected === e)) {
+          const [a, b, c, d] = e.box;
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = palette[e.type];
+          ctx.setLineDash([8, 6]);
+          ctx.strokeRect(a * sx, b * sy, (c - a) * sx, (d - b) * sy);
+          ctx.setLineDash([]);
+        }
+      const u = (x + 0.5) * sx,
+        v = (y + 0.5) * sy;
+      ctx.shadowColor = "#000";
+      ctx.shadowBlur = 4;
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2.3;
+      ctx.beginPath();
+      ctx.arc(u, v, 13, 0, 2 * Math.PI);
+      ctx.stroke();
+      for (const [dx, dy] of [
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+        [0, -1],
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(u + dx * 6, v + dy * 6);
+        ctx.lineTo(u + dx * 25, v + dy * 25);
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+      const length = 10 ** Math.floor(Math.log10(W * px * 0.22));
+      $("scale").parentElement.style.left = map.offsetLeft + 8 + "px";
+      $("scale").style.width = (length / (W * px)) * map.clientWidth + "px";
+      $("scaleText").textContent = Number(length.toPrecision(3)) + " nm";
+      $("legend").textContent = legends[layer];
+      document
+        .querySelectorAll("[data-layer]")
+        .forEach((b) => b.setAttribute("aria-pressed", layer === b.dataset.layer));
+    }
+    // Project the calibrated reference onto the viewing plane. Cache the background during probe motion.
+    const space = $("space"),
+      scene = space.getContext("2d"),
+      projection = document.createElement("canvas");
+    projection.width = space.width;
+    projection.height = space.height;
+    let point;
+    function rotate() {
+      const a = Math.cos(angle),
+        b = Math.sin(angle),
+        c = Math.cos(tilt),
+        d = Math.sin(tilt);
+      const scale = 430 / Math.hypot(W * px, H * py, D * pz);
+      const u = [0, b * py * scale, a * px * scale],
+        v = [-d * pz * scale, a * c * py * scale, -b * c * px * scale];
+      const left = space.width / 2 - dot(u, origin),
+        top = space.height / 2 - dot(v, origin);
+      point = (p) => [left + dot(u, p), top + dot(v, p)];
+      const context = projection.getContext("2d"),
+        image = context.createImageData(space.width, space.height);
+      const pixels = image.data;
+      for (let k = 0; k < data.length; k++) {
+        if (data[k] < 190) continue;
+        const zz = Math.floor(k / size),
+          yy = Math.floor(k / W) % H,
+          xx = k % W;
+        const ix = Math.round(left + yy * u[1] + xx * u[2]),
+          iy = Math.round(top + zz * v[0] + yy * v[1] + xx * v[2]);
+        const alpha = (data[k] - 190) * 2.45;
+        for (let j = iy - 1; j <= iy + 1; j++)
+          for (let i = ix - 1; i <= ix + 1; i++) {
+            const pos = (j * space.width + i) * 4;
+            if (alpha > pixels[pos + 3]) {
+              pixels[pos] = 158;
+              pixels[pos + 1] = 191;
+              pixels[pos + 2] = 214;
+              pixels[pos + 3] = alpha;
+            }
+          }
+      }
+      context.putImageData(image, 0, 0);
+    }
+    function drawSpace() {
+      scene.clearRect(0, 0, space.width, space.height);
+      scene.drawImage(projection, 0, 0);
+      function box(coords, color, width) {
+        const p = coords.map(point);
+        scene.beginPath();
+        scene.lineWidth = width;
+        scene.strokeStyle = color;
+        p.forEach(([u, v], i) => {
+          for (const b of [1, 2, 4])
+            if (!(i & b)) {
+              scene.moveTo(u, v);
+              scene.lineTo(...p[i | b]);
+            }
+        });
+        scene.stroke();
+      }
+      box(corners(r.shape), "#96b6ce77", 1.5);
+      const plane = [
+        [z, 0, 0],
+        [z, H - 1, 0],
+        [z, H - 1, W - 1],
+        [z, 0, W - 1],
+      ].map(point);
+      scene.beginPath();
+      plane.forEach((p) => scene.lineTo(...p));
+      scene.closePath();
+      scene.fillStyle = "#62daba24";
+      scene.fill();
+      scene.strokeStyle = "#70e4c5";
+      scene.lineWidth = 2;
+      scene.stroke();
+      for (const e of active())
+        if (e.field) {
+          const hit = e.type === "volume" && fine(e, z, y, x) >= 0;
+          const color = e.type === "review" ? "#ffb76e" : hit ? "#83ffe3" : "#99c9ec55";
+          box(e.corners, e === selected ? "white" : color, e === selected ? 3.5 : hit ? 2.1 : 1.3);
+        }
+      const [u, v] = point([z, y, x]);
+      scene.beginPath();
+      scene.arc(u, v, 8, 0, Math.PI * 2);
+      scene.fillStyle = "#fff";
+      scene.fill();
+      scene.strokeStyle = "#092e29";
+      scene.lineWidth = 3;
+      scene.stroke();
+    }
+    function missing(c) {
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#0a121b";
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.font = "20px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#99adbe";
+      ctx.fillText("No scan", c.width / 2, c.height / 2 + 6);
+    }
+    function traces(k) {
+      const c = $("spectrum"),
+        p = $("pattern");
+      $("chemState").textContent = chem[k]
+        ? chem[k] + (chem[k] === 1 ? " scan" : " scans") + " · projected"
+        : "Unmeasured";
+      $("diffState").textContent = orient[k]
+        ? Math.round((orientation[k] * 60) / 255) + "° · projected"
+        : "Unmeasured";
+      if (!chem[k]) missing(c);
+      else {
+        const g = c.getContext("2d"),
+          s = strength[k] / 255;
+        g.clearRect(0, 0, c.width, c.height);
+        g.strokeStyle = "#233444";
+        g.lineWidth = 1;
+        for (let i = 1; i <= 4; i++) {
+          g.beginPath();
+          g.moveTo(i * 104, 0);
+          g.lineTo(i * 104, 140);
+          g.stroke();
+        }
+        g.beginPath();
+        g.strokeStyle = "#ffb76e";
+        g.lineWidth = 3;
+        for (let i = 0; i < 520; i++) {
+          const peak = (centre, width) => Math.exp(-(((i - centre) / width) ** 2));
+          const value =
+            28 * Math.exp(-i / 140) +
+            15 +
+            (21 + 75 * s) * peak(155, 22) +
+            (91 - 67 * s) * peak(320, 34) +
+            14 * peak(378, 12);
+          g.lineTo(i, 138 - value);
+        }
+        g.stroke();
+        g.lineTo(520, 138);
+        g.lineTo(0, 138);
+        g.fillStyle = "#ffb76e21";
+        g.fill();
+        g.fillStyle = "#b7c4ce";
+        g.font = "18px system-ui";
+        g.textAlign = "center";
+        g.fillText("Energy loss (illustrative)", 260, 155);
+      }
+      if (!orient[k]) missing(p);
+      else {
+        const g = p.getContext("2d");
+        g.fillStyle = "#080f18";
+        g.fillRect(0, 0, 180, 180);
+        const angle = (orientation[k] * Math.PI) / 765;
+        function spot(x, y, r) {
+          const grad = g.createRadialGradient(x, y, 0, x, y, r);
+          grad.addColorStop(0, "#fbf8ff");
+          grad.addColorStop(0.3, "#baa4ff");
+          grad.addColorStop(1, "#705bfa00");
+          g.fillStyle = grad;
+          g.fillRect(x - r, y - r, 2 * r, 2 * r);
+        }
+        for (let i = 0; i < 6; i++) {
+          const theta = angle + (i * Math.PI) / 3;
+          for (const r of [42, 74]) {
+            const a = theta + (r > 42 ? Math.PI / 6 : 0);
+            spot(90 + r * Math.cos(a), 90 + r * Math.sin(a), r > 42 ? 8 : 11);
+          }
+        }
+        spot(90, 90, 17);
+      }
+      $("exposure").textContent = exposure[k] + "×";
+    }
+    const matches = () => volumes().filter((e) => fine(e, z, y, x) >= 0);
+    function locate(event) {
+      pause();
+      selected = event;
+      if (events.indexOf(event) >= t) t = events.indexOf(event) + 1;
+      const [zz, yy, xx] = event.centre;
+      x = clamp(xx, W);
+      y = clamp(yy, H);
+      if (zz !== null) z = clamp(zz, D);
+      layer = event.box ? event.type : "fusion";
+      render();
+    }
+    function inspect() {
+      const k = y * W + x;
+      $("position").textContent =
+        "X " + (x * px).toFixed(1) + "   Y " + (y * py).toFixed(1) + "   Z " + (z * pz).toFixed(1) + " nm";
+      $("matches").replaceChildren();
+      const at = matches();
+      if (!at.length) $("matches").textContent = "Reference only at this depth";
+      for (const e of at) {
+        const b = document.createElement("button");
+        b.textContent = e.label;
+        b.title = "Locate field · rigid score " + e.field.score.toFixed(3);
+        b.onclick = () => locate(e);
+        $("matches").append(b);
+      }
+      if (sim) traces(k);
+      else {
+        const m = $("measurements");
+        m.hidden = false;
+        m.replaceChildren();
+        const text = document.createElement("p");
+        text.textContent = "Reference intensity " + data[z * size + k] + " / 255 · preview";
+        m.append(text);
+        for (const e of at) {
+          const p = document.createElement("p");
+          p.textContent = e.label + " · " + fine(e, z, y, x) + " / 255 · score " + e.field.score.toFixed(3);
+          m.append(p);
+        }
+        const note = document.createElement("small");
+        note.textContent =
+          "Each field is scaled separately for display. Scores are simulation-trained. Select an acquisition to inspect its location.";
+        m.append(note);
+      }
+      $("depth").value = z;
+      $("zread").textContent = z + 1 + " / " + D;
+      drawMap();
+      drawSpace();
+    }
+    function pause() {
+      clearInterval(timer);
+      timer = null;
+      $("play").textContent = t === events.length ? "▶ Replay" : "▶ Play";
+    }
+    function render() {
+      rebuild();
+      inspect();
+      $("time").max = events.length;
+      $("time").value = t;
+      $("next").disabled = t === events.length;
+      $("prev").disabled = t === 1;
+      if (!timer) pause();
+      $("events").replaceChildren();
+      $("ticks").replaceChildren();
+      events.forEach((e, i) => {
+        const b = document.createElement("button"),
+          dot = document.createElement("span"),
+          tag = document.createElement("small");
+        b.className = [
+          i >= t ? "future" : "",
+          e === selected ? "current" : "",
+          e.type === "review" ? "hold" : "",
+        ].join(" ");
+        dot.className = "dot";
+        dot.style.color = palette[e.type];
+        tag.textContent =
+          e.type === "review" ? "Review" : e.field ? e.field.score.toFixed(3) : e.box ? "2D" : "3D";
+        b.append(dot, document.createTextNode(e.label), tag);
+        b.onclick = () => locate(e);
+        $("events").append(b);
+        const tick = document.createElement("i");
+        tick.style.background = palette[e.type];
+        tick.style.opacity = i < t ? 1 : 0.28;
+        $("ticks").append(tick);
+      });
+      const current = events[t - 1];
+      $("eventText").textContent = current.label;
+      $("eventCount").textContent = "Acquisition " + t + " of " + events.length;
+      const flagged = active().filter((e) => e.type === "review").length;
+      $("stats").textContent =
+        volumes().length +
+        " registered · " +
+        flagged +
+        " for review · " +
+        ((100 * coverage.filter(Boolean).length) / size).toFixed(1) +
+        "% of slice covered";
+      if (sim)
+        for (const id of ["addChem", "addDiff"]) {
+          $(id).disabled = t !== events.length;
+          $(id).title =
+            t !== events.length ? "Return to the latest acquisition to add a scan" : "Simulate at probe";
+        }
+    }
+    function step(n) {
+      t = Math.max(1, Math.min(n, events.length));
+      selected = events[t - 1];
+      if (t === events.length) pause();
+      render();
+      const el = $("events").children[t - 1];
+      $("events").scrollTop = el.offsetTop - $("events").children[0].offsetTop - $("events").clientHeight / 2;
+    }
+    function add(type) {
+      if (!sim || t !== events.length) return;
+      pause();
+      events.push(scan(type, x, y, 13));
+      layer = type;
+      step(events.length);
+    }
+    function reset() {
+      pause();
+      events.length = initialLength;
+      t = events.length;
+      const centre = sim ? [32, 86, 98] : (volumes()[0]?.centre ?? origin);
+      [z, y, x] = centre.map((n, i) => clamp(n, r.shape[i]));
+      layer = "fusion";
+      selected = null;
+      angle = 0.47;
+      tilt = 0.62;
+      $("depth").max = D - 1;
+      rotate();
+      render();
+      $("events").scrollTop = 0;
+    }
+    $("name").textContent = payload.title;
+    $("dims").textContent = [W * px, H * py, D * pz].map((v) => v.toFixed(1)).join(" × ") + " nm";
+    $("disclosure").textContent = sim
+      ? "Simulated specimen · EELS and diffraction are illustrative 2D signals. Exposure uses illustrative relative units."
+      : "Acquisition order follows the report. Excluded fields are orange. Positions are relative to the first preview voxel.";
+    if (!sim) {
+      $("badge").textContent = "Registration replay";
+      document.querySelectorAll(".sim").forEach((el) => el.remove());
+    }
+    document.querySelectorAll("[data-layer]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          layer = b.dataset.layer;
+          drawMap();
+        }),
+    );
+    $("depth").oninput = (e) => {
+      z = +e.target.value;
+      render();
+    };
+    $("time").oninput = (e) => {
+      pause();
+      step(+e.target.value);
+    };
+    $("prev").onclick = () => {
+      pause();
+      step(t - 1);
+    };
+    $("next").onclick = () => {
+      pause();
+      step(t + 1);
+    };
+    $("play").disabled = events.length < 2;
+    $("play").onclick = () => {
+      if (timer) return pause();
+      if (t === events.length) step(1);
+      $("play").textContent = "Ⅱ Pause";
+      timer = setInterval(() => step(t + 1), 750);
+    };
+    $("reset").onclick = reset;
+    if (sim) {
+      $("addChem").onclick = () => add("chem");
+      $("addDiff").onclick = () => add("orient");
+    }
+    $("save").onclick = () => {
+      const k = y * W + x;
+      const record = {
+        title: payload.title,
+        syntheticSignals: !!sim,
+        acquisitions: t,
+        point_zyx_nm: [z * pz, y * py, x * px],
+        origin: "first reference preview voxel centre",
+        reference_preview_zyx: [z, y, x],
+        registered: matches().map((e) => ({
+          name: e.label,
+          score: e.field.score,
+          field_preview_zyx: transform(e.inverse, [z, y, x]),
+        })),
+        excluded: active()
+          .filter((e) => e.type === "review")
+          .map((e) => e.label),
+      };
+      if (sim)
+        record.simulation = {
+          projected_scan_boxes_xyxy: active()
+            .filter((e) => e.box)
+            .map((e) => ({ type: e.type, box: e.box })),
+          feature: chem[k] ? strength[k] / 255 : null,
+          angle_deg: orient[k] ? (orientation[k] * 60) / 255 : null,
+          relative_exposure: exposure[k],
+        };
+      download("gloptem-probe.json", "application/json", JSON.stringify(record, null, 2));
+    };
+    $("snapshot").onclick = () => {
+      const view = {
+        x,
+        y,
+        z,
+        t,
+        angle,
+        tilt,
+        layer,
+        selected: events.indexOf(selected),
+        additions: events.slice(initialLength).map((e) => [e.type, e.centre[2], e.centre[1]]),
+      };
+      const state = savedNode.cloneNode();
+      state.textContent = JSON.stringify(view).replaceAll("<", "\\u003c");
+      download(
+        "gloptem-twin.html",
+        "text/html",
+        "<!doctype html>\n" + source.replace(stateMarker, () => state.outerHTML),
+      );
+    };
+    function download(name, type, text) {
+      const a = document.createElement("a");
+      a.download = name;
+      a.href = URL.createObjectURL(new Blob([text], { type }));
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    }
+    function probe(e) {
+      const rect = map.getBoundingClientRect();
+      x = clamp(((e.clientX - rect.left) * W) / rect.width - 0.5, W);
+      y = clamp(((e.clientY - rect.top) * H) / rect.height - 0.5, H);
+      inspect();
+    }
+    map.onpointerdown = (e) => {
+      map.setPointerCapture(e.pointerId);
+      probe(e);
+    };
+    map.onpointermove = (e) => {
+      if (map.hasPointerCapture(e.pointerId)) probe(e);
+    };
+    map.onkeydown = (e) => {
+      const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (move) {
+        e.preventDefault();
+        x = clamp(x + move[0], W);
+        y = clamp(y + move[1], H);
+        inspect();
+      }
+    };
+    let drag;
+    space.onpointerdown = (e) => {
+      space.setPointerCapture(e.pointerId);
+      drag = [angle, tilt, e.clientX, e.clientY];
+    };
+    space.onpointermove = (e) => {
+      if (!drag) return;
+      angle = drag[0] + (e.clientX - drag[2]) * 0.012;
+      tilt = drag[1] + (e.clientY - drag[3]) * 0.012;
+      rotate();
+      drawSpace();
+    };
+    space.onlostpointercapture = () => (drag = null);
+    window.onresize = drawMap;
+    reset();
+    if (saved.t) {
+      if (sim) for (const [type, i, j] of saved.additions) events.push(scan(type, i, j, 13));
+      ({ x, y, z, t, angle, tilt, layer } = saved);
+      selected = events[saved.selected];
+      rotate();
+      render();
+    }
+  </script>
+</html>

@@ -89,4 +89,4 @@ dialog.active-settings { overflow-wrap: anywhere; }
 
 .setup dialog.volume-review { width: 97vw; max-width: none; height: 96vh; padding: 10px; background: #0c121a; }
 .volume-review iframe { width: 100%; height: calc(100% - 44px); border: none; }
-.volume-review button { margin-left: auto; }
+.volume-review button:last-child { margin-left: auto; }
